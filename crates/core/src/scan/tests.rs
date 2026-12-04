@@ -1,0 +1,337 @@
+//! 扫描引擎的组件测试。
+// 固定装置失败时直接 panic 能定位到具体用例，这里允许 unwrap/expect。
+#![allow(clippy::expect_used, clippy::unwrap_used)]
+
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+
+use super::ScanEngine;
+use super::cancel::CancelToken;
+use super::policy::{ScanPolicy, build_exclude};
+use crate::domain::{ProgressSnapshot, ScanFatalError, ScanScope, ScanState, Timestamp};
+use crate::fs::mem::MemFs;
+
+fn run(fs: MemFs, root: &str, scope: ScanScope, policy: ScanPolicy) -> crate::domain::ScanOutcome {
+    let engine = ScanEngine::new(Arc::new(fs), policy);
+    engine
+        .run(
+            Path::new(root),
+            scope,
+            &CancelToken::new(),
+            Timestamp::UNIX_EPOCH,
+            None,
+            &|_| {},
+        )
+        .expect("scan should finish")
+}
+
+#[test]
+fn scan_traverse_counts_files_and_dirs() {
+    let fs = MemFs::builder()
+        .dir("/w")
+        .dir("/w/a")
+        .dir("/w/a/b")
+        .file("/w/a/f1.txt", 100)
+        .file("/w/a/b/f2.txt", 200)
+        .build();
+    let outcome = run(fs, "/w", ScanScope::Full, ScanPolicy::default());
+    assert_eq!(outcome.status, ScanState::Complete);
+    assert_eq!(outcome.dirs.len(), 3);
+    let root = &outcome.dirs[0];
+    assert_eq!(root.own.direct_files, 0);
+    assert_eq!(root.own.direct_dirs, 1);
+    let a = outcome.dirs.iter().find(|d| d.path == "a").expect("node a");
+    assert_eq!(a.own.direct_files, 1);
+    assert_eq!(a.own.direct_dirs, 1);
+    assert_eq!(a.own.logical_size, 100);
+}
+
+#[test]
+fn scan_empty_dir_has_only_root() {
+    let fs = MemFs::builder().dir("/w").build();
+    let outcome = run(fs, "/w", ScanScope::Full, ScanPolicy::default());
+    assert_eq!(outcome.dirs.len(), 1);
+    assert_eq!(outcome.dirs[0].own.direct_files, 0);
+    assert_eq!(outcome.status, ScanState::Complete);
+}
+
+#[test]
+fn scan_hidden_included_and_excluded() {
+    let fs = MemFs::builder()
+        .dir("/w")
+        .file("/w/.hidden", 10)
+        .file("/w/visible", 20)
+        .build();
+
+    let excluded = run(fs.clone(), "/w", ScanScope::Full, ScanPolicy::default());
+    assert_eq!(excluded.dirs[0].own.direct_files, 1);
+
+    let policy = ScanPolicy {
+        include_hidden: true,
+        ..ScanPolicy::default()
+    };
+    let included = run(fs, "/w", ScanScope::Full, policy);
+    assert_eq!(included.dirs[0].own.direct_files, 2);
+}
+
+#[test]
+fn scan_exclude_dir_prunes_and_file_skips() {
+    let fs = MemFs::builder()
+        .dir("/w")
+        .dir("/w/node_modules")
+        .file("/w/node_modules/lib.js", 500)
+        .file("/w/skip.tmp", 30)
+        .file("/w/keep.txt", 40)
+        .build();
+    let policy = ScanPolicy {
+        exclude: build_exclude(&["node_modules".to_owned(), "*.tmp".to_owned()], true)
+            .expect("valid patterns"),
+        ..ScanPolicy::default()
+    };
+    let outcome = run(fs, "/w", ScanScope::Full, policy);
+    assert!(!outcome.dirs.iter().any(|d| d.path == "node_modules"));
+    assert_eq!(outcome.dirs[0].own.direct_files, 1);
+    assert_eq!(outcome.dirs[0].own.excluded, 2);
+}
+
+#[test]
+fn scan_permission_denied_marks_inaccessible() {
+    let fs = MemFs::builder().dir("/w").denied("/w/secret").build();
+    let outcome = run(fs, "/w", ScanScope::Full, ScanPolicy::default());
+    assert_eq!(outcome.status, ScanState::Incomplete);
+    let secret = outcome
+        .dirs
+        .iter()
+        .find(|d| d.path == "secret")
+        .expect("node");
+    assert_ne!(secret.flags & crate::domain::dir_flags::INACCESSIBLE, 0);
+    assert_eq!(secret.own.errors_here, 1);
+    assert_eq!(outcome.errors.total, 1);
+}
+
+#[test]
+fn scan_root_inaccessible_returns_fatal() {
+    let fs = MemFs::builder().dir("/w").build();
+    let engine = ScanEngine::new(Arc::new(fs), ScanPolicy::default());
+    let result = engine.run(
+        Path::new("/missing"),
+        ScanScope::Full,
+        &CancelToken::new(),
+        Timestamp::UNIX_EPOCH,
+        None,
+        &|_| {},
+    );
+    assert!(matches!(result, Err(ScanFatalError::RootInaccessible(_))));
+}
+
+#[test]
+fn scan_cancel_before_start_returns_cancelled() {
+    let fs = MemFs::builder().dir("/w").file("/w/a", 1).build();
+    let token = CancelToken::new();
+    token.cancel();
+    let engine = ScanEngine::new(Arc::new(fs), ScanPolicy::default());
+    let result = engine.run(
+        Path::new("/w"),
+        ScanScope::Full,
+        &token,
+        Timestamp::UNIX_EPOCH,
+        None,
+        &|_| {},
+    );
+    assert!(matches!(result, Err(ScanFatalError::Cancelled)));
+}
+
+#[test]
+fn scan_hardlink_dedupe_counts_once() {
+    let fs = MemFs::builder()
+        .dir("/w")
+        .hardlink("/w/h1", "/w/h2", 500)
+        .build();
+    let outcome = run(fs, "/w", ScanScope::Full, ScanPolicy::default());
+    assert_eq!(outcome.dirs[0].own.direct_files, 2);
+    assert_eq!(outcome.dirs[0].own.logical_size, 500);
+    assert_eq!(outcome.hardlink_skipped, 1);
+    assert_eq!(outcome.hardlink_skipped_bytes, 500);
+}
+
+#[test]
+fn scan_hardlink_dedupe_disabled_counts_twice() {
+    let fs = MemFs::builder()
+        .dir("/w")
+        .hardlink("/w/h1", "/w/h2", 500)
+        .build();
+    let policy = ScanPolicy {
+        dedupe_hardlinks: false,
+        ..ScanPolicy::default()
+    };
+    let outcome = run(fs, "/w", ScanScope::Full, policy);
+    assert_eq!(outcome.dirs[0].own.logical_size, 1000);
+    assert_eq!(outcome.hardlink_skipped, 0);
+}
+
+#[test]
+fn scan_sparse_file_uses_allocated_blocks() {
+    let fs = MemFs::builder()
+        .dir("/w")
+        .sparse("/w/big", 1 << 30, 4096)
+        .build();
+    let outcome = run(fs, "/w", ScanScope::Full, ScanPolicy::default());
+    assert_eq!(outcome.dirs[0].own.logical_size, 1 << 30);
+    assert_eq!(outcome.dirs[0].own.allocated_size, 4096);
+}
+
+#[test]
+fn scan_mount_skipped_when_same_filesystem() {
+    let fs = MemFs::builder()
+        .dir("/w")
+        .mount("/w/mnt", crate::fs::DeviceId(2))
+        .file("/w/mnt/f", 1000)
+        .build();
+    let outcome = run(fs, "/w", ScanScope::Full, ScanPolicy::default());
+    assert_eq!(outcome.dirs[0].own.direct_dirs, 1);
+    let mount = outcome.dirs.iter().find(|d| d.path == "mnt").expect("mnt");
+    assert_ne!(mount.flags & crate::domain::dir_flags::MOUNT_SKIPPED, 0);
+    assert!(!outcome.dirs.iter().any(|d| d.path == "mnt/f"));
+}
+
+#[test]
+fn scan_crosses_mount_when_allowed() {
+    let fs = MemFs::builder()
+        .dir("/w")
+        .mount("/w/mnt", crate::fs::DeviceId(2))
+        .file("/w/mnt/f", 1000)
+        .build();
+    let policy = ScanPolicy {
+        same_filesystem: false,
+        ..ScanPolicy::default()
+    };
+    let outcome = run(fs, "/w", ScanScope::Full, policy);
+    let mount = outcome.dirs.iter().find(|d| d.path == "mnt").expect("mnt");
+    assert_eq!(mount.flags & crate::domain::dir_flags::MOUNT_SKIPPED, 0);
+    assert_eq!(mount.own.direct_files, 1);
+    assert_eq!(mount.own.logical_size, 1000);
+}
+
+#[test]
+fn scan_subtree_uses_relative_prefix() {
+    let fs = MemFs::builder()
+        .dir("/w")
+        .dir("/w/a")
+        .dir("/w/a/b")
+        .file("/w/a/b/f", 42)
+        .file("/w/outside", 99)
+        .build();
+    let outcome = run(
+        fs,
+        "/w/a",
+        ScanScope::Subtree {
+            path: "a".to_owned(),
+        },
+        ScanPolicy::default(),
+    );
+    assert_eq!(outcome.dirs[0].path, "a");
+    assert_eq!(outcome.dirs[0].depth, 1);
+    assert!(outcome.dirs.iter().any(|d| d.path == "a/b"));
+    assert!(!outcome.dirs.iter().any(|d| d.path == "outside"));
+}
+
+#[test]
+fn scan_remove_before_scan_marks_inaccessible() {
+    let fs = MemFs::builder()
+        .dir("/w")
+        .dir("/w/gone")
+        .remove_before_scan("/w/gone")
+        .build();
+    let outcome = run(fs, "/w", ScanScope::Full, ScanPolicy::default());
+    let gone = outcome
+        .dirs
+        .iter()
+        .find(|d| d.path == "gone")
+        .expect("gone");
+    assert_ne!(gone.flags & crate::domain::dir_flags::INACCESSIBLE, 0);
+    assert_eq!(outcome.status, ScanState::Incomplete);
+}
+
+#[test]
+fn scan_progress_is_throttled_and_carries_estimate() {
+    let fs = MemFs::builder()
+        .dir("/w")
+        .file("/w/a", 1)
+        .file("/w/b", 2)
+        .build();
+    let engine = ScanEngine::new(Arc::new(fs), ScanPolicy::default());
+    let snapshots: Mutex<Vec<ProgressSnapshot>> = Mutex::new(Vec::new());
+    engine
+        .run(
+            Path::new("/w"),
+            ScanScope::Full,
+            &CancelToken::new(),
+            Timestamp::UNIX_EPOCH,
+            Some(10),
+            &|snapshot| {
+                snapshots
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner())
+                    .push(snapshot)
+            },
+        )
+        .expect("scan");
+    let snapshots = snapshots
+        .into_inner()
+        .unwrap_or_else(|error| error.into_inner());
+    assert!(!snapshots.is_empty());
+    assert!(snapshots.iter().all(|s| s.estimate.is_some()));
+    assert!(snapshots.iter().all(|s| s.estimate <= Some(0.99)));
+}
+
+#[test]
+fn exclude_matching_is_case_sensitive_when_requested() {
+    let patterns = vec!["*.TMP".to_owned()];
+    let sensitive = build_exclude(&patterns, true).expect("valid");
+    let insensitive = build_exclude(&patterns, false).expect("valid");
+    assert!(sensitive.is_match("a.TMP"));
+    assert!(!sensitive.is_match("a.tmp"));
+    assert!(insensitive.is_match("a.tmp"));
+}
+
+#[test]
+fn scan_cancel_mid_dir() {
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    let fs = MemFs::builder()
+        .dir("/w")
+        .dir("/w/a")
+        .file("/w/a/f", 100)
+        .hold(1) // 第一次 read_dir（根目录）阻塞
+        .build();
+    let observer = fs.clone();
+    let token = CancelToken::new();
+    let worker_token = token.clone();
+
+    let handle = thread::spawn(move || {
+        let engine = ScanEngine::new(Arc::new(fs), ScanPolicy::default());
+        engine.run(
+            Path::new("/w"),
+            ScanScope::Full,
+            &worker_token,
+            Timestamp::UNIX_EPOCH,
+            None,
+            &|_| {},
+        )
+    });
+
+    // 用 held_count 对齐：确认工作线程已进入阻塞点。
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while observer.held_count() == 0 && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(1));
+    }
+    assert!(
+        observer.held_count() > 0,
+        "scan did not reach the hold point"
+    );
+    token.cancel();
+    observer.release();
+    let result = handle.join().expect("scan thread");
+    assert!(matches!(result, Err(ScanFatalError::Cancelled)));
+}

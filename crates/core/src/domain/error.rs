@@ -40,6 +40,56 @@ pub struct ErrorList {
     pub by_kind: BTreeMap<EntryErrorKind, u32>,
 }
 
+/// 构建 [`ErrorList`]：明细最多保存 `MAX_STORED_ERRORS` 条，超出后只累加计数。
+#[derive(Debug, Default)]
+pub struct ErrorListBuilder {
+    entries: Vec<ErrorEntry>,
+    total: u32,
+    by_kind: BTreeMap<EntryErrorKind, u32>,
+}
+
+impl ErrorListBuilder {
+    /// 记录一条错误。
+    pub fn push(&mut self, kind: EntryErrorKind, message: &str) {
+        self.total = self.total.saturating_add(1);
+        *self.by_kind.entry(kind).or_insert(0) += 1;
+        if self.entries.len() < MAX_STORED_ERRORS {
+            self.entries.push(ErrorEntry {
+                path: String::new(),
+                kind,
+                message: message.to_owned(),
+            });
+        }
+    }
+
+    /// 记录一条带路径的错误。
+    pub fn push_at(&mut self, path: &str, kind: EntryErrorKind, message: &str) {
+        self.total = self.total.saturating_add(1);
+        *self.by_kind.entry(kind).or_insert(0) += 1;
+        if self.entries.len() < MAX_STORED_ERRORS {
+            self.entries.push(ErrorEntry {
+                path: path.to_owned(),
+                kind,
+                message: message.to_owned(),
+            });
+        }
+    }
+
+    /// 错误总数。
+    pub fn total(&self) -> u32 {
+        self.total
+    }
+
+    /// 组装为 `ErrorList`。
+    pub fn into_list(self) -> ErrorList {
+        ErrorList {
+            entries: self.entries,
+            total: self.total,
+            by_kind: self.by_kind,
+        }
+    }
+}
+
 /// 中止一次扫描的致命错误。这类错误不提交，旧快照保持不变。
 #[derive(Debug, thiserror::Error)]
 pub enum ScanFatalError {

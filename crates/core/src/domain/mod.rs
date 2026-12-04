@@ -7,7 +7,9 @@ pub mod status;
 pub mod time;
 pub mod watch;
 
-pub use error::{EntryErrorKind, ErrorEntry, ErrorList, MAX_STORED_ERRORS, ScanFatalError};
+pub use error::{
+    EntryErrorKind, ErrorEntry, ErrorList, ErrorListBuilder, MAX_STORED_ERRORS, ScanFatalError,
+};
 pub use scan::{ProgressSnapshot, ScanOutcome, ScanScope, ScanState};
 pub use snapshot::{DirOwn, DirRecord, DirTotals, SnapshotMeta, dir_flags};
 pub use status::{AttemptRecord, DisplayStatus, WatchStatus};

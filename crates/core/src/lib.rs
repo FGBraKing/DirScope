@@ -15,7 +15,11 @@ pub mod service;
 
 mod accounting;
 mod config;
+// 4-2 起 fs 与 scan 已实现，但直到 4-7 接入 service 前没有生产调用方。
+// 在此期间保留死代码告警例外，接入后移除。
+#[allow(dead_code)]
 mod fs;
+#[allow(dead_code)]
 mod scan;
 mod storage;
 

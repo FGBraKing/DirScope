@@ -11,8 +11,8 @@
 | 层 | 测什么 | 位置 | 手段 |
 |---|---|---|---|
 | 单元测试 | 纯逻辑：计量、配置解析、路径规范化、格式化 | 各模块内的测试 | 内置测试框架 |
-| 组件测试 | 扫描引擎的遍历、取消、错误、排除、并发终止 | `crates/core/tests/scan_*.rs` | 内存文件系统 `MemFs` |
-| 集成测试 | 平台相关行为：符号链接、硬链接、稀疏文件、权限 | `crates/core/tests/real_fs_*.rs` | 临时目录 |
+| 组件测试 | 扫描引擎的遍历、取消、错误、排除、并发终止 | `crates/core/src/scan/tests.rs` | 内存文件系统 `MemFs` |
+| 集成测试 | 平台相关行为：符号链接、硬链接、稀疏文件、权限 | `crates/core/src/fs/tests.rs` | 临时目录 |
 | 持久化测试 | 事务、保留策略、子树刷新、恢复 | `crates/core/tests/storage_*.rs` | 临时目录里的 SQLite |
 | 服务层测试 | 用例的端到端 | `crates/core/tests/service_*.rs` | `MemFs` 加内存 SQLite |
 | 界面快照 | 各视图与弹层的渲染结果 | `crates/tui/tests/snapshots/` | `TestBackend` |
@@ -20,6 +20,10 @@
 | 性能基准 | 扫描吞吐、聚合耗时、提交耗时、峰值内存 | `crates/core/benches/` | criterion 加脚本 |
 
 全部测试只使用临时目录与生成的文件，不触碰真实的用户数据。
+
+`fs` 与 `scan` 是 core 的私有模块，不能被 `tests/` 下的独立集成测试 crate 访问，
+因此它们的测试放在各自模块内的 `#[cfg(test)] mod tests` 中。这样
+`cargo test --workspace` 默认就能覆盖，且不破坏"core 只公开 domain 与 service"的边界。
 
 ## 2. 内存文件系统（测试替身）
 

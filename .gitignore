@@ -9,3 +9,6 @@
 # Screenshot comparison leftovers.
 docs/.screenshots/.tmp/
 *.snap.new
+
+# macOS finder metadata.
+.DS_Store
