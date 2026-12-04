@@ -2,11 +2,11 @@
 
 use std::fs;
 use std::io;
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use super::unix::entry_stat;
-use super::{DeviceId, EntryError, EntryStat, FsBackend};
+use super::{DeviceId, EntryError, EntryStat, FsBackend, PathInfo};
 
 /// 基于 `std::fs` 的文件系统后端。
 #[derive(Clone, Copy, Debug, Default)]
@@ -22,6 +22,28 @@ impl FsBackend for RealFs {
             ));
         }
         Ok(DeviceId(meta.dev()))
+    }
+
+    fn stat_path(&self, path: &Path) -> Result<PathInfo, EntryError> {
+        let meta = match fs::symlink_metadata(path) {
+            Ok(meta) => meta,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return Ok(PathInfo {
+                    exists: false,
+                    is_dir: false,
+                    readable: false,
+                    is_symlink: false,
+                });
+            }
+            Err(error) => return Err(EntryError::from_io(&error)),
+        };
+        Ok(PathInfo {
+            exists: true,
+            is_dir: meta.is_dir(),
+            // 目录至少要有读权限才能列出；文件只需能取元数据。
+            readable: meta.permissions().mode() & 0o444 != 0,
+            is_symlink: meta.file_type().is_symlink(),
+        })
     }
 
     fn read_dir(

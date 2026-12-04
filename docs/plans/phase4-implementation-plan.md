@@ -2,7 +2,7 @@
 
 | 项 | 内容 |
 |---|---|
-| 状态 | v1.0，执行中（4-3 完成） |
+| 状态 | v1.0，执行中（4-4 完成） |
 | 日期 | 2026-12-05 |
 | 范围 | task.md §12 Phase 4，对应 roadmap.md 的 4-1 至 4-10 |
 | 依据 | [roadmap.md](../roadmap.md)、[architecture.md](../architecture.md)、[design/](../design/README.md)、[development/](../development/README.md) |
@@ -679,7 +679,7 @@ docker run --rm -v "$PWD":/work -w /work rust:1.100.1-bookworm \
 | 4-1 | 完成 | 2026-12-05 | workspace、三个 crate、领域类型骨架、Timestamp/Clock、文档状态同步 |
 | 4-2 | 完成（串行） | 2026-12-05 | FsBackend/RealFs/MemFs、串行扫描、取消、排除、错误分类；并发留到 5-1 |
 | 4-3 | 完成 | 2026-12-05 | 聚合替换临时实现；随机树属性测试覆盖 64 棵；估算标记、总览合计、delta、own_bytes |
-| 4-4 | 未开始 | | |
+| 4-4 | 完成 | 2026-12-05 | 清单读写与原子写入、路径校验、重复与重叠、OQ-03 不折叠实验 |
 | 4-5 | 未开始 | | |
 | 4-6 | 未开始 | | |
 | 4-7 | 未开始 | | |

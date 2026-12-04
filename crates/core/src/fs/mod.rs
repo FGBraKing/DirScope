@@ -91,10 +91,26 @@ impl EntryError {
     }
 }
 
+/// 一个路径的可访问性信息，用于添加监控目录前的校验。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PathInfo {
+    /// 路径是否存在。
+    pub exists: bool,
+    /// 是否是目录。
+    pub is_dir: bool,
+    /// 是否可读。
+    pub readable: bool,
+    /// 是否是符号链接。
+    pub is_symlink: bool,
+}
+
 /// 文件系统后端的契约。扫描引擎只依赖这个 trait。
 pub trait FsBackend: Send + Sync {
     /// 验证扫描根：存在、是目录、可读。返回根目录的设备号。
     fn stat_root(&self, path: &Path) -> Result<DeviceId, EntryError>;
+
+    /// 查询一个路径的存在性、类型与可访问性。不跟随符号链接。
+    fn stat_path(&self, path: &Path) -> Result<PathInfo, EntryError>;
 
     /// 流式读取一个目录的直接子项。单个条目的元数据取不到时产出 `Err`，不中断整批。
     fn read_dir(

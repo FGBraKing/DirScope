@@ -12,7 +12,7 @@ use std::sync::{Arc, Condvar, Mutex};
 
 use crate::domain::EntryErrorKind;
 
-use super::{DeviceId, EntryError, EntryKind, EntryStat, FsBackend, InodeKey};
+use super::{DeviceId, EntryError, EntryKind, EntryStat, FsBackend, InodeKey, PathInfo};
 
 const DEFAULT_BLOCK_SIZE: u64 = 4096;
 const BLOCK_BYTES: u64 = 512;
@@ -100,6 +100,24 @@ impl FsBackend for MemFs {
                 EntryErrorKind::Io,
                 format!("no such directory: {}", path.display()),
             )),
+        }
+    }
+
+    fn stat_path(&self, path: &Path) -> Result<PathInfo, EntryError> {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        match inner.nodes.get(path) {
+            None => Ok(PathInfo {
+                exists: false,
+                is_dir: false,
+                readable: false,
+                is_symlink: false,
+            }),
+            Some(node) => Ok(PathInfo {
+                exists: true,
+                is_dir: node.kind == EntryKind::Dir,
+                readable: !node.denied,
+                is_symlink: node.kind == EntryKind::Symlink,
+            }),
         }
     }
 

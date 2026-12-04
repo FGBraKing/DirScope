@@ -20,6 +20,15 @@ impl WatchId {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    /// 从一个 32 位十六进制字符串构造，用于校验清单里的 id。
+    pub fn from_hex(text: &str) -> Result<Self, String> {
+        if text.len() == 32 && text.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            Ok(Self(text.to_owned()))
+        } else {
+            Err(format!("watch id must be 32 hex digits, got {text:?}"))
+        }
+    }
 }
 
 impl Default for WatchId {
@@ -83,4 +92,14 @@ pub struct WatchOverrides {
     pub include_hidden: Option<bool>,
     /// 是否对硬链接去重。
     pub dedupe_hardlinks: Option<bool>,
+}
+
+impl WatchOverrides {
+    /// 所有覆盖项都是默认值时返回 true，序列化时跳过。
+    pub fn is_default(&self) -> bool {
+        self.exclude.is_empty()
+            && self.same_filesystem.is_none()
+            && self.include_hidden.is_none()
+            && self.dedupe_hardlinks.is_none()
+    }
 }
