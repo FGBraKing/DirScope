@@ -1,0 +1,131 @@
+# DirScope
+
+DirScope 是一个离线运行的目录存储占用查看器：监控若干目录，扫描它们的存储占用，
+在终端里查看总览与目录浏览器。它对被监控目录**只读**：不会删除、移动或修改任何用户文件。
+
+## 安装
+
+需要 Rust 1.100.1（见 `rust-toolchain.toml`）与 Apple clang（macOS）或 GCC（Linux）。
+
+```bash
+cargo build --release
+```
+
+可执行文件在 `target/release/dirscope`。
+
+## 快速开始
+
+```bash
+# 添加一个监控目录
+dirscope add ~/Projects
+
+# 列出监控目录
+dirscope list
+
+# 扫描全部监控目录
+dirscope scan --all
+
+# 启动终端界面
+dirscope
+```
+
+首次运行会在平台默认目录创建配置与数据：
+
+- macOS：`~/Library/Application Support/dirscope/`
+- Linux：`$XDG_CONFIG_HOME/dirscope` 或 `~/.config/dirscope`；数据在 `$XDG_DATA_HOME/dirscope`
+
+可以用 `--config <file>` 与 `--data-dir <dir>` 覆盖。
+
+## CLI 用法
+
+| 命令 | 说明 |
+|---|---|
+| `dirscope add <path>...` | 添加一个或多个监控目录 |
+| `dirscope remove <path> [--keep-data]` | 移除监控目录；默认同时删除其扫描缓存 |
+| `dirscope list [--json]` | 列出监控目录与占用 |
+| `dirscope scan <path>... \| --all` | 扫描指定目录或全部；路径与 `--all` 必须二选一 |
+| `dirscope status` | 显示状态（与 `list` 相同） |
+| `dirscope report [<path>] [--depth N]` | 生成按深度截断的目录报告 |
+
+全局选项：`--config`、`--data-dir`、`--json`、`--no-color`、`--quiet`、`--verbose`。
+
+JSON 输出使用统一信封：`schema_version`、`command`、`ok`、`data` 或 `error`、`warnings`。
+大小同时给字节数与 `_human` 后缀的格式化字符串。进度与告警走标准错误，标准输出只有结果。
+
+退出码：`0` 成功，`1` 运行时错误，`2` 用法或配置错误，`3` 部分失败，`130` Ctrl-C。
+
+## 键位
+
+| 按键 | 总览 | 浏览器 |
+|---|---|---|
+| `↑`/`↓`、`k`/`j` | 移动选择 | 移动选择 |
+| `Enter`、`→`、`l` | 进入监控目录 | 进入子目录 |
+| `←`、`h`、`Backspace` | 无操作 | 返回父目录；在根目录时返回总览 |
+| `Esc` | 关闭弹层 | 关闭弹层；没有弹层时返回总览 |
+| `r` | 全量刷新选中目录 | 刷新当前子树 |
+| `R` | 刷新全部 | 全量刷新所属目录 |
+| `a` | 添加目录 | 添加目录 |
+| `d` | 移除选中目录 | 移除所属目录 |
+| `s` | 排序菜单 | 排序菜单 |
+| `i` | 目录详情 | 目录详情 |
+| `e` | 错误列表 | 错误列表 |
+| `?` | 帮助 | 帮助 |
+| `q`、Ctrl-C | 退出 | 返回总览，再按退出 |
+
+终端小于 40 列或 10 行时只显示一行降级提示，不渲染列表。
+
+## 配置
+
+`config.toml` 由人工编辑，程序只读不回写；`watchlist.toml` 由程序维护，带文件头注释。
+配置默认值与全部键位见 `docs/spec.md` 第 5 章。常用项：
+
+```toml
+[scan]
+jobs = 0                    # 0 用内置默认值，1 为串行
+include_hidden = true
+same_filesystem = true
+
+[display]
+size_basis = "allocated"    # 或 logical
+units = "binary"            # 或 decimal
+precision = 1
+stale_after = "24h"
+color = "auto"              # auto / always / never
+```
+
+未知键只告警，不阻止启动。`scan.follow_symlinks` 只接受 `false`；
+`refresh.schedule` 只接受 `never`；`history` 固定为 `true` 与 `2`。
+
+## 计量说明
+
+两套口径始终并列保存：
+
+- **逻辑大小**：文件内容的字节数（`st_size`）。
+- **分配大小**：实际占用的块数乘以 512（`st_blocks`），平台不提供时退化为逻辑大小并标记估算。
+
+目录的合计等于自身直属统计加所有直接子目录的合计。硬链接在一次扫描内按
+`(st_dev, st_ino)` 去重，跨扫描与跨监控目录不去重。被有快照的祖先目录覆盖的
+监控目录不计入总览合计。估算值以 `≈` 标记，界面与命令行共用一套标记逻辑。
+
+## 已知限制
+
+- APFS 的克隆、透明压缩与本地快照会让分配大小与操作系统的"占用"显示不一致。
+- 跨监控目录的硬链接可能被重复计入，相关合计带估算标记。
+- 扫描不是原子快照：扫描期间的文件变化可能反映在结果里。
+- macOS 隐私保护（TCC）会让受保护目录返回权限错误；需要在系统设置里授权。
+- macOS 上 `st_dev` 分不清系统卷与数据卷，不建议监控 `/` 与 `/System`。
+- 病态挂载（NFS 硬挂载、失联网络盘）上的取消可能不生效；界面仍可操作，等待上限 2 秒。
+- 子树刷新后受影响的合计是估算值，直到下一次全量扫描。
+- MVP 不跟随符号链接（根目录本身除外）、不做定时刷新、不保存完整历史。
+
+## 测试
+
+```bash
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+node scripts/check-docs.mjs
+```
+
+界面快照可用 `UPDATE_SNAPSHOTS=1 cargo test -p dirscope-tui` 更新，更新后应逐个查看差异。
+平台不支持的用例会跳过并输出原因，不会静默通过。

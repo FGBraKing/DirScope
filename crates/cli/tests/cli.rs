@@ -151,3 +151,34 @@ fn invalid_config_exits_two() {
     let output = run(&["list"], &config, &data);
     assert_eq!(output.status.code(), Some(2));
 }
+
+#[test]
+fn recover_cache_renames_corrupt_database() {
+    let (_dir, config, data) = setup();
+    let db = data.join("dirscope.db");
+    std::fs::write(&db, b"not a database").expect("write corrupt db");
+    let output = run(&["list", "--recover-cache", "--json"], &config, &data);
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    // 恢复后会新建一个可用的数据库文件，损坏文件改名保留。
+    assert!(
+        std::fs::read(&db)
+            .expect("new db")
+            .starts_with(b"SQLite format 3")
+    );
+    let recovered: Vec<_> = std::fs::read_dir(&data)
+        .expect("read dir")
+        .filter_map(|entry| entry.ok())
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .contains("dirscope.db.corrupt-")
+        })
+        .collect();
+    assert_eq!(recovered.len(), 1);
+}

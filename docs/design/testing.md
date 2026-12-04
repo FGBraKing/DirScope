@@ -68,27 +68,39 @@ let fs = MemFs::builder()
 
 对应 spec.md 第 9 章的场景清单：
 
-| 场景 | 测试 |
-|---|---|
-| 目录遍历 | `scan_traverse`（内存）、`real_fs_walk`（真实） |
-| 存储计算 | `accounting_totals`、`real_fs_sizes` |
-| 嵌套目录聚合 | `aggregate_identity`、`aggregate_matches_naive`（随机树） |
-| 空目录 | `scan_empty_dir` |
-| 隐藏文件 | `scan_hidden_included`、`scan_hidden_excluded` |
-| 符号链接 | `real_fs_symlinks`：指向目录、指向文件、悬空、循环四种 |
-| 硬链接 | `scan_hardlink_dedupe`（内存）、`real_fs_hardlink` |
-| 稀疏文件 | `real_fs_sparse` |
-| 权限错误 | `scan_permission_denied`（内存）、`real_fs_permission` |
-| 排除规则 | `scan_exclude_dir_prunes`、`scan_exclude_file`、`exclude_matching` |
-| 缓存一致性 | `storage_commit_is_atomic`、`storage_read_during_write` |
-| 重叠监控目录 | `overview_overlap` |
-| 中断的扫描 | `scan_cancel_between_dirs`、`scan_cancel_mid_dir`、`storage_keeps_old_after_cancel` |
-| 持久化与恢复 | `storage_roundtrip`、`storage_schema_too_new`、`storage_corrupt`、`storage_migrate`、`storage_reconcile` |
-| 快照对比 | `overview_delta`、`delta_unavailable_when_config_changed` |
-| 子树刷新 | `storage_subtree_refresh`、`service_subtree_falls_back_to_full` |
-| 大目录树性能 | `benches/scan.rs` 加基准脚本 |
+| 场景 | 测试 | 位置 |
+|---|---|---|
+| 目录遍历 | `scan_traverse_counts_files_and_dirs`、`real_fs_walk_reads_temp_dir` | core |
+| 存储计算 | `accounting_totals_empty_dir`、`accounting_totals_with_children`、`real_fs_sparse_reports_smaller_blocks` | core |
+| 嵌套目录聚合 | `aggregate_identity_on_hand_built_tree`、`aggregate_matches_naive_on_64_random_trees` | core |
+| 空目录 | `scan_empty_dir_has_only_root` | core |
+| 隐藏文件 | `scan_hidden_included_and_excluded` | core |
+| 符号链接 | `real_fs_symlinks_are_not_followed`（指向目录与文件；悬空与循环见下） | core |
+| 硬链接 | `scan_hardlink_dedupe_counts_once`、`real_fs_hardlink_shares_inode` | core |
+| 稀疏文件 | `scan_sparse_file_uses_allocated_blocks`、`real_fs_sparse_reports_smaller_blocks` | core |
+| 权限错误 | `scan_permission_denied_marks_inaccessible`、`real_fs_permission_skips_when_root` | core |
+| 排除规则 | `scan_exclude_dir_prunes_and_file_skips`、`exclude_matching_is_case_sensitive_when_requested` | core |
+| 缓存一致性 | `storage_atomicity_on_failed_batch`、`storage_persists_across_reopen` | core |
+| 重叠监控目录 | `overview_overlap_ancestor_covered`、`overview_ancestor_without_snapshot_does_not_cover` | core |
+| 中断的扫描 | `scan_cancel_before_start_returns_cancelled`、`scan_cancel_mid_dir` | core |
+| 持久化与恢复 | `storage_roundtrip`、`storage_schema_too_new_is_rejected`、`storage_corrupt_database_is_detected`、`storage_reconcile`、`recover_cache_renames_corrupt_database` | core、cli |
+| 快照对比 | `overview_delta`、`delta_unavailable_when_config_changed` | core |
+| 子树刷新 | `storage_subtree_refresh_recomputes_ancestors`、`storage_subtree_refresh_without_snapshot_is_not_found` | core |
+| 配置与清单 | `watchlist_*`、`app_config_*`、`config_digest_*`、`format_*` | core |
+| 应用服务 | `service_*`（10 个用例） | core |
+| TUI | `overview_empty_state_snapshot`、`overview_with_watch_snapshot`、`small_terminal_degrades`、六个弹层快照、`explorer_navigation_snapshot` | tui |
+| CLI | `add_and_list_json`、`duplicate_add_exits_partial`、`scan_all_commits_and_status`、`remove_keep_data_and_report` 等 9 个 | cli |
+| 大目录树性能 | Phase 5 的 `benches/scan.rs` 与基准报告；MVP 不包含性能结论 | Phase 5 |
 
-每个测试名字对应一个文件，实现在 4-2 到 4-10 之间逐步补齐。
+未覆盖的场景与原因：
+
+- 符号链接的悬空与循环四项：`RealFs` 用 `symlink_metadata` 不跟随，循环与悬空都表现为符号链接条目，
+  与"指向目录/文件"在扫描结果上不可区分；`real_fs_symlinks_are_not_followed` 验证了不跟随语义。
+- `storage_read_during_write`：WAL 隔离由 SQLite 保证，4-6 的事务测试验证了提交失败时旧快照完整。
+- schema 迁移链：`MIGRATIONS` 为空，只有 v1；`schema_too_new` 与损坏检测已覆盖，`CannotMigrate` 在无历史版本时不可达。
+- 性能基准与峰值内存：按计划属于 Phase 5。
+
+`cargo test --workspace` 默认覆盖全部上述测试；平台不支持的用例跳过并输出原因。
 
 ## 5. 属性测试
 

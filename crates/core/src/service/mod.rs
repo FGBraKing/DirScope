@@ -18,6 +18,8 @@ pub use crate::config::format::{
     Units, format_absolute_time, format_duration, format_relative_time, format_size,
 };
 pub use crate::config::input_path::normalize as normalize_for_cli;
+// 数据库损坏时的恢复入口，不经过应用服务。
+pub use crate::storage::sqlite::recover_corrupt_database;
 pub use views::{
     ChildRow, CommitSummary, DirViewModel, ErrorPage, OverviewModel, Report, SortKey, WatchDetails,
     WatchReport, WatchView,

@@ -31,6 +31,9 @@ struct Cli {
     quiet: bool,
     #[arg(long, global = true, short = 'v')]
     verbose: bool,
+    /// 数据库损坏时，把损坏文件改名保存后重建缓存。
+    #[arg(long, global = true)]
+    recover_cache: bool,
 }
 
 #[derive(Subcommand)]
@@ -86,6 +89,40 @@ fn main() {
     std::process::exit(code);
 }
 
+fn open_service(
+    paths: &dirscope_core::service::AppPaths,
+    overrides: &dirscope_core::service::RunOverrides,
+    recover: bool,
+) -> Result<(dirscope_core::service::AppService, Vec<String>), i32> {
+    match dirscope_core::service::AppService::open(paths.clone(), overrides) {
+        Ok(result) => Ok((result.0, result.1.into_iter().map(|w| w.message).collect())),
+        Err(dirscope_core::service::ServiceError::Storage(error)) if recover => {
+            match dirscope_core::service::recover_corrupt_database(&paths.data_dir) {
+                Ok(renamed) => {
+                    eprintln!("saved corrupt database as {}", renamed.display());
+                    match dirscope_core::service::AppService::open(paths.clone(), overrides) {
+                        Ok(result) => {
+                            Ok((result.0, result.1.into_iter().map(|w| w.message).collect()))
+                        }
+                        Err(retry) => {
+                            eprintln!("{retry}");
+                            Err(exit::code_for(&retry))
+                        }
+                    }
+                }
+                Err(recovery_error) => {
+                    eprintln!("cannot recover database: {recovery_error} ({error})");
+                    Err(exit::RUNTIME)
+                }
+            }
+        }
+        Err(error) => {
+            eprintln!("{error}");
+            Err(exit::code_for(&error))
+        }
+    }
+}
+
 fn run(cli: Cli) -> i32 {
     let overrides = dirscope_core::service::RunOverrides {
         data_dir: cli.data_dir.clone(),
@@ -104,16 +141,13 @@ fn run(cli: Cli) -> i32 {
         return start_tui(&cli, paths);
     };
 
-    let (service, warnings) = match dirscope_core::service::AppService::open(paths, &overrides) {
+    let (service, warnings) = match open_service(&paths, &overrides, cli.recover_cache) {
         Ok(result) => result,
-        Err(error) => {
-            eprintln!("{error}");
-            return exit::code_for(&error);
-        }
+        Err(code) => return code,
     };
     if !cli.quiet {
         for warning in &warnings {
-            eprintln!("warning: {}", warning.message);
+            eprintln!("warning: {warning}");
         }
     }
 
@@ -163,18 +197,13 @@ fn start_tui(cli: &Cli, paths: dirscope_core::service::AppPaths) -> i32 {
             return exit::USAGE;
         }
     }
-    let (service, warnings) = match dirscope_core::service::AppService::open(
-        paths,
-        &dirscope_core::service::RunOverrides::default(),
-    ) {
+    let overrides = dirscope_core::service::RunOverrides::default();
+    let (service, warnings) = match open_service(&paths, &overrides, cli.recover_cache) {
         Ok(result) => result,
-        Err(error) => {
-            eprintln!("{error}");
-            return exit::code_for(&error);
-        }
+        Err(code) => return code,
     };
     for warning in &warnings {
-        eprintln!("warning: {}", warning.message);
+        eprintln!("warning: {warning}");
     }
     dirscope_tui::install_panic_hook();
     match dirscope_tui::run(service, !cli.no_color) {
