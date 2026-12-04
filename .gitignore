@@ -1,0 +1,11 @@
+/target/
+**/*.rs.bk
+
+# SQLite companion files and local snapshot artifacts.
+*.db-wal
+*.db-shm
+*.db.corrupt-*
+
+# Screenshot comparison leftovers.
+docs/.screenshots/.tmp/
+*.snap.new

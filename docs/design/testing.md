@@ -1,0 +1,158 @@
+# 详细设计：测试与基准
+
+| 项 | 内容 |
+|---|---|
+| 对应需求 | NFR-T-01、NFR-T-02 |
+| 关联规格 | spec.md 第 9 章（要测哪些场景是这里的硬性输入） |
+| 位置 | 各 crate 的 `tests/` 与 `benches/` |
+
+## 1. 分层
+
+| 层 | 测什么 | 位置 | 手段 |
+|---|---|---|---|
+| 单元测试 | 纯逻辑：计量、配置解析、路径规范化、格式化 | 各模块内的测试 | 内置测试框架 |
+| 组件测试 | 扫描引擎的遍历、取消、错误、排除、并发终止 | `crates/core/tests/scan_*.rs` | 内存文件系统 `MemFs` |
+| 集成测试 | 平台相关行为：符号链接、硬链接、稀疏文件、权限 | `crates/core/tests/real_fs_*.rs` | 临时目录 |
+| 持久化测试 | 事务、保留策略、子树刷新、恢复 | `crates/core/tests/storage_*.rs` | 临时目录里的 SQLite |
+| 服务层测试 | 用例的端到端 | `crates/core/tests/service_*.rs` | `MemFs` 加内存 SQLite |
+| 界面快照 | 各视图与弹层的渲染结果 | `crates/tui/tests/snapshots/` | `TestBackend` |
+| 命令行端到端 | 真实二进制的命令、退出码、JSON 结构 | `crates/cli/tests/cli_*.rs` | `std::process::Command` |
+| 性能基准 | 扫描吞吐、聚合耗时、提交耗时、峰值内存 | `crates/core/benches/` | criterion 加脚本 |
+
+全部测试只使用临时目录与生成的文件，不触碰真实的用户数据。
+
+## 2. 内存文件系统（测试替身）
+
+`MemFs` 位于 core 的 fs 模块，通过 `test-util` feature 导出，供 core、tui 的测试使用。
+
+```rust
+let fs = MemFs::builder()
+    .file("/w/a/f.txt", 1000)
+    .dir("/w/a/b")
+    .symlink("/w/a/link", "/w/a/b")
+    .hardlink("/w/a/h1", "/w/a/h2", 500)     // 同一个 inode，nlink 为 2
+    .sparse("/w/a/big", 1 << 30, 4096)        // 逻辑大小 1 GiB，只占一块
+    .denied("/w/a/secret")                    // read_dir 返回 PermissionDenied
+    .mount("/w/a/mnt", DeviceId(2))           // 不同的设备号
+    .build();
+```
+
+- `blocks` 默认由文件大小按 4096 字节向上取整，可以显式指定。
+- 故障注入：`fail_after(n)` 让第 n 次读目录失败；`remove_before_scan(path)` 模拟扫描开始前目录消失。
+- 配合取消测试：`hold(n)` 让第 n 次读目录阻塞，直到测试放行。
+
+## 3. 真实文件系统测试
+
+辅助函数放在 `tests/common/mod.rs`：
+
+| 函数 | 作用 |
+|---|---|
+| `tree(depth, fanout, files_per_dir, file_size)` | 生成确定性的目录树，返回临时目录 |
+| `make_hardlink(a, b)` | 创建硬链接 |
+| `make_symlink(target, link)` | 创建符号链接 |
+| `make_sparse(path, size)` | 创建稀疏文件 |
+| `deny_read(dir)` | 去掉目录的读权限 |
+
+规则：
+
+- 以 root 运行时跳过权限测试，并输出跳过的原因。
+- 断言分配大小时只检查非负与块对齐，不断言具体数值，因为数值因平台与文件系统而异。
+- 比较路径时使用规范化之后的结果。macOS 上 `/tmp` 是指向 `/private/tmp` 的符号链接。
+- 测试的前提在某平台不成立时跳过并标记原因，不静默通过。
+
+## 4. 需求到测试的映射
+
+对应 spec.md 第 9 章的场景清单：
+
+| 场景 | 测试 |
+|---|---|
+| 目录遍历 | `scan_traverse`（内存）、`real_fs_walk`（真实） |
+| 存储计算 | `accounting_totals`、`real_fs_sizes` |
+| 嵌套目录聚合 | `aggregate_identity`、`aggregate_matches_naive`（随机树） |
+| 空目录 | `scan_empty_dir` |
+| 隐藏文件 | `scan_hidden_included`、`scan_hidden_excluded` |
+| 符号链接 | `real_fs_symlinks`：指向目录、指向文件、悬空、循环四种 |
+| 硬链接 | `scan_hardlink_dedupe`（内存）、`real_fs_hardlink` |
+| 稀疏文件 | `real_fs_sparse` |
+| 权限错误 | `scan_permission_denied`（内存）、`real_fs_permission` |
+| 排除规则 | `scan_exclude_dir_prunes`、`scan_exclude_file`、`exclude_matching` |
+| 缓存一致性 | `storage_commit_is_atomic`、`storage_read_during_write` |
+| 重叠监控目录 | `overview_overlap` |
+| 中断的扫描 | `scan_cancel_between_dirs`、`scan_cancel_mid_dir`、`storage_keeps_old_after_cancel` |
+| 持久化与恢复 | `storage_roundtrip`、`storage_schema_too_new`、`storage_corrupt`、`storage_migrate`、`storage_reconcile` |
+| 快照对比 | `overview_delta`、`delta_unavailable_when_config_changed` |
+| 子树刷新 | `storage_subtree_refresh`、`service_subtree_falls_back_to_full` |
+| 大目录树性能 | `benches/scan.rs` 加基准脚本 |
+
+每个测试名字对应一个文件，实现在 4-2 到 4-10 之间逐步补齐。
+
+## 5. 属性测试
+
+`tests/common/rand_tree.rs` 用固定种子的线性同余法生成随机树，喂给 `MemFs`。深度、扇出、文件大小、隐藏条目、硬链接、无法访问的目录都是可配置的参数。
+
+对每棵树断言三件事：
+
+1. 每个节点都满足不变量 I-1。
+2. 聚合结果与朴素递归的参考实现逐字段一致。
+3. `jobs = 1` 与 `jobs = 4` 的扫描结果完全相同。
+
+种子覆盖 64 棵树，失败时报出种子，方便复现。
+
+## 6. 持久化测试要点
+
+| 测试 | 断言 |
+|---|---|
+| 提交原子性 | 在批量插入中途制造失败，旧快照仍然完整可读 |
+| 保留策略 | 连续提交三次后只剩当前与上一份，上一份是第二次的结果 |
+| 子树刷新 | 子树的行被替换；祖先的合计正确；祖先带 `TOTALS_PARTIAL`；`dir_id` 不冲突 |
+| 版本过新 | `user_version` 大于程序认识的最大版本时返回 `SchemaTooNew`，数据不动 |
+| 文件损坏 | 数据库文件写入垃圾字节后返回 `Corrupt` |
+| 对账 | 清单里没有的监控目录的扫描被删除；清单不可用时不删除 |
+| 读写并发 | 写事务进行期间，读连接始终读到一份完整的快照 |
+
+## 7. 界面快照测试
+
+```rust
+fn snapshot(name: &str, size: (u16, u16), script: &[Action])
+```
+
+- 用 `TestBackend::new(size)` 创建终端，驱动 `App` 走完脚本，把缓冲区渲染成带样式标记的文本，与 `tests/snapshots/<name>.snap` 比对。
+- 更新快照：`UPDATE_SNAPSHOTS=1 cargo test -p dirscope-tui`，然后在评审里逐个看差异。
+- 时间用固定时钟，数据用 `MemFs` 加内存 SQLite，所以结果可重复。
+- 覆盖范围：
+  - 总览：空、正常、扫描中、含重叠、含估算、路径不可访问，加小终端的三档。
+  - 浏览器：正常、不完整、没有可访问的子目录、空目录。
+  - 八个弹层各一张。
+
+## 8. 命令行端到端
+
+- 用 `env!("CARGO_BIN_EXE_dirscope")` 启动真实的二进制，`--config` 与 `--data-dir` 指向临时目录。
+- 断言退出码、标准输出的 JSON 结构（解析后检查字段）、标准错误的提示。
+- 覆盖：没有子命令而标准输出不是终端时退出码 2；重复添加退出码 2；扫描含不可访问目录时退出码 3；`list --json` 带 `schema_version`；`report --depth` 的层级正确。
+
+## 9. 性能基准
+
+工作负载：
+
+| 名称 | 形态 | 规模 |
+|---|---|---|
+| 宽目录 | 一层 20 万个文件 | 20 万条目 |
+| 深树 | 深度 64，每层 4 个目录，每个目录 16 个文件 | 约 100 万条目 |
+| 典型树 | 深度 6，扇出 8，每个目录 20 个文件，含 5% 硬链接 | 约 50 万条目 |
+| 多目录树 | 每个目录只有 1 个文件 | 20 万个目录 |
+
+方法：
+
+- 吞吐、聚合耗时、提交耗时用 criterion 测量，并发度取 1、2、4、8。
+- 暖缓存：重复扫描同一棵树。冷缓存：每次生成一棵新的树，首次扫描就是冷缓存。macOS 上清缓存需要管理员权限，不作为常规手段。
+- 峰值内存：macOS 用 `/usr/bin/time -l`，Linux 用 `/usr/bin/time -v`。
+- 对照：在同一棵树上运行 `du -s`，记录耗时，作为"同一数量级"的参照。
+- 产物：Phase 5 的基准报告，结论回填 roadmap.md 与 oq.md。
+
+## 10. 门禁
+
+- 提交前：格式检查、lint、受影响 crate 的测试。整个步骤完成前：全部测试、快照、文档校验。
+- `cargo test` 默认包含真实文件系统的测试。它们都跑在临时目录里，秒级完成。
+- 基准不进常规检查，按需手动运行。
+
+具体命令见 development/quality-gates.md。
