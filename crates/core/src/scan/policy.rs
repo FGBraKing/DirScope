@@ -16,6 +16,8 @@ pub struct ScanPolicy {
     pub count_dir_overhead: bool,
     /// 排除规则。
     pub exclude: GlobSet,
+    /// 原始排除规则字符串，按输入顺序保存，用于配置摘要。
+    pub exclude_patterns: Vec<String>,
     /// 排除规则是否大小写敏感。
     pub case_sensitive_exclude: bool,
 }
@@ -28,7 +30,7 @@ impl std::fmt::Debug for ScanPolicy {
             .field("same_filesystem", &self.same_filesystem)
             .field("dedupe_hardlinks", &self.dedupe_hardlinks)
             .field("count_dir_overhead", &self.count_dir_overhead)
-            .field("exclude_count", &self.exclude.len())
+            .field("exclude_patterns", &self.exclude_patterns)
             .field("case_sensitive_exclude", &self.case_sensitive_exclude)
             .finish()
     }
@@ -43,6 +45,7 @@ impl Default for ScanPolicy {
             dedupe_hardlinks: true,
             count_dir_overhead: false,
             exclude: GlobSet::empty(),
+            exclude_patterns: Vec::new(),
             case_sensitive_exclude: cfg!(target_os = "linux"),
         }
     }

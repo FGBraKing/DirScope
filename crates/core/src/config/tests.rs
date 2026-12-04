@@ -162,3 +162,166 @@ fn oq03_paths_are_not_folded() {
     assert_eq!(nfc.normalized.to_string_lossy(), "/é");
     assert_eq!(nfd.normalized.to_string_lossy(), "/e\u{301}");
 }
+
+use super::ConfigWarning;
+use super::app_config::{AppConfig, load_config};
+use super::digest::config_digest;
+use super::format::{Units, format_duration, format_relative_time, format_size};
+use super::paths::{ensure_data_dir, resolve_paths};
+use crate::scan::policy::ScanPolicy;
+use std::time::Duration;
+
+#[test]
+fn app_config_defaults_match_spec() {
+    let config = AppConfig::default();
+    assert_eq!(config.scan.jobs, 0);
+    assert!(config.scan.include_hidden);
+    assert!(!config.scan.follow_symlinks);
+    assert!(config.scan.same_filesystem);
+    assert!(config.scan.dedupe_hardlinks);
+    assert_eq!(config.refresh.schedule, "never");
+    assert!(config.history.enabled);
+    assert_eq!(config.history.retain, 2);
+    assert_eq!(config.display.size_basis, "allocated");
+    assert_eq!(config.display.units, "binary");
+    assert_eq!(config.display.precision, 1);
+    assert_eq!(config.display.stale_after, "24h");
+    assert_eq!(config.display.color, "auto");
+}
+
+#[test]
+fn app_config_loads_full_config() {
+    let text = r#"
+[scan]
+jobs = 4
+include_hidden = false
+[exclude]
+patterns = ["*.tmp"]
+[display]
+precision = 2
+size_basis = "logical"
+"#;
+    let (config, warnings) = load_config(text, std::path::Path::new("config.toml")).expect("load");
+    assert_eq!(config.scan.jobs, 4);
+    assert!(!config.scan.include_hidden);
+    assert_eq!(config.exclude.patterns, vec!["*.tmp"]);
+    assert_eq!(config.display.precision, 2);
+    assert_eq!(config.display.size_basis, "logical");
+    assert!(warnings.is_empty());
+}
+
+#[test]
+fn app_config_empty_uses_defaults() {
+    let (config, _) = load_config("", std::path::Path::new("config.toml")).expect("load");
+    assert_eq!(config.scan.jobs, 0);
+    assert_eq!(config.display.units, "binary");
+}
+
+#[test]
+fn app_config_rejects_follow_symlinks() {
+    let text = "[scan]\nfollow_symlinks = true\n";
+    let err = load_config(text, std::path::Path::new("config.toml")).expect_err("invalid");
+    assert!(matches!(err, ConfigError::InvalidValue { .. }));
+}
+
+#[test]
+fn app_config_warns_on_non_mvp_values() {
+    let text = "[refresh]\nschedule = \"daily\"\n[history]\nretain = 5\n";
+    let (_, warnings) = load_config(text, std::path::Path::new("config.toml")).expect("load");
+    assert!(warnings.iter().any(|w| w.key == "refresh.schedule"));
+    assert!(warnings.iter().any(|w| w.key == "history.retain"));
+}
+
+#[test]
+fn app_config_warns_on_unknown_key_with_full_path() {
+    let text = "[display]\nfont_size = 12\n";
+    let (_, warnings) = load_config(text, std::path::Path::new("config.toml")).expect("load");
+    assert_eq!(
+        warnings,
+        vec![ConfigWarning {
+            key: "display.font_size".to_owned(),
+            message: "unknown config key; ignored".to_owned(),
+        }]
+    );
+}
+
+#[test]
+fn app_config_rejects_bad_enum_values() {
+    for text in [
+        "[display]\nsize_basis = \"both\"\n",
+        "[display]\nunits = \"si\"\n",
+        "[display]\nprecision = 5\n",
+        "[display]\ncolor = \"rainbow\"\n",
+        "[display]\nstale_after = \"0h\"\n",
+        "[exclude]\npatterns = [\"[\"]\n",
+    ] {
+        assert!(
+            load_config(text, std::path::Path::new("config.toml")).is_err(),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn app_config_reports_syntax_error_location() {
+    let text = "[scan\njobs = 1\n";
+    let err = load_config(text, std::path::Path::new("/tmp/config.toml")).expect_err("syntax");
+    match err {
+        ConfigError::Syntax {
+            path,
+            line,
+            message,
+            ..
+        } => {
+            assert_eq!(path, std::path::PathBuf::from("/tmp/config.toml"));
+            assert!(line > 0);
+            assert!(!message.is_empty());
+        }
+        other => panic!("unexpected error: {other}"),
+    }
+}
+
+#[test]
+fn config_digest_is_stable_and_changes_with_config() {
+    let a = ScanPolicy::default();
+    let b = ScanPolicy {
+        jobs: 4,
+        ..ScanPolicy::default()
+    };
+    let digest_a = config_digest(&a);
+    assert_eq!(digest_a.len(), 16);
+    assert_eq!(digest_a, config_digest(&a));
+    assert_ne!(digest_a, config_digest(&b));
+}
+
+#[test]
+fn format_size_uses_binary_and_decimal_units() {
+    assert_eq!(format_size(512, Units::Binary, 1), "512 B");
+    assert_eq!(format_size(2048, Units::Binary, 1), "2.0 KiB");
+    assert_eq!(format_size(1_000_000, Units::Decimal, 1), "1.0 MB");
+}
+
+#[test]
+fn format_relative_time_and_duration() {
+    let now = Timestamp::from_nanoseconds(1_800_000_000_000_000_000).unwrap();
+    let then = Timestamp::from_nanoseconds(now.as_nanoseconds() - 3_600_000_000_000).unwrap();
+    assert_eq!(format_relative_time(then, now), "1 hours ago");
+    assert_eq!(format_duration(Duration::from_secs(90)), "1m 30s");
+}
+
+#[test]
+fn resolve_paths_respects_overrides() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let config = dir.path().join("cfg").join("config.toml");
+    let data = dir.path().join("data");
+    let paths = resolve_paths(Some(&config), Some(&data), None).expect("resolve");
+    assert_eq!(paths.config_file, config);
+    assert_eq!(
+        paths.watchlist_file,
+        dir.path().join("cfg").join("watchlist.toml")
+    );
+    assert_eq!(paths.data_dir, data);
+    ensure_data_dir(&paths.data_dir).expect("create dirs");
+    assert!(paths.data_dir.join("locks").exists());
+    assert!(paths.data_dir.join("logs").exists());
+}

@@ -1,1 +1,302 @@
-//! 骨架：4-5 实现。
+//! `config.toml` 的结构、默认值、加载与校验。
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use serde::Deserialize;
+
+use super::{ConfigError, ConfigWarning};
+
+/// 应用配置。
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct AppConfig {
+    /// 扫描配置。
+    pub scan: ScanConfig,
+    /// 排除配置。
+    pub exclude: ExcludeConfig,
+    /// 刷新配置。
+    pub refresh: RefreshConfig,
+    /// 历史配置。
+    pub history: HistoryConfig,
+    /// 显示配置。
+    pub display: DisplayConfig,
+    /// 存储配置。
+    pub storage: StorageConfig,
+}
+
+/// 扫描配置。
+#[derive(Clone, Debug, Deserialize)]
+#[serde(default)]
+pub struct ScanConfig {
+    /// 0 表示使用内置默认值。
+    pub jobs: usize,
+    /// 是否包含隐藏条目。
+    pub include_hidden: bool,
+    /// MVP 只支持 false。
+    pub follow_symlinks: bool,
+    /// 是否不跨文件系统。
+    pub same_filesystem: bool,
+    /// 是否对硬链接去重。
+    pub dedupe_hardlinks: bool,
+}
+
+/// 排除配置。
+#[derive(Clone, Debug, Deserialize, Default)]
+#[serde(default)]
+pub struct ExcludeConfig {
+    /// 全局排除规则。
+    pub patterns: Vec<String>,
+}
+
+/// 刷新配置。
+#[derive(Clone, Debug, Deserialize)]
+#[serde(default)]
+pub struct RefreshConfig {
+    /// 启动时是否自动扫描。
+    pub on_startup: bool,
+    /// MVP 只接受 never。
+    pub schedule: String,
+}
+
+/// 历史配置。
+#[derive(Clone, Debug, Deserialize)]
+#[serde(default)]
+pub struct HistoryConfig {
+    /// MVP 固定为 true。
+    pub enabled: bool,
+    /// MVP 固定为 2。
+    pub retain: u32,
+}
+
+/// 显示配置。
+#[derive(Clone, Debug, Deserialize)]
+#[serde(default)]
+pub struct DisplayConfig {
+    /// allocated 或 logical。
+    pub size_basis: String,
+    /// binary 或 decimal。
+    pub units: String,
+    /// 0 到 3。
+    pub precision: u8,
+    /// 是否显示相对时间。
+    pub relative_time: bool,
+    /// 陈旧阈值，如 24h。
+    pub stale_after: String,
+    /// auto、always 或 never。
+    pub color: String,
+}
+
+/// 存储配置。
+#[derive(Clone, Debug, Deserialize, Default)]
+#[serde(default)]
+pub struct StorageConfig {
+    /// 数据目录，省略时用平台默认值。
+    pub data_dir: Option<PathBuf>,
+}
+
+impl Default for ScanConfig {
+    fn default() -> Self {
+        Self {
+            jobs: 0,
+            include_hidden: true,
+            follow_symlinks: false,
+            same_filesystem: true,
+            dedupe_hardlinks: true,
+        }
+    }
+}
+
+impl Default for RefreshConfig {
+    fn default() -> Self {
+        Self {
+            on_startup: false,
+            schedule: "never".to_owned(),
+        }
+    }
+}
+
+impl Default for HistoryConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            retain: 2,
+        }
+    }
+}
+
+impl Default for DisplayConfig {
+    fn default() -> Self {
+        Self {
+            size_basis: "allocated".to_owned(),
+            units: "binary".to_owned(),
+            precision: 1,
+            relative_time: true,
+            stale_after: "24h".to_owned(),
+            color: "auto".to_owned(),
+        }
+    }
+}
+
+/// 已知键路径表，用于未知键告警。
+fn known_keys() -> BTreeSet<&'static str> {
+    [
+        "scan.jobs",
+        "scan.include_hidden",
+        "scan.follow_symlinks",
+        "scan.same_filesystem",
+        "scan.dedupe_hardlinks",
+        "exclude.patterns",
+        "refresh.on_startup",
+        "refresh.schedule",
+        "history.enabled",
+        "history.retain",
+        "display.size_basis",
+        "display.units",
+        "display.precision",
+        "display.relative_time",
+        "display.stale_after",
+        "display.color",
+        "storage.data_dir",
+    ]
+    .into_iter()
+    .collect()
+}
+
+/// 收集未知键的完整键路径。只告警，不失败。
+pub fn collect_unknown_keys(text: &str) -> Vec<ConfigWarning> {
+    let Ok(root) = text.parse::<toml::Table>() else {
+        return Vec::new();
+    };
+    let known = known_keys();
+    let mut warnings = Vec::new();
+    for (section, value) in &root {
+        let table = match value {
+            toml::Value::Table(table) => table,
+            _ => continue,
+        };
+        for key in table.keys() {
+            let path = format!("{section}.{key}");
+            if !known.contains(path.as_str()) {
+                warnings.push(ConfigWarning {
+                    key: path,
+                    message: "unknown config key; ignored".to_owned(),
+                });
+            }
+        }
+    }
+    warnings.sort_by(|a, b| a.key.cmp(&b.key));
+    warnings
+}
+
+/// 校验配置取值。
+pub fn validate(config: &AppConfig) -> Result<Vec<ConfigWarning>, ConfigError> {
+    let mut warnings = Vec::new();
+    if config.scan.follow_symlinks {
+        return Err(ConfigError::InvalidValue {
+            key: "scan.follow_symlinks".to_owned(),
+            message: "MVP only supports false".to_owned(),
+        });
+    }
+    if config.refresh.schedule != "never" {
+        warnings.push(ConfigWarning {
+            key: "refresh.schedule".to_owned(),
+            message: "only 'never' is supported in the MVP; value ignored".to_owned(),
+        });
+    }
+    if !config.history.enabled {
+        warnings.push(ConfigWarning {
+            key: "history.enabled".to_owned(),
+            message: "MVP always keeps the previous snapshot; value ignored".to_owned(),
+        });
+    }
+    if config.history.retain != 2 {
+        warnings.push(ConfigWarning {
+            key: "history.retain".to_owned(),
+            message: "MVP always retains 2 snapshots; value ignored".to_owned(),
+        });
+    }
+    for (key, valid) in [
+        (
+            "display.size_basis",
+            matches!(config.display.size_basis.as_str(), "allocated" | "logical"),
+        ),
+        (
+            "display.units",
+            matches!(config.display.units.as_str(), "binary" | "decimal"),
+        ),
+        (
+            "display.color",
+            matches!(config.display.color.as_str(), "auto" | "always" | "never"),
+        ),
+    ] {
+        if !valid {
+            return Err(ConfigError::InvalidValue {
+                key: key.to_owned(),
+                message: "unsupported value".to_owned(),
+            });
+        }
+    }
+    if config.display.precision > 3 {
+        return Err(ConfigError::InvalidValue {
+            key: "display.precision".to_owned(),
+            message: "must be between 0 and 3".to_owned(),
+        });
+    }
+    if parse_duration_hours(&config.display.stale_after).is_none_or(|hours| hours == 0) {
+        return Err(ConfigError::InvalidValue {
+            key: "display.stale_after".to_owned(),
+            message: "must be a positive duration such as 24h or 30m".to_owned(),
+        });
+    }
+    for pattern in &config.exclude.patterns {
+        globset::Glob::new(pattern).map_err(|error| ConfigError::InvalidValue {
+            key: "exclude.patterns".to_owned(),
+            message: format!("invalid pattern {pattern:?}: {error}"),
+        })?;
+    }
+    Ok(warnings)
+}
+
+/// 把 `24h`、`30m`、`1d` 这样的字符串解析为小时数。
+pub fn parse_duration_hours(text: &str) -> Option<u64> {
+    let (number, unit) = text.split_at(text.len().checked_sub(1)?);
+    let value: u64 = number.parse().ok()?;
+    match unit {
+        "m" => Some(value / 60),
+        "h" => Some(value),
+        "d" => Some(value * 24),
+        _ => None,
+    }
+}
+
+/// 从文本内容加载配置，返回配置与告警。
+pub fn load_config(
+    text: &str,
+    path: &Path,
+) -> Result<(AppConfig, Vec<ConfigWarning>), ConfigError> {
+    let config: AppConfig = toml::from_str(text).map_err(|error| {
+        // toml 0.9 的错误Display里带行列号；这里保留原文，不猜测结构。
+        ConfigError::Syntax {
+            path: path.to_path_buf(),
+            line: error.span().map(|span| span.start).unwrap_or(0),
+            column: 1,
+            message: error.to_string(),
+        }
+    })?;
+    let mut warnings = collect_unknown_keys(text);
+    warnings.extend(validate(&config)?);
+    Ok((config, warnings))
+}
+
+/// 从文件加载配置；文件不存在时返回默认值。
+pub fn load_config_file(path: &Path) -> Result<(AppConfig, Vec<ConfigWarning>), ConfigError> {
+    match fs::read_to_string(path) {
+        Ok(text) => load_config(&text, path),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            Ok((AppConfig::default(), Vec::new()))
+        }
+        Err(error) => Err(ConfigError::Io(error)),
+    }
+}
