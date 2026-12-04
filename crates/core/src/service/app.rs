@@ -43,6 +43,13 @@ impl AppService {
         let _ = store.delete_scans_not_in(&ids)?;
 
         let fs: Arc<dyn FsBackend> = Arc::new(RealFs);
+        // 清单文件只存用户路径；启动时重新计算规范路径，保证重复与重叠判断一致。
+        let mut watches = watches;
+        for watch in &mut watches {
+            if let Ok(canonical) = fs.canonicalize(&watch.path) {
+                watch.canonical_path = canonical;
+            }
+        }
         let clock: Arc<dyn Clock> = Arc::new(SystemClock);
         let inner = Arc::new(Inner {
             paths,

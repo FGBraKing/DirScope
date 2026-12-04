@@ -19,7 +19,7 @@
 | Phase 1 | 产品分析 | 完成 | [intent.md](./intent.md)、[requirement.md](./requirement.md)、[decision/0004](./decision/0004-requirement-rulings.md) |
 | Phase 2 | 技术选型 | 完成 | [decision/0001](./decision/0001-tech-stack.md) |
 | Phase 3 | 架构设计与详细方案设计 | 完成（2026-12-05） | [architecture.md](./architecture.md)、[design/](./design/README.md)、decision/0005 至 0011 |
-| Phase 4 | MVP 实现 | 进行中，4-7 完成 | 代码、测试，按 [development/](./development/README.md) 的规范提交 |
+| Phase 4 | MVP 实现 | 进行中，4-9 完成 | 代码、测试，按 [development/](./development/README.md) 的规范提交 |
 | Phase 5 | 验证与优化 | 未开始 | 基准报告、验收记录 |
 
 进入 Phase 4 的前置条件，已于 2026-12-05 全部满足：

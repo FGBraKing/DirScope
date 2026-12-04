@@ -1,0 +1,498 @@
+//! 六个非交互子命令的实现。
+
+use std::io::IsTerminal;
+use std::path::PathBuf;
+
+use dirscope_core::domain::{DisplayStatus, ScanScope};
+use dirscope_core::service::{AppService, SortKey};
+use serde::Serialize;
+
+use crate::Command;
+use crate::exit;
+use crate::output;
+
+/// 命令执行的公共上下文。
+pub struct Context {
+    /// 应用服务。
+    pub service: AppService,
+    /// 是否输出 JSON。
+    pub json: bool,
+    /// 是否抑制告警与进度。
+    pub quiet: bool,
+}
+
+/// 分派一个子命令。
+pub fn dispatch(command: &Command, ctx: &Context) -> i32 {
+    match command {
+        Command::Add { paths } => add(paths, ctx),
+        Command::Remove { path, keep_data } => remove(path, *keep_data, ctx),
+        Command::List { sort, ascending } => list(sort.as_deref(), *ascending, ctx),
+        Command::Scan { paths, all, .. } => scan(paths, *all, ctx),
+        Command::Status => list(None, false, ctx),
+        Command::Report { path, depth } => report(path.as_deref(), *depth, ctx),
+    }
+}
+
+#[derive(Serialize)]
+struct Added {
+    id: String,
+    path: String,
+}
+
+#[derive(Serialize)]
+struct Failed {
+    path: String,
+    reason: String,
+}
+
+#[derive(Serialize)]
+struct AddData {
+    added: Vec<Added>,
+    failed: Vec<Failed>,
+}
+
+fn add(paths: &[PathBuf], ctx: &Context) -> i32 {
+    let mut data = AddData {
+        added: Vec::new(),
+        failed: Vec::new(),
+    };
+    let mut partial = false;
+    for path in paths {
+        let input = path.to_string_lossy();
+        match ctx.service.add_watch(&input) {
+            Ok(watch) => data.added.push(Added {
+                id: watch.id.to_string(),
+                path: input.into_owned(),
+            }),
+            Err(error) => {
+                partial = true;
+                data.failed.push(Failed {
+                    path: input.into_owned(),
+                    reason: error.to_string(),
+                });
+            }
+        }
+    }
+    if ctx.json {
+        output::json::print(&output::json::success("add", &data, Vec::new()));
+    } else {
+        for item in &data.added {
+            println!("added  {}  {}", item.id, item.path);
+        }
+        for item in &data.failed {
+            eprintln!("failed  {}  {}", item.path, item.reason);
+        }
+    }
+    if partial { exit::PARTIAL } else { exit::OK }
+}
+
+#[derive(Serialize)]
+struct Removed {
+    id: String,
+}
+
+#[derive(Serialize)]
+struct RemoveData {
+    removed: Removed,
+    data_deleted: bool,
+}
+
+fn remove(path: &std::path::Path, keep_data: bool, ctx: &Context) -> i32 {
+    let input = path.to_string_lossy();
+    let normalized = dirscope_core::service::normalize_for_cli(&input);
+    let matches: Vec<_> = ctx
+        .service
+        .watches()
+        .into_iter()
+        .filter(|w| w.canonical_path == normalized || w.path.as_path() == path)
+        .collect();
+    let Some(watch) = matches.first() else {
+        let message = format!("watch not found: {input}");
+        emit_error("remove", &message, exit::USAGE, ctx.json);
+        return exit::USAGE;
+    };
+    let id = watch.id.clone();
+    if let Err(error) = ctx.service.remove_watch(&id, keep_data) {
+        emit_error(
+            "remove",
+            &error.to_string(),
+            exit::code_for(&error),
+            ctx.json,
+        );
+        return exit::code_for(&error);
+    }
+    let data = RemoveData {
+        removed: Removed { id: id.to_string() },
+        data_deleted: !keep_data,
+    };
+    if ctx.json {
+        output::json::print(&output::json::success("remove", &data, Vec::new()));
+    } else {
+        println!("removed  {}", id);
+    }
+    exit::OK
+}
+
+#[derive(Serialize)]
+struct WatchRow {
+    id: String,
+    path: String,
+    state: String,
+    stale: bool,
+    missing: bool,
+    allocated_size: u64,
+    allocated_size_human: String,
+    logical_size: u64,
+    logical_size_human: String,
+    total_files: u64,
+    total_dirs: u64,
+    scanned_at: Option<String>,
+    estimated: bool,
+    error_count: u32,
+}
+
+#[derive(Serialize)]
+struct ListData {
+    watches: Vec<WatchRow>,
+}
+
+fn list(sort: Option<&str>, ascending: bool, ctx: &Context) -> i32 {
+    let sort_key = match sort.unwrap_or("size") {
+        "name" => SortKey::NameAsc,
+        "files" => SortKey::FilesDesc,
+        _ => SortKey::SizeDesc,
+    };
+    let sort_key = if ascending {
+        match sort_key {
+            SortKey::SizeDesc => SortKey::SizeAsc,
+            SortKey::NameAsc => SortKey::NameDesc,
+            SortKey::FilesDesc => SortKey::FilesAsc,
+            other => other,
+        }
+    } else {
+        sort_key
+    };
+    let model = ctx.service.overview(sort_key);
+    let rows: Vec<WatchRow> = model
+        .watches
+        .iter()
+        .map(|view| {
+            let totals = view.totals.unwrap_or_default();
+            WatchRow {
+                id: view.watch.id.to_string(),
+                path: view.watch.path.display().to_string(),
+                state: state_label(view.status.display),
+                stale: view.status.display == DisplayStatus::Stale,
+                missing: view.status.display == DisplayStatus::Missing,
+                allocated_size: totals.allocated_size,
+                allocated_size_human: dirscope_core::service::format_size(
+                    totals.allocated_size,
+                    dirscope_core::service::Units::Binary,
+                    1,
+                ),
+                logical_size: totals.logical_size,
+                logical_size_human: dirscope_core::service::format_size(
+                    totals.logical_size,
+                    dirscope_core::service::Units::Binary,
+                    1,
+                ),
+                total_files: totals.total_files,
+                total_dirs: totals.total_dirs,
+                scanned_at: view.scanned_at.map(|t| t.to_string()),
+                estimated: view.estimated.estimated,
+                error_count: view.errors_total,
+            }
+        })
+        .collect();
+    if ctx.json {
+        output::json::print(&output::json::success(
+            "list",
+            &ListData { watches: rows },
+            Vec::new(),
+        ));
+    } else {
+        let lines: Vec<(String, String, u64, String)> = rows
+            .iter()
+            .map(|row| {
+                (
+                    row.path.clone(),
+                    row.allocated_size_human.clone(),
+                    row.allocated_size,
+                    row.state.clone(),
+                )
+            })
+            .collect();
+        println!("{}", output::text::watch_table(&lines));
+    }
+    exit::OK
+}
+
+#[derive(Serialize)]
+struct ScanResult {
+    id: String,
+    path: String,
+    state: String,
+    scope: String,
+    allocated_size: u64,
+    logical_size: u64,
+    error_count: u32,
+    duration_ms: u64,
+}
+
+#[derive(Serialize)]
+struct ScanData {
+    results: Vec<ScanResult>,
+    incomplete: u32,
+    failed: u32,
+}
+
+fn scan(paths: &[PathBuf], all: bool, ctx: &Context) -> i32 {
+    if paths.is_empty() != all {
+        emit_error(
+            "scan",
+            "provide either paths or --all",
+            exit::USAGE,
+            ctx.json,
+        );
+        return exit::USAGE;
+    }
+    let watches = ctx.service.watches();
+    let selected: Vec<_> = if all {
+        watches
+    } else {
+        watches
+            .into_iter()
+            .filter(|watch| {
+                paths.iter().any(|path| {
+                    watch.path == *path
+                        || watch.canonical_path == *path
+                        || path.to_string_lossy() == watch.path.display().to_string()
+                })
+            })
+            .collect()
+    };
+    if selected.is_empty() {
+        emit_error(
+            "scan",
+            "no matching watched directory",
+            exit::USAGE,
+            ctx.json,
+        );
+        return exit::USAGE;
+    }
+    let show_progress = !ctx.quiet && std::io::stderr().is_terminal();
+    let mut results = Vec::new();
+    let mut incomplete = 0;
+    let mut failed = 0;
+    for watch in selected {
+        let mut last_progress = 0_u64;
+        let mut progress_cb = |snapshot: dirscope_core::domain::ProgressSnapshot| {
+            last_progress = snapshot.entries;
+            if show_progress {
+                eprint!(
+                    "\rScanning {}... {} entries",
+                    watch.path.display(),
+                    snapshot.entries
+                );
+            }
+        };
+        match ctx
+            .service
+            .scan_blocking(&watch.id, ScanScope::Full, &mut progress_cb)
+        {
+            Ok(summary) => {
+                if show_progress {
+                    eprintln!();
+                }
+                if summary.status == dirscope_core::domain::ScanState::Incomplete {
+                    incomplete += 1;
+                }
+                results.push(ScanResult {
+                    id: watch.id.to_string(),
+                    path: watch.path.display().to_string(),
+                    state: state_label(dirscope_core::domain::DisplayStatus::Complete),
+                    scope: "full".to_owned(),
+                    allocated_size: summary.totals.allocated_size,
+                    logical_size: summary.totals.logical_size,
+                    error_count: summary.errors_total,
+                    duration_ms: summary.duration.as_millis() as u64,
+                });
+            }
+            Err(error) => {
+                failed += 1;
+                if show_progress {
+                    eprintln!();
+                }
+                let _ = last_progress;
+                results.push(ScanResult {
+                    id: watch.id.to_string(),
+                    path: watch.path.display().to_string(),
+                    state: "failed".to_owned(),
+                    scope: "full".to_owned(),
+                    allocated_size: 0,
+                    logical_size: 0,
+                    error_count: 0,
+                    duration_ms: 0,
+                });
+                let _ = error;
+            }
+        }
+    }
+    let data = ScanData {
+        results,
+        incomplete,
+        failed,
+    };
+    if ctx.json {
+        output::json::print(&output::json::success("scan", &data, Vec::new()));
+    } else {
+        for result in &data.results {
+            println!(
+                "{}  {}  {}  errors: {}",
+                result.path, result.state, result.allocated_size, result.error_count
+            );
+        }
+    }
+    if incomplete > 0 || failed > 0 {
+        exit::PARTIAL
+    } else {
+        exit::OK
+    }
+}
+
+#[derive(Serialize)]
+struct ReportWatch {
+    path: String,
+    allocated_size: u64,
+    logical_size: u64,
+    children: Vec<ReportChild>,
+}
+
+#[derive(Serialize)]
+struct ReportChild {
+    path: String,
+    depth: u32,
+    allocated_size: u64,
+}
+
+#[derive(Serialize)]
+struct ReportData {
+    generated_at: String,
+    watches: Vec<ReportWatch>,
+}
+
+fn report(path: Option<&std::path::Path>, depth: u32, ctx: &Context) -> i32 {
+    let id = match path {
+        None => None,
+        Some(path) => {
+            let normalized = dirscope_core::service::normalize_for_cli(&path.to_string_lossy());
+            let found = ctx
+                .service
+                .watches()
+                .into_iter()
+                .find(|w| w.canonical_path == normalized || w.path.as_path() == path);
+            match found {
+                Some(watch) => Some(watch.id),
+                None => {
+                    emit_error("report", "watch not found", exit::USAGE, ctx.json);
+                    return exit::USAGE;
+                }
+            }
+        }
+    };
+    let report = match ctx.service.report(id.as_ref(), depth) {
+        Ok(report) => report,
+        Err(error) => {
+            emit_error(
+                "report",
+                &error.to_string(),
+                exit::code_for(&error),
+                ctx.json,
+            );
+            return exit::code_for(&error);
+        }
+    };
+    let watches = report
+        .watches
+        .iter()
+        .map(|watch| ReportWatch {
+            path: watch.watch.path.display().to_string(),
+            allocated_size: watch
+                .snapshot
+                .as_ref()
+                .map(|s| s.totals.allocated_size)
+                .unwrap_or(0),
+            logical_size: watch
+                .snapshot
+                .as_ref()
+                .map(|s| s.totals.logical_size)
+                .unwrap_or(0),
+            children: watch
+                .dirs
+                .iter()
+                .map(|dir| ReportChild {
+                    path: dir.path.clone(),
+                    depth: dir.depth,
+                    allocated_size: dir.totals.allocated_size,
+                })
+                .collect(),
+        })
+        .collect();
+    let data = ReportData {
+        generated_at: report.generated_at.to_string(),
+        watches,
+    };
+    if ctx.json {
+        output::json::print(&output::json::success("report", &data, Vec::new()));
+    } else {
+        let lines: Vec<(u32, String, String)> = data
+            .watches
+            .iter()
+            .flat_map(|watch| {
+                watch
+                    .children
+                    .iter()
+                    .map(|child| {
+                        (
+                            child.depth,
+                            child.path.clone(),
+                            dirscope_core::service::format_size(
+                                child.allocated_size,
+                                dirscope_core::service::Units::Binary,
+                                1,
+                            ),
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        println!("{}", output::text::report_tree(&lines));
+    }
+    exit::OK
+}
+
+fn emit_error(command: &str, message: &str, code: i32, json: bool) {
+    if json {
+        output::json::print(&output::json::failure::<()>(
+            command,
+            "error",
+            message.to_owned(),
+            code,
+            Vec::new(),
+        ));
+    } else {
+        eprintln!("{message}");
+    }
+}
+
+fn state_label(status: DisplayStatus) -> String {
+    match status {
+        DisplayStatus::Queued => "queued".to_owned(),
+        DisplayStatus::Running => "scanning".to_owned(),
+        DisplayStatus::Missing => "missing".to_owned(),
+        DisplayStatus::NeverScanned => "never".to_owned(),
+        DisplayStatus::Stale => "stale".to_owned(),
+        DisplayStatus::Incomplete => "incomplete".to_owned(),
+        DisplayStatus::Complete => "ok".to_owned(),
+    }
+}

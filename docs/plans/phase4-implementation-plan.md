@@ -2,7 +2,7 @@
 
 | 项 | 内容 |
 |---|---|
-| 状态 | v1.0，执行中（4-7 完成） |
+| 状态 | v1.0，执行中（4-9 完成） |
 | 日期 | 2026-12-05 |
 | 范围 | task.md §12 Phase 4，对应 roadmap.md 的 4-1 至 4-10 |
 | 依据 | [roadmap.md](../roadmap.md)、[architecture.md](../architecture.md)、[design/](../design/README.md)、[development/](../development/README.md) |
@@ -684,7 +684,7 @@ docker run --rm -v "$PWD":/work -w /work rust:1.100.1-bookworm \
 | 4-6 | 完成 | 2026-12-05 | SQLite schema/迁移、全量提交、快照切换与保留、子树刷新、损坏恢复、对账与重置 |
 | 4-7 | 完成 | 2026-12-05 | 应用服务、扫描协调器、视图模型、总览与浏览器、八个弹层、11 张界面快照 |
 | 4-8 | 未开始 | | |
-| 4-9 | 未开始 | | |
+| 4-9 | 完成 | 2026-12-05 | 六个子命令、文本与 JSON 输出、退出码、终端启动条件；8 个端到端测试 |
 | 4-10 | 未开始 | | |
 
 ## 7. 风险与应对

@@ -13,10 +13,12 @@
 | `main.rs` | 入口：解析参数、分派、返回退出码 |
 | `exit.rs` | 退出码常量，以及错误到退出码的映射 |
 | `logging.rs` | 日志初始化：写入数据目录的 `logs/` |
-| `commands/add.rs`、`remove.rs`、`list.rs`、`scan.rs`、`status.rs`、`report.rs` | 每个子命令一个文件 |
-| `commands/tui.rs` | 没有子命令时启动界面 |
+| `commands/mod.rs` | 六个子命令的实现与分派 |
 | `output/text.rs` | 文本表格输出 |
 | `output/json.rs` | JSON 输出结构 |
+| `output/mod.rs` | 输出模块入口 |
+
+没有子命令时，由 `main.rs` 的 `start_tui` 判断终端条件并启动界面。
 
 ## 2. 命令定义
 

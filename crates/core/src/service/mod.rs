@@ -17,6 +17,7 @@ pub use coordinator::ScanEvent;
 pub use crate::config::format::{
     Units, format_absolute_time, format_duration, format_relative_time, format_size,
 };
+pub use crate::config::input_path::normalize as normalize_for_cli;
 pub use views::{
     ChildRow, CommitSummary, DirViewModel, ErrorPage, OverviewModel, Report, SortKey, WatchDetails,
     WatchReport, WatchView,
