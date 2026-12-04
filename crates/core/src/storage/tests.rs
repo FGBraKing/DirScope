@@ -1,0 +1,315 @@
+//! 持久化层测试。
+
+// 固定装置失败时直接 panic 能定位到具体用例，这里允许 unwrap/expect。
+#![allow(clippy::expect_used, clippy::unwrap_used)]
+
+use crate::domain::{
+    DirOwn, DirRecord, DirTotals, ErrorList, ErrorListBuilder, ScanOutcome, ScanScope, ScanState,
+    Timestamp, WatchId, dir_flags,
+};
+
+use super::sqlite::SqliteStore;
+use super::{StorageError, Store};
+
+fn store(dir: &tempfile::TempDir) -> SqliteStore {
+    SqliteStore::open(&dir.path().join("dirscope.db")).expect("open store")
+}
+
+fn outcome(root_size: u64, status: ScanState) -> ScanOutcome {
+    ScanOutcome {
+        scope: ScanScope::Full,
+        status,
+        started_at: Timestamp::UNIX_EPOCH,
+        finished_at: Timestamp::from_nanoseconds(1_000_000_000).unwrap(),
+        dirs: vec![
+            DirRecord {
+                dir_id: 0,
+                parent_id: None,
+                name: String::new(),
+                depth: 0,
+                path: String::new(),
+                own: DirOwn {
+                    logical_size: root_size,
+                    direct_files: 1,
+                    ..DirOwn::default()
+                },
+                totals: DirTotals {
+                    logical_size: root_size,
+                    allocated_size: root_size,
+                    total_files: 1,
+                    total_dirs: 1,
+                    ..DirTotals::default()
+                },
+                flags: 0,
+                scanned_at: Timestamp::UNIX_EPOCH,
+            },
+            DirRecord {
+                dir_id: 1,
+                parent_id: Some(0),
+                name: "a".to_owned(),
+                depth: 1,
+                path: "a".to_owned(),
+                own: DirOwn {
+                    logical_size: 10,
+                    direct_files: 1,
+                    ..DirOwn::default()
+                },
+                totals: DirTotals {
+                    logical_size: 10,
+                    allocated_size: 10,
+                    total_files: 1,
+                    total_dirs: 1,
+                    ..DirTotals::default()
+                },
+                flags: 0,
+                scanned_at: Timestamp::UNIX_EPOCH,
+            },
+        ],
+        errors: ErrorList::default(),
+        vanished: 0,
+        hardlink_skipped: 0,
+        hardlink_skipped_bytes: 0,
+        allocated_is_estimate: false,
+        config_digest: "digest".to_owned(),
+    }
+}
+
+#[test]
+fn storage_roundtrip() {
+    let dir = tempfile::tempdir().unwrap();
+    let id = WatchId::new();
+    let store = store(&dir);
+    let result = store
+        .commit_full_scan(&id, &outcome(100, ScanState::Complete))
+        .unwrap();
+    assert_eq!(result.totals.logical_size, 100);
+    let (current, previous) = store.snapshots(&id).unwrap().unwrap();
+    assert_eq!(current.scan_id, result.scan_id);
+    assert!(previous.is_none());
+    assert_eq!(store.children(current.scan_id, 0).unwrap().len(), 1);
+    assert_eq!(store.dir(current.scan_id, "a").unwrap().unwrap().name, "a");
+    assert_eq!(
+        store
+            .directories_up_to_depth(current.scan_id, 1)
+            .unwrap()
+            .len(),
+        2
+    );
+}
+
+#[test]
+fn storage_persists_across_reopen() {
+    let dir = tempfile::tempdir().unwrap();
+    let id = WatchId::new();
+    {
+        let store = store(&dir);
+        store
+            .commit_full_scan(&id, &outcome(100, ScanState::Complete))
+            .unwrap();
+    }
+    let store = store(&dir);
+    let (current, _) = store.snapshots(&id).unwrap().unwrap();
+    assert_eq!(current.totals.logical_size, 100);
+}
+
+#[test]
+fn storage_snapshot_retention_keeps_last_two() {
+    let dir = tempfile::tempdir().unwrap();
+    let id = WatchId::new();
+    let store = store(&dir);
+    for size in [100, 200, 300] {
+        store
+            .commit_full_scan(&id, &outcome(size, ScanState::Complete))
+            .unwrap();
+    }
+    let (current, previous) = store.snapshots(&id).unwrap().unwrap();
+    assert_eq!(current.totals.logical_size, 300);
+    assert_eq!(previous.unwrap().totals.logical_size, 200);
+}
+
+#[test]
+fn storage_record_attempt() {
+    let dir = tempfile::tempdir().unwrap();
+    let id = WatchId::new();
+    let store = store(&dir);
+    store
+        .record_attempt(&id, ScanState::Cancelled, Some("user cancelled"))
+        .unwrap();
+    let status = store.watch_status(&id).unwrap();
+    assert_eq!(status.last_attempt_status, Some(ScanState::Cancelled));
+    assert_eq!(
+        status.last_attempt_message.as_deref(),
+        Some("user cancelled")
+    );
+}
+
+#[test]
+fn storage_subtree_refresh_recomputes_ancestors() {
+    let dir = tempfile::tempdir().unwrap();
+    let id = WatchId::new();
+    let store = store(&dir);
+    store
+        .commit_full_scan(&id, &outcome(100, ScanState::Complete))
+        .unwrap();
+    let (current, _) = store.snapshots(&id).unwrap().unwrap();
+
+    let mut refreshed = outcome(999, ScanState::Complete);
+    refreshed.scope = ScanScope::Subtree {
+        path: "a".to_owned(),
+    };
+    // 子树刷新只产出子树根，路径用相对监控目录根的形式。
+    refreshed.dirs.truncate(1);
+    refreshed.dirs[0].path = "a".to_owned();
+    refreshed.dirs[0].depth = 1;
+    refreshed.dirs[0].parent_id = Some(0);
+    store.apply_subtree_refresh(&id, &refreshed).unwrap();
+
+    let root = store.dir(current.scan_id, "").unwrap().unwrap();
+    assert_ne!(root.flags & dir_flags::TOTALS_PARTIAL, 0);
+    assert_eq!(root.totals.logical_size, 1099);
+    let (after, _) = store.snapshots(&id).unwrap().unwrap();
+    assert_eq!(after.partial_refresh_count, 1);
+}
+
+#[test]
+fn storage_subtree_refresh_without_snapshot_is_not_found() {
+    let dir = tempfile::tempdir().unwrap();
+    let id = WatchId::new();
+    let store = store(&dir);
+    let mut result = outcome(100, ScanState::Complete);
+    result.scope = ScanScope::Subtree {
+        path: "a".to_owned(),
+    };
+    assert!(matches!(
+        store.apply_subtree_refresh(&id, &result),
+        Err(StorageError::NotFound)
+    ));
+}
+
+#[test]
+fn storage_delete_and_reconcile() {
+    let dir = tempfile::tempdir().unwrap();
+    let keep = WatchId::new();
+    let orphan = WatchId::new();
+    let store = store(&dir);
+    store
+        .commit_full_scan(&keep, &outcome(1, ScanState::Complete))
+        .unwrap();
+    store
+        .commit_full_scan(&orphan, &outcome(2, ScanState::Complete))
+        .unwrap();
+
+    assert_eq!(
+        store
+            .delete_scans_not_in(std::slice::from_ref(&keep))
+            .unwrap(),
+        1
+    );
+    assert!(store.snapshots(&orphan).unwrap().is_none());
+    store.delete_watch_data(&keep).unwrap();
+    assert!(store.snapshots(&keep).unwrap().is_none());
+}
+
+#[test]
+fn storage_reset_clears_all() {
+    let dir = tempfile::tempdir().unwrap();
+    let id = WatchId::new();
+    let store = store(&dir);
+    store
+        .commit_full_scan(&id, &outcome(1, ScanState::Complete))
+        .unwrap();
+    store.reset().unwrap();
+    assert!(store.snapshots(&id).unwrap().is_none());
+}
+
+#[test]
+fn storage_errors_paged() {
+    let dir = tempfile::tempdir().unwrap();
+    let id = WatchId::new();
+    let store = store(&dir);
+    let mut result = outcome(1, ScanState::Incomplete);
+    let mut errors = ErrorListBuilder::default();
+    errors.push_at("a", crate::domain::EntryErrorKind::Io, "first");
+    errors.push_at("b", crate::domain::EntryErrorKind::Io, "second");
+    result.errors = errors.into_list();
+    let meta = store.commit_full_scan(&id, &result).unwrap();
+    let page = store.errors(meta.scan_id, 0, 1).unwrap();
+    assert_eq!(page.len(), 1);
+    assert_eq!(page[0].message, "first");
+    assert_eq!(
+        store.errors(meta.scan_id, 1, 1).unwrap()[0].message,
+        "second"
+    );
+}
+
+#[test]
+fn storage_schema_too_new_is_rejected() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("dirscope.db");
+    {
+        let connection = rusqlite::Connection::open(&path).unwrap();
+        connection
+            .execute_batch("PRAGMA user_version = 999")
+            .unwrap();
+    }
+    assert!(matches!(
+        SqliteStore::open(&path),
+        Err(StorageError::SchemaTooNew)
+    ));
+}
+
+#[test]
+fn storage_corrupt_database_is_detected() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("dirscope.db");
+    std::fs::write(&path, b"not a sqlite database").unwrap();
+    assert!(matches!(
+        SqliteStore::open(&path),
+        Err(StorageError::Corrupt(_))
+    ));
+}
+
+#[test]
+fn storage_recover_corrupt_database_renames() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("dirscope.db");
+    std::fs::write(&path, b"garbage").unwrap();
+    let renamed = super::sqlite::recover_corrupt_database(dir.path()).unwrap();
+    assert!(!path.exists());
+    assert!(renamed.exists());
+    assert!(renamed.to_string_lossy().contains("dirscope.db.corrupt-"));
+}
+
+#[test]
+fn storage_integrity_check() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = store(&dir);
+    assert!(store.integrity_check().is_ok());
+}
+
+#[test]
+fn storage_atomicity_on_failed_batch() {
+    let dir = tempfile::tempdir().unwrap();
+    let id = WatchId::new();
+    let store = store(&dir);
+    store
+        .commit_full_scan(&id, &outcome(100, ScanState::Complete))
+        .unwrap();
+    // 用一个独立的连接注入触发器，让批量插入 dir_stats 时中途失败。
+    let connection = rusqlite::Connection::open(dir.path().join("dirscope.db")).unwrap();
+    connection
+        .execute_batch(
+            "CREATE TRIGGER fail_dir_insert BEFORE INSERT ON dir_stats
+             BEGIN SELECT RAISE(ABORT, 'injected failure'); END;",
+        )
+        .unwrap();
+    drop(connection);
+
+    assert!(
+        store
+            .commit_full_scan(&id, &outcome(200, ScanState::Complete))
+            .is_err()
+    );
+    let (current, _) = store.snapshots(&id).unwrap().unwrap();
+    assert_eq!(current.totals.logical_size, 100);
+}

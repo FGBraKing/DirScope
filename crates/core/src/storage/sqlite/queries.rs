@@ -1,0 +1,376 @@
+//! SqliteStore 的 SQL 实现。所有语句参数化，不拼接用户输入。
+
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
+
+use crate::domain::{
+    DirRecord, DirTotals, EntryErrorKind, ErrorEntry, ScanOutcome, ScanState, SnapshotMeta,
+    WatchId, dir_flags,
+};
+
+use super::super::StorageError;
+
+pub(crate) fn quick_check(connection: &Connection) -> Result<(), StorageError> {
+    let result: String = connection
+        .query_row("PRAGMA quick_check", [], |row| row.get(0))
+        .map_err(|error| StorageError::Corrupt(error.to_string()))?;
+    if result == "ok" {
+        Ok(())
+    } else {
+        Err(StorageError::Corrupt(result))
+    }
+}
+
+pub(crate) fn commit_full_scan(
+    connection: &mut Connection,
+    watch_id: &WatchId,
+    outcome: &ScanOutcome,
+) -> Result<SnapshotMeta, StorageError> {
+    let transaction = connection.transaction()?;
+    let root = outcome.dirs.first().ok_or(StorageError::NotFound)?;
+    let scan_id = insert_scan(&transaction, watch_id, outcome, &root.totals)?;
+    insert_dirs(&transaction, scan_id, &outcome.dirs)?;
+    insert_errors(&transaction, scan_id, &outcome.errors.entries)?;
+
+    let (current, previous): (Option<i64>, Option<i64>) = transaction
+        .query_row(
+            "SELECT current_scan_id, previous_scan_id FROM watch_state WHERE watch_id = ?1",
+            params![watch_id.as_str()],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?
+        .unwrap_or((None, None));
+
+    transaction.execute(
+        "INSERT INTO watch_state (watch_id, current_scan_id, previous_scan_id,
+             last_attempt_status, last_attempt_at, last_attempt_message)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+         ON CONFLICT(watch_id) DO UPDATE SET
+             current_scan_id = excluded.current_scan_id,
+             previous_scan_id = excluded.previous_scan_id,
+             last_attempt_status = excluded.last_attempt_status,
+             last_attempt_at = excluded.last_attempt_at,
+             last_attempt_message = excluded.last_attempt_message",
+        params![
+            watch_id.as_str(),
+            scan_id,
+            current,
+            attempt_status(outcome.status),
+            outcome.finished_at.to_string(),
+            Option::<String>::None,
+        ],
+    )?;
+
+    if let Some(old) = previous {
+        transaction.execute("DELETE FROM scans WHERE scan_id = ?1", params![old])?;
+    }
+    transaction.commit()?;
+
+    Ok(snapshot_meta(scan_id, watch_id, outcome, &root.totals))
+}
+
+pub(crate) fn apply_subtree_refresh(
+    connection: &mut Connection,
+    watch_id: &WatchId,
+    outcome: &ScanOutcome,
+) -> Result<SnapshotMeta, StorageError> {
+    let transaction = connection.transaction()?;
+    let current: Option<i64> = transaction
+        .query_row(
+            "SELECT current_scan_id FROM watch_state WHERE watch_id = ?1",
+            params![watch_id.as_str()],
+            |row| row.get(0),
+        )
+        .optional()?
+        .flatten();
+    let scan_id = current.ok_or(StorageError::NotFound)?;
+
+    let subtree_path = match &outcome.scope {
+        crate::domain::ScanScope::Subtree { path } => path.clone(),
+        crate::domain::ScanScope::Full => return Err(StorageError::NotFound),
+    };
+    let target: Option<(u64, Option<u64>)> = transaction
+        .query_row(
+            "SELECT dir_id, parent_id FROM dir_stats WHERE scan_id = ?1 AND path = ?2",
+            params![scan_id, subtree_path],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    let (target_id, parent_id) = target.ok_or(StorageError::NotFound)?;
+
+    // 路径前缀删除：区间 [P/, P0) 覆盖 P 之下所有路径。
+    let descendant_lower = format!("{subtree_path}/");
+    let descendant_upper = format!("{subtree_path}0");
+    transaction.execute(
+        "DELETE FROM dir_stats WHERE scan_id = ?1 AND path >= ?2 AND path < ?3",
+        params![scan_id, descendant_lower, descendant_upper],
+    )?;
+    transaction.execute(
+        "DELETE FROM dir_stats WHERE scan_id = ?1 AND dir_id = ?2",
+        params![scan_id, target_id],
+    )?;
+
+    let base: i64 = transaction
+        .query_row(
+            "SELECT COALESCE(MAX(dir_id), 0) FROM dir_stats WHERE scan_id = ?1",
+            params![scan_id],
+            |row| row.get(0),
+        )
+        .unwrap_or(0);
+    insert_dirs_with_base(&transaction, scan_id, &outcome.dirs, base, parent_id)?;
+
+    // 沿祖先链重算合计，并给每个受影响的祖先加 TOTALS_PARTIAL。
+    if let Some(mut ancestor) = parent_id {
+        loop {
+            recompute_ancestor(&transaction, scan_id, ancestor)?;
+            let next: Option<u64> = transaction
+                .query_row(
+                    "SELECT parent_id FROM dir_stats WHERE scan_id = ?1 AND dir_id = ?2",
+                    params![scan_id, ancestor],
+                    |row| row.get(0),
+                )
+                .optional()?
+                .flatten();
+            match next {
+                Some(next) => ancestor = next,
+                None => break,
+            }
+        }
+    }
+
+    let (logical, allocated, total_files, total_dirs, errors): (u64, u64, u64, u64, u32) =
+        transaction.query_row(
+            "SELECT logical_size, allocated_size, total_files, total_dirs, subtree_errors
+                 FROM dir_stats WHERE scan_id = ?1 AND dir_id = 0",
+            params![scan_id],
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                ))
+            },
+        )?;
+    transaction.execute(
+        "UPDATE scans SET logical_size = ?2, allocated_size = ?3, total_files = ?4,
+             total_dirs = ?5, subtree_errors = ?6,
+             partial_refresh_count = partial_refresh_count + 1, last_partial_at = ?7
+         WHERE scan_id = ?1",
+        params![
+            scan_id,
+            logical,
+            allocated,
+            total_files,
+            total_dirs,
+            errors,
+            outcome.finished_at.to_string(),
+        ],
+    )?;
+    transaction.execute(
+        "UPDATE watch_state SET last_attempt_status = ?2, last_attempt_at = ?3,
+             last_attempt_message = ?4 WHERE watch_id = ?1",
+        params![
+            watch_id.as_str(),
+            attempt_status(outcome.status),
+            outcome.finished_at.to_string(),
+            Option::<String>::None,
+        ],
+    )?;
+    let current_meta = super::queries_read::load_scan_meta(&transaction, scan_id)?;
+    transaction.commit()?;
+    Ok(current_meta)
+}
+
+fn recompute_ancestor(
+    transaction: &Transaction<'_>,
+    scan_id: i64,
+    dir_id: u64,
+) -> Result<(), StorageError> {
+    transaction.execute(
+        "UPDATE dir_stats SET
+             logical_size = own_logical_size + COALESCE((
+               SELECT SUM(logical_size) FROM dir_stats c
+               WHERE c.scan_id = dir_stats.scan_id AND c.parent_id = dir_stats.dir_id), 0),
+             allocated_size = own_allocated_size + COALESCE((
+               SELECT SUM(allocated_size) FROM dir_stats c
+               WHERE c.scan_id = dir_stats.scan_id AND c.parent_id = dir_stats.dir_id), 0),
+             total_files = direct_files + COALESCE((
+               SELECT SUM(total_files) FROM dir_stats c
+               WHERE c.scan_id = dir_stats.scan_id AND c.parent_id = dir_stats.dir_id), 0),
+             total_dirs = 1 + direct_dirs + COALESCE((
+               SELECT SUM(total_dirs) FROM dir_stats c
+               WHERE c.scan_id = dir_stats.scan_id AND c.parent_id = dir_stats.dir_id), 0),
+             subtree_errors = errors_here + COALESCE((
+               SELECT SUM(subtree_errors) FROM dir_stats c
+               WHERE c.scan_id = dir_stats.scan_id AND c.parent_id = dir_stats.dir_id), 0),
+             flags = flags | ?3
+         WHERE scan_id = ?1 AND dir_id = ?2",
+        params![scan_id, dir_id, dir_flags::TOTALS_PARTIAL],
+    )?;
+    Ok(())
+}
+
+fn snapshot_meta(
+    scan_id: i64,
+    watch_id: &WatchId,
+    outcome: &ScanOutcome,
+    totals: &DirTotals,
+) -> SnapshotMeta {
+    SnapshotMeta {
+        scan_id,
+        watch_id: watch_id.clone(),
+        status: outcome.status,
+        started_at: outcome.started_at,
+        finished_at: outcome.finished_at,
+        totals: *totals,
+        vanished: outcome.vanished,
+        hardlink_skipped: outcome.hardlink_skipped,
+        hardlink_skipped_bytes: outcome.hardlink_skipped_bytes,
+        errors_total: outcome.errors.total,
+        config_digest: outcome.config_digest.clone(),
+        partial_refresh_count: 0,
+        last_partial_at: None,
+    }
+}
+
+fn attempt_status(status: ScanState) -> &'static str {
+    match status {
+        ScanState::Complete => "complete",
+        _ => "incomplete",
+    }
+}
+
+pub(crate) fn status_from_str(text: &str) -> ScanState {
+    match text {
+        "complete" => ScanState::Complete,
+        _ => ScanState::Incomplete,
+    }
+}
+
+fn insert_scan(
+    transaction: &Transaction<'_>,
+    watch_id: &WatchId,
+    outcome: &ScanOutcome,
+    totals: &DirTotals,
+) -> Result<i64, StorageError> {
+    transaction.execute(
+        "INSERT INTO scans (watch_id, status, started_at, finished_at, logical_size,
+             allocated_size, total_files, total_dirs, subtree_errors, vanished,
+             hardlink_skipped, hardlink_skipped_bytes, errors_total, config_digest)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+        params![
+            watch_id.as_str(),
+            attempt_status(outcome.status),
+            outcome.started_at.to_string(),
+            outcome.finished_at.to_string(),
+            totals.logical_size,
+            totals.allocated_size,
+            totals.total_files,
+            totals.total_dirs,
+            totals.subtree_errors,
+            outcome.vanished,
+            outcome.hardlink_skipped,
+            outcome.hardlink_skipped_bytes,
+            outcome.errors.total,
+            outcome.config_digest,
+        ],
+    )?;
+    Ok(transaction.last_insert_rowid())
+}
+
+fn insert_dirs(
+    transaction: &Transaction<'_>,
+    scan_id: i64,
+    dirs: &[DirRecord],
+) -> Result<(), StorageError> {
+    // base 是已分配的最大 dir_id；-1 让根从 0 开始，满足不变量 I-3。
+    insert_dirs_with_base(transaction, scan_id, dirs, -1, None)
+}
+
+fn insert_dirs_with_base(
+    transaction: &Transaction<'_>,
+    scan_id: i64,
+    dirs: &[DirRecord],
+    base: i64,
+    root_parent: Option<u64>,
+) -> Result<(), StorageError> {
+    let mut statement = transaction.prepare(
+        "INSERT INTO dir_stats (scan_id, dir_id, parent_id, name, depth, path,
+             own_logical_size, own_allocated_size, direct_files, direct_dirs, symlinks,
+             others, excluded, errors_here, logical_size, allocated_size, total_files,
+             total_dirs, subtree_errors, flags, scanned_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14,
+                 ?15, ?16, ?17, ?18, ?19, ?20, ?21)",
+    )?;
+    for (index, dir) in dirs.iter().enumerate() {
+        let dir_id = base + index as i64 + 1;
+        let parent = if index == 0 {
+            root_parent
+        } else {
+            dir.parent_id
+        };
+        statement.execute(params![
+            scan_id,
+            dir_id,
+            parent,
+            dir.name,
+            dir.depth,
+            dir.path,
+            dir.own.logical_size,
+            dir.own.allocated_size,
+            dir.own.direct_files,
+            dir.own.direct_dirs,
+            dir.own.symlinks,
+            dir.own.others,
+            dir.own.excluded,
+            dir.own.errors_here,
+            dir.totals.logical_size,
+            dir.totals.allocated_size,
+            dir.totals.total_files,
+            dir.totals.total_dirs,
+            dir.totals.subtree_errors,
+            dir.flags,
+            dir.scanned_at.to_string(),
+        ])?;
+    }
+    Ok(())
+}
+
+fn insert_errors(
+    transaction: &Transaction<'_>,
+    scan_id: i64,
+    entries: &[ErrorEntry],
+) -> Result<(), StorageError> {
+    let mut statement = transaction.prepare(
+        "INSERT INTO scan_errors (scan_id, seq, path, kind, message) VALUES (?1, ?2, ?3, ?4, ?5)",
+    )?;
+    for (index, entry) in entries.iter().enumerate() {
+        statement.execute(params![
+            scan_id,
+            index as u32,
+            entry.path,
+            error_kind(entry.kind),
+            entry.message,
+        ])?;
+    }
+    Ok(())
+}
+
+fn error_kind(kind: EntryErrorKind) -> &'static str {
+    match kind {
+        EntryErrorKind::PermissionDenied => "permission_denied",
+        EntryErrorKind::Io => "io",
+        EntryErrorKind::ResourceExhausted => "resource_exhausted",
+        EntryErrorKind::Other => "other",
+    }
+}
+
+pub(crate) fn error_kind_from_str(text: &str) -> EntryErrorKind {
+    match text {
+        "permission_denied" => EntryErrorKind::PermissionDenied,
+        "resource_exhausted" => EntryErrorKind::ResourceExhausted,
+        "other" => EntryErrorKind::Other,
+        _ => EntryErrorKind::Io,
+    }
+}

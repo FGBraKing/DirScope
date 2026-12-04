@@ -1,0 +1,163 @@
+//! SQLite 持久化实现：读写各一个连接，WAL 模式，所有写操作单事务。
+
+pub(crate) mod migrate;
+pub(crate) mod queries;
+pub(crate) mod queries_maintenance;
+pub(crate) mod queries_read;
+pub(crate) mod schema;
+
+use std::path::Path;
+use std::sync::Mutex;
+
+use rusqlite::Connection;
+
+use super::{
+    DirRecord, ErrorEntry, ScanOutcome, ScanState, SnapshotMeta, StorageError, Store, WatchId,
+    WatchStatusRecord,
+};
+use crate::service::{Clock, SystemClock};
+
+/// SQLite 存储。
+pub struct SqliteStore {
+    read: Mutex<Connection>,
+    write: Mutex<Connection>,
+}
+
+impl SqliteStore {
+    /// 打开一个数据库，执行迁移与快速完整性检查。
+    pub fn open(path: &Path) -> Result<Self, StorageError> {
+        // SQLite 会把非数据库文件当作空库，所以先查文件头。
+        if let Ok(bytes) = std::fs::read(path)
+            && !bytes.is_empty()
+            && !bytes.starts_with(b"SQLite format 3\0")
+        {
+            return Err(StorageError::Corrupt("bad database header".to_owned()));
+        }
+        let mut read = Connection::open(path)?;
+        configure(&read)?;
+        // 强制读取 schema：非数据库文件在这一步会报 "file is not a database"。
+        let _: i64 = read
+            .query_row("SELECT count(*) FROM sqlite_master", [], |row| row.get(0))
+            .map_err(|error| StorageError::Corrupt(error.to_string()))?;
+        migrate::migrate(&mut read)?;
+        queries::quick_check(&read)?;
+
+        let write = Connection::open(path)?;
+        configure(&write)?;
+        Ok(Self {
+            read: Mutex::new(read),
+            write: Mutex::new(write),
+        })
+    }
+}
+
+fn configure(connection: &Connection) -> Result<(), StorageError> {
+    connection.execute_batch(
+        "PRAGMA journal_mode = WAL;
+         PRAGMA synchronous = NORMAL;
+         PRAGMA foreign_keys = ON;
+         PRAGMA busy_timeout = 5000;",
+    )?;
+    Ok(())
+}
+
+/// 把损坏的数据库文件改名保存，不直接删除。
+pub fn recover_corrupt_database(data_dir: &Path) -> Result<std::path::PathBuf, StorageError> {
+    let original = data_dir.join("dirscope.db");
+    let stamp = SystemClock.now().as_nanoseconds();
+    let renamed = data_dir.join(format!("dirscope.db.corrupt-{stamp}"));
+    std::fs::rename(&original, &renamed)?;
+    Ok(renamed)
+}
+
+impl Store for SqliteStore {
+    fn commit_full_scan(
+        &self,
+        watch_id: &WatchId,
+        outcome: &ScanOutcome,
+    ) -> Result<SnapshotMeta, StorageError> {
+        let mut write = self.write.lock().unwrap_or_else(|e| e.into_inner());
+        queries::commit_full_scan(&mut write, watch_id, outcome)
+    }
+
+    fn apply_subtree_refresh(
+        &self,
+        watch_id: &WatchId,
+        outcome: &ScanOutcome,
+    ) -> Result<SnapshotMeta, StorageError> {
+        let mut write = self.write.lock().unwrap_or_else(|e| e.into_inner());
+        queries::apply_subtree_refresh(&mut write, watch_id, outcome)
+    }
+
+    fn record_attempt(
+        &self,
+        watch_id: &WatchId,
+        status: ScanState,
+        message: Option<&str>,
+    ) -> Result<(), StorageError> {
+        let mut write = self.write.lock().unwrap_or_else(|e| e.into_inner());
+        queries_maintenance::record_attempt(&mut write, watch_id, status, message)
+    }
+
+    fn delete_watch_data(&self, watch_id: &WatchId) -> Result<(), StorageError> {
+        let mut write = self.write.lock().unwrap_or_else(|e| e.into_inner());
+        queries_maintenance::delete_watch_data(&mut write, watch_id)
+    }
+
+    fn delete_scans_not_in(&self, watch_ids: &[WatchId]) -> Result<u64, StorageError> {
+        let mut write = self.write.lock().unwrap_or_else(|e| e.into_inner());
+        queries_maintenance::delete_scans_not_in(&mut write, watch_ids)
+    }
+
+    fn reset(&self) -> Result<(), StorageError> {
+        let mut write = self.write.lock().unwrap_or_else(|e| e.into_inner());
+        queries_maintenance::reset(&mut write)
+    }
+
+    fn snapshots(
+        &self,
+        watch_id: &WatchId,
+    ) -> Result<Option<(SnapshotMeta, Option<SnapshotMeta>)>, StorageError> {
+        let read = self.read.lock().unwrap_or_else(|e| e.into_inner());
+        queries_read::snapshots(&read, watch_id)
+    }
+
+    fn watch_status(&self, watch_id: &WatchId) -> Result<WatchStatusRecord, StorageError> {
+        let read = self.read.lock().unwrap_or_else(|e| e.into_inner());
+        queries_read::watch_status(&read, watch_id)
+    }
+
+    fn dir(&self, scan_id: i64, path: &str) -> Result<Option<DirRecord>, StorageError> {
+        let read = self.read.lock().unwrap_or_else(|e| e.into_inner());
+        queries_read::dir(&read, scan_id, path)
+    }
+
+    fn children(&self, scan_id: i64, parent_id: u64) -> Result<Vec<DirRecord>, StorageError> {
+        let read = self.read.lock().unwrap_or_else(|e| e.into_inner());
+        queries_read::children(&read, scan_id, parent_id)
+    }
+
+    fn errors(
+        &self,
+        scan_id: i64,
+        offset: u32,
+        limit: u32,
+    ) -> Result<Vec<ErrorEntry>, StorageError> {
+        let read = self.read.lock().unwrap_or_else(|e| e.into_inner());
+        queries_read::errors(&read, scan_id, offset, limit)
+    }
+
+    fn directories_up_to_depth(
+        &self,
+        scan_id: i64,
+        max_depth: u32,
+    ) -> Result<Vec<DirRecord>, StorageError> {
+        let read = self.read.lock().unwrap_or_else(|e| e.into_inner());
+        queries_read::directories_up_to_depth(&read, scan_id, max_depth)
+    }
+
+    fn integrity_check(&self) -> Result<(), StorageError> {
+        let read = self.read.lock().unwrap_or_else(|e| e.into_inner());
+        queries::quick_check(&read)
+    }
+}

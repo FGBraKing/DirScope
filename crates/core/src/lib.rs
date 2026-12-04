@@ -25,6 +25,8 @@ mod config;
 mod fs;
 #[allow(dead_code)]
 mod scan;
+// 4-6 的持久化用例直到 4-7 接入 service 前没有生产调用方。
+#[allow(dead_code)]
 mod storage;
 
 #[cfg(feature = "test-util")]

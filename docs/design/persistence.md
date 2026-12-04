@@ -219,7 +219,9 @@ COMMIT
 | `sqlite/mod.rs` | `SqliteStore`：打开、连接管理、PRAGMA |
 | `sqlite/schema.rs` | 建表语句 |
 | `sqlite/migrate.rs` | 版本管理与迁移 |
-| `sqlite/queries.rs` | 各读写方法的 SQL |
+| `sqlite/queries.rs` | 写操作的 SQL：提交、子树刷新、祖先重算 |
+| `sqlite/queries_read.rs` | 读操作的 SQL：快照、状态、目录行、错误明细 |
+| `sqlite/queries_maintenance.rs` | 维护操作的 SQL：尝试记录、删除、对账、重置 |
 
 ## 7. 迁移
 
