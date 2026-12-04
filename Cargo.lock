@@ -447,9 +447,11 @@ dependencies = [
 name = "dirscope-tui"
 version = "0.1.0"
 dependencies = [
+ "crossterm",
  "dirscope-core",
  "ratatui",
  "serde",
+ "tempfile",
  "tracing",
  "unicode-width",
 ]

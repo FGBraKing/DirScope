@@ -83,7 +83,7 @@ impl Inner {
             watches
                 .iter()
                 .find(|w| &w.id == watch_id)
-                .map(|w| w.path.clone())
+                .map(|w| w.canonical_path.clone())
                 .ok_or_else(|| ServiceError::Message(format!("watch {watch_id} not found")))?
         };
 

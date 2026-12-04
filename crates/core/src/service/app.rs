@@ -101,12 +101,22 @@ impl AppService {
         if !check.exists {
             return Err(WatchlistError::NotFound(check.normalized.display().to_string()).into());
         }
-        if !check.is_dir {
+        // 符号链接作为监控目录时允许添加，但检查它指向的目标是否是目录。
+        let target_info = if check.is_symlink {
+            check
+                .canonical
+                .as_deref()
+                .and_then(|path| self.inner.fs.stat_path(path).ok())
+                .unwrap_or(check_info_from_path_check(&check))
+        } else {
+            check_info_from_path_check(&check)
+        };
+        if !target_info.is_dir {
             return Err(
                 WatchlistError::NotDirectory(check.normalized.display().to_string()).into(),
             );
         }
-        if !check.readable {
+        if !target_info.readable {
             return Err(WatchlistError::Unreadable(check.normalized.display().to_string()).into());
         }
         if let Some(id) = check.duplicate_of {
@@ -373,5 +383,21 @@ impl AppService {
 impl AppService {
     pub(super) fn inner_store(&self) -> &Arc<dyn Store> {
         &self.inner.store
+    }
+}
+
+impl AppService {
+    /// 供界面显示使用的当前时间，由注入的 Clock 提供。
+    pub fn now_for_ui(&self) -> Timestamp {
+        self.inner.clock.now()
+    }
+}
+
+fn check_info_from_path_check(check: &crate::config::input_path::PathCheck) -> crate::fs::PathInfo {
+    crate::fs::PathInfo {
+        exists: check.exists,
+        is_dir: check.is_dir,
+        readable: check.readable,
+        is_symlink: check.is_symlink,
     }
 }

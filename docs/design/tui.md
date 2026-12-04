@@ -22,6 +22,8 @@
 | `widgets/text_input.rs` | 单行文本输入 |
 | `widgets/overlay.rs` | 弹层容器与各弹层的内容 |
 | `widgets/progress.rs` | 进度行 |
+| `widgets/mod.rs` | 组件模块入口 |
+| `render.rs` | 视图与弹层的渲染实现 |
 
 ## 2. 线程与事件循环
 

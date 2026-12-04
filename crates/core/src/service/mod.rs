@@ -13,6 +13,10 @@ mod tests;
 
 pub use app::AppService;
 pub use coordinator::ScanEvent;
+// 展示层共用的格式化函数，由 config 重新导出。
+pub use crate::config::format::{
+    Units, format_absolute_time, format_duration, format_relative_time, format_size,
+};
 pub use views::{
     ChildRow, CommitSummary, DirViewModel, ErrorPage, OverviewModel, Report, SortKey, WatchDetails,
     WatchReport, WatchView,

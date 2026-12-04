@@ -16,7 +16,8 @@
 
 | crate | 用途 | 用在 | 必要性 | 说明 |
 |---|---|---|---|---|
-| ratatui | TUI 框架 | tui | 必须 | [ADR-0001](../decision/0001-tech-stack.md)。Crossterm 作为后端由它引入 |
+| ratatui | TUI 框架 | tui | 必须 | [ADR-0001](../decision/0001-tech-stack.md) |
+| crossterm | 终端事件与原始模式 | tui | 必须 | ratatui 0.30 不再重导出 crossterm，官方要求直接依赖；版本与 ratatui 传递依赖一致（0.29） |
 | clap | 命令行参数解析 | cli | 必须 | 用 derive 特性。手写解析的代价大，帮助文本的质量也差 |
 | serde | 序列化与反序列化 | core、tui、cli | 必须 | 配置文件与 JSON 输出 |
 | serde_json | JSON 输出与解析 | cli | 必须 | |

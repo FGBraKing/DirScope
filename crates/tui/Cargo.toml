@@ -4,11 +4,15 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+crossterm = "0.29"
 dirscope-core = { path = "../core" }
 ratatui = "0.30"
 serde = { version = "1", features = ["derive"] }
 tracing = "0.1"
 unicode-width = "0.2"
+
+[dev-dependencies]
+tempfile = "3"
 
 [lints]
 workspace = true
