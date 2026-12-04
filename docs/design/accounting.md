@@ -60,7 +60,7 @@ pub fn aggregate(nodes: &mut [DirNode]);
 ```
 
 - 复杂度与节点数成线性关系，没有堆分配，没有锁。
-- `DirTotals::from_own`：`logical_size`、`allocated_size`、`total_files`（取 `direct_files`）、`total_dirs`（取 `direct_dirs`）、`subtree_errors`（取 `errors_here`）。
+- `DirTotals::from_own`：`logical_size`、`allocated_size`、`total_files`（取 `direct_files`）、`total_dirs`（取 0）、`subtree_errors`（取 `errors_here`）。聚合时每个节点自身另加 1 个目录，子目录数由子节点累加。`total_dirs` 不取 `direct_dirs`：那样再累加子节点会把每个子目录计两次（4-3 实现时修正）。
 - 聚合完成后，不变量 I-1 对每个节点成立。
 
 ## 4. 硬链接去重（hardlink.rs）

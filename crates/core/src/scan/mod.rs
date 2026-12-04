@@ -18,8 +18,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::domain::{
-    DirRecord, DirTotals, ErrorListBuilder, ProgressSnapshot, ScanFatalError, ScanOutcome,
-    ScanScope, ScanState, Timestamp, dir_flags,
+    DirRecord, ErrorListBuilder, ProgressSnapshot, ScanFatalError, ScanOutcome, ScanScope,
+    ScanState, Timestamp, dir_flags,
 };
 use crate::fs::{DeviceId, EntryKind, EntryStat, FsBackend, InodeKey};
 use crate::service::{Clock, SystemClock};
@@ -156,16 +156,8 @@ impl ScanEngine {
             return Err(ScanFatalError::Cancelled);
         }
 
-        // 4-2 的临时聚合：合计等于直属值。4-3 替换为自底向上聚合。
-        for node in &mut nodes {
-            node.totals = DirTotals {
-                logical_size: node.own.logical_size,
-                allocated_size: node.own.allocated_size,
-                total_files: node.own.direct_files,
-                total_dirs: 1 + node.own.direct_dirs,
-                subtree_errors: node.own.errors_here,
-            };
-        }
+        // 自底向上聚合：每个节点的合计等于直属值加直接子目录合计之和。
+        crate::accounting::aggregate::aggregate(&mut nodes);
 
         let finished_at = SystemClock.now();
         let status = if errors.total() == 0 {
