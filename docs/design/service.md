@@ -12,7 +12,10 @@ service 是展示层唯一的入口。它持有配置、清单、存储、文件
 
 | 文件 | 内容 |
 |---|---|
-| `mod.rs` | `AppService` 的构造与用例方法、`ServiceError` |
+| `mod.rs` | `Clock`、`AppPaths`、`ServiceError` 等类型 |
+| `app.rs` | `AppService` 的构造、清单与扫描用例 |
+| `queries.rs` | `AppService` 的查询与维护用例 |
+| `inner.rs` | 内部状态与实际扫描执行器 |
 | `coordinator.rs` | 扫描协调器 |
 | `views.rs` | 视图模型的拼装 |
 
@@ -116,7 +119,7 @@ impl AppService {
 ```rust
 pub enum ScanEvent {
     Progress { watch_id: WatchId, progress: ProgressSnapshot },
-    Finished { watch_id: WatchId, result: Result<CommitSummary, ServiceError> },
+    Finished { watch_id: WatchId, result: Result<CommitSummary, String> },
 }
 
 pub struct CommitSummary {

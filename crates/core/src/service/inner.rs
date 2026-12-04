@@ -1,0 +1,185 @@
+//! 应用服务的内部状态与实际扫描执行器。
+
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, RwLock};
+use std::time::Instant;
+
+use super::coordinator::{CancelTokenHandle, ScanExecutor};
+use super::views::CommitSummary;
+use super::{AppPaths, Clock, ServiceError};
+use crate::config::watchlist_file::write_watchlist;
+use crate::domain::{ProgressSnapshot, ScanFatalError, ScanOutcome, ScanScope, ScanState, WatchId};
+use crate::fs::FsBackend;
+use crate::scan::ScanEngine;
+use crate::scan::cancel::CancelToken;
+use crate::scan::policy::{ScanPolicy, build_exclude};
+use crate::storage::Store;
+
+/// 应用服务的内部状态。实现 `ScanExecutor` 以执行真实扫描。
+pub(super) struct Inner {
+    pub(super) paths: AppPaths,
+    pub(super) config: crate::config::app_config::AppConfig,
+    pub(super) watchlist: RwLock<Vec<crate::domain::Watch>>,
+    pub(super) store: Arc<dyn Store>,
+    pub(super) fs: Arc<dyn FsBackend>,
+    pub(super) clock: Arc<dyn Clock>,
+    pub(super) jobs: usize,
+    pub(super) stopping: AtomicBool,
+}
+
+impl Inner {
+    /// 保存当前清单到文件。
+    pub(super) fn persist_watchlist(&self) -> Result<(), ServiceError> {
+        let watches = self.watchlist.read().unwrap_or_else(|e| e.into_inner());
+        write_watchlist(&self.paths.watchlist_file, &watches).map_err(ServiceError::from)
+    }
+
+    /// 合成一个监控目录的扫描配置。
+    pub(super) fn policy_for(&self, watch_id: &WatchId) -> Result<ScanPolicy, ServiceError> {
+        let watches = self.watchlist.read().unwrap_or_else(|e| e.into_inner());
+        let watch = watches
+            .iter()
+            .find(|w| &w.id == watch_id)
+            .ok_or_else(|| ServiceError::Message(format!("watch {watch_id} not found")))?;
+        let mut patterns = self.config.exclude.patterns.clone();
+        patterns.extend(watch.overrides.exclude.iter().cloned());
+        let exclude = build_exclude(&patterns, cfg!(target_os = "linux"))
+            .map_err(ServiceError::InvalidArgument)?;
+        let jobs = if self.jobs == 0 { 1 } else { self.jobs };
+        Ok(ScanPolicy {
+            jobs,
+            include_hidden: watch
+                .overrides
+                .include_hidden
+                .unwrap_or(self.config.scan.include_hidden),
+            same_filesystem: watch
+                .overrides
+                .same_filesystem
+                .unwrap_or(self.config.scan.same_filesystem),
+            dedupe_hardlinks: watch
+                .overrides
+                .dedupe_hardlinks
+                .unwrap_or(self.config.scan.dedupe_hardlinks),
+            count_dir_overhead: false,
+            exclude,
+            exclude_patterns: patterns,
+            case_sensitive_exclude: cfg!(target_os = "linux"),
+        })
+    }
+
+    /// 执行一次扫描并提交，返回摘要。
+    pub(super) fn perform_scan(
+        &self,
+        watch_id: &WatchId,
+        scope: &ScanScope,
+        cancel: &CancelTokenHandle,
+        emit: &dyn Fn(ProgressSnapshot),
+    ) -> Result<CommitSummary, ServiceError> {
+        let started = Instant::now();
+        let started_at = self.clock.now();
+        let policy = self.policy_for(watch_id)?;
+        let root = {
+            let watches = self.watchlist.read().unwrap_or_else(|e| e.into_inner());
+            watches
+                .iter()
+                .find(|w| &w.id == watch_id)
+                .map(|w| w.path.clone())
+                .ok_or_else(|| ServiceError::Message(format!("watch {watch_id} not found")))?
+        };
+
+        let estimate_base = self
+            .store
+            .snapshots(watch_id)?
+            .and_then(|(current, _)| current.totals.total_files.into());
+        let token = CancelToken::new();
+        // 把协调器的取消句柄桥接到扫描引擎的令牌。
+        let bridge = token.clone();
+        let bridge_stop = cancel.clone();
+        let bridge_done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let done_for_thread = Arc::clone(&bridge_done);
+        let bridge_thread = std::thread::spawn(move || {
+            while !bridge_stop.is_set()
+                && !done_for_thread.load(std::sync::atomic::Ordering::SeqCst)
+            {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            if bridge_stop.is_set() {
+                bridge.cancel();
+            }
+        });
+
+        let engine = ScanEngine::new(Arc::clone(&self.fs), policy);
+        let outcome: Result<ScanOutcome, ScanFatalError> = engine.run(
+            &root,
+            scope.clone(),
+            &token,
+            started_at,
+            estimate_base,
+            emit,
+        );
+        bridge_done.store(true, std::sync::atomic::Ordering::SeqCst);
+        let _ = bridge_thread.join();
+
+        let outcome = match outcome {
+            Ok(outcome) => outcome,
+            Err(ScanFatalError::Cancelled) => {
+                self.store.record_attempt(
+                    watch_id,
+                    ScanState::Cancelled,
+                    Some("scan cancelled"),
+                )?;
+                return Err(ServiceError::Cancelled);
+            }
+            Err(error) => {
+                self.store
+                    .record_attempt(watch_id, ScanState::Failed, Some(&error.to_string()))?;
+                return Err(ServiceError::Scan(error));
+            }
+        };
+
+        let meta = match scope {
+            ScanScope::Full => self.store.commit_full_scan(watch_id, &outcome)?,
+            ScanScope::Subtree { .. } => {
+                match self.store.apply_subtree_refresh(watch_id, &outcome) {
+                    Ok(meta) => meta,
+                    Err(crate::storage::StorageError::NotFound) => {
+                        // 回退为全量扫描，只回退一次。
+                        let full = ScanScope::Full;
+                        let outcome = engine.run(
+                            &root,
+                            full.clone(),
+                            &token,
+                            started_at,
+                            estimate_base,
+                            emit,
+                        )?;
+                        self.store.commit_full_scan(watch_id, &outcome)?
+                    }
+                    Err(error) => return Err(ServiceError::Storage(error)),
+                }
+            }
+        };
+
+        Ok(CommitSummary {
+            scan_id: meta.scan_id,
+            watch_id: watch_id.clone(),
+            status: outcome.status,
+            scope: scope.clone(),
+            totals: outcome.dirs.first().map(|d| d.totals).unwrap_or_default(),
+            errors_total: outcome.errors.total,
+            duration: started.elapsed(),
+        })
+    }
+}
+
+impl ScanExecutor for Inner {
+    fn execute(
+        &self,
+        watch_id: &WatchId,
+        scope: &ScanScope,
+        cancel: &CancelTokenHandle,
+        emit: &dyn Fn(ProgressSnapshot),
+    ) -> Result<CommitSummary, ServiceError> {
+        self.perform_scan(watch_id, scope, cancel, emit)
+    }
+}

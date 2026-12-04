@@ -1,0 +1,259 @@
+//! AppService 的查询与维护用例。
+
+use super::app::AppService;
+use super::views::{ChildRow, DirViewModel, ErrorPage, Report, SortKey, WatchReport, WatchView};
+use super::{ServiceError, WatchlistError};
+use crate::accounting::estimate::{Estimate, EstimateReason};
+use crate::accounting::overview::{
+    DeltaUnavailable, SizeBasis, WatchSummary, aggregate_overview, delta, own_bytes,
+};
+use crate::domain::{DisplayStatus, EntryErrorKind, Watch, WatchId, WatchStatus, dir_flags};
+
+impl AppService {
+    /// 构造总览视图模型。
+    pub fn overview(&self, sort: SortKey) -> super::views::OverviewModel {
+        let watches = self.watches();
+        let snapshots: Vec<_> = watches
+            .iter()
+            .map(|watch| self.inner_store_snapshots(&watch.id).ok().flatten())
+            .collect();
+        let mut views: Vec<WatchView> = Vec::new();
+        for (index, watch) in watches.iter().enumerate() {
+            let status = self.derive_status(watch).unwrap_or(WatchStatus {
+                display: DisplayStatus::NeverScanned,
+                last_attempt: None,
+                data_from: None,
+            });
+            let (current, previous) = snapshots[index].clone().unzip();
+            let previous = previous.flatten();
+            let totals = current.as_ref().map(|s| s.totals);
+            let scanned_at = current.as_ref().map(|s| s.finished_at);
+            let errors_total = current.as_ref().map(|s| s.errors_total).unwrap_or(0);
+            let estimated = if current
+                .as_ref()
+                .is_some_and(|s| s.partial_refresh_count > 0)
+            {
+                Estimate::of(EstimateReason::PartialRefresh)
+            } else {
+                Estimate::default()
+            };
+            let progress = self
+                .active_scans()
+                .into_iter()
+                .find(|(id, _)| id == &watch.id)
+                .and_then(|(_, p)| p);
+            views.push(WatchView {
+                watch: watch.clone(),
+                status,
+                totals,
+                scanned_at,
+                delta: current
+                    .as_ref()
+                    .map(|c| delta(c, previous.as_ref()))
+                    .unwrap_or(Err(DeltaUnavailable::NoPrevious)),
+                estimated,
+                covered_by: Vec::new(),
+                errors_total,
+                progress,
+            });
+        }
+        let summaries: Vec<WatchSummary<'_>> = watches
+            .iter()
+            .enumerate()
+            .map(|(index, watch)| WatchSummary {
+                watch,
+                snapshot: snapshots[index].as_ref().map(|(c, _)| c),
+            })
+            .collect();
+        let aggregate = aggregate_overview(&summaries);
+        for view in &mut views {
+            view.covered_by = aggregate
+                .overlap_groups
+                .iter()
+                .filter(|group| group.inners.contains(&view.watch.id))
+                .map(|group| group.outer.clone())
+                .collect();
+            if aggregate.estimated.estimated && !view.covered_by.is_empty() {
+                view.estimated = aggregate.estimated;
+            }
+        }
+        sort_views(&mut views, sort);
+        super::views::OverviewModel {
+            watches: views,
+            aggregate,
+        }
+    }
+
+    /// 读取目录浏览器视图。
+    pub fn explorer(
+        &self,
+        id: &WatchId,
+        path: &str,
+        sort: SortKey,
+    ) -> Result<DirViewModel, ServiceError> {
+        let watch = self
+            .watches()
+            .into_iter()
+            .find(|w| &w.id == id)
+            .ok_or_else(|| WatchlistError::NotFoundWatch(id.to_string()))?;
+        let (current, _) = self
+            .inner_store_snapshots(id)?
+            .ok_or_else(|| ServiceError::Message("no snapshot for watch".to_owned()))?;
+        let mut resolved = path.to_owned();
+        let mut found = self.inner_store_dir(current.scan_id, &resolved)?;
+        // 路径不在快照里时退到最近仍然存在的祖先。
+        while found.is_none() {
+            resolved = match resolved.rsplit_once('/') {
+                Some((parent, _)) => parent.to_owned(),
+                None => String::new(),
+            };
+            found = self.inner_store_dir(current.scan_id, &resolved)?;
+            if resolved.is_empty() && found.is_none() {
+                return Err(ServiceError::Message("no root in snapshot".to_owned()));
+            }
+        }
+        let dir = match found {
+            Some(dir) => dir,
+            None => unreachable!("loop exits only with Some"),
+        };
+        let child_records = self.inner_store_children(current.scan_id, dir.dir_id)?;
+        let mut children: Vec<ChildRow> = child_records
+            .into_iter()
+            .map(|record| {
+                let percent = (dir.totals.logical_size > 0)
+                    .then(|| record.totals.logical_size as f32 / dir.totals.logical_size as f32);
+                ChildRow {
+                    estimated: record.flags & dir_flags::TOTALS_PARTIAL != 0,
+                    record,
+                    percent,
+                }
+            })
+            .collect();
+        sort_children(&mut children, sort);
+        let child_dirs: Vec<_> = children.iter().map(|c| c.record.clone()).collect();
+        let own = own_bytes(&dir, &child_dirs, SizeBasis::Logical);
+        let own_percent =
+            (dir.totals.logical_size > 0).then(|| own as f32 / dir.totals.logical_size as f32);
+        let stale = self
+            .inner_now()
+            .as_nanoseconds()
+            .saturating_sub(current.finished_at.as_nanoseconds())
+            > 86_400_000_000_000;
+        Ok(DirViewModel {
+            watch,
+            path: resolved,
+            dir,
+            children,
+            own_bytes: own,
+            own_percent,
+            snapshot: current,
+            stale,
+        })
+    }
+
+    /// 分页读取错误明细。
+    pub fn errors(&self, id: &WatchId, offset: u32, limit: u32) -> Result<ErrorPage, ServiceError> {
+        let (current, _) = self
+            .inner_store_snapshots(id)?
+            .ok_or_else(|| ServiceError::Message("no snapshot for watch".to_owned()))?;
+        let entries = self.inner_store_errors(current.scan_id, offset, limit)?;
+        let mut by_kind: Vec<(EntryErrorKind, u32)> = Vec::new();
+        for entry in &entries {
+            if let Some((_, count)) = by_kind.iter_mut().find(|(kind, _)| kind == &entry.kind) {
+                *count += 1;
+            } else {
+                by_kind.push((entry.kind, 1));
+            }
+        }
+        Ok(ErrorPage {
+            entries,
+            total: current.errors_total,
+            by_kind,
+        })
+    }
+
+    /// 构造报告。
+    pub fn report(&self, id: Option<&WatchId>, depth: u32) -> Result<Report, ServiceError> {
+        let watches: Vec<Watch> = match id {
+            Some(id) => vec![
+                self.watches()
+                    .into_iter()
+                    .find(|w| &w.id == id)
+                    .ok_or_else(|| WatchlistError::NotFoundWatch(id.to_string()))?,
+            ],
+            None => self.watches(),
+        };
+        let mut reports = Vec::new();
+        for watch in watches {
+            let snapshot = self
+                .inner_store_snapshots(&watch.id)?
+                .map(|(current, _)| current);
+            let dirs = match &snapshot {
+                Some(snapshot) => self.inner_store_dirs_up_to_depth(snapshot.scan_id, depth)?,
+                None => Vec::new(),
+            };
+            reports.push(WatchReport {
+                watch,
+                snapshot,
+                dirs,
+            });
+        }
+        Ok(Report {
+            generated_at: self.inner_now(),
+            watches: reports,
+        })
+    }
+
+    /// 对账：删除清单里已经不存在的监控目录的扫描数据。
+    pub fn reconcile(&self) -> Result<u64, ServiceError> {
+        let ids: Vec<WatchId> = self.watches().into_iter().map(|w| w.id).collect();
+        Ok(self.inner_store().delete_scans_not_in(&ids)?)
+    }
+
+    /// 重置缓存。
+    pub fn reset_cache(&self) -> Result<(), ServiceError> {
+        self.cancel_all();
+        Ok(self.inner_store().reset()?)
+    }
+}
+
+fn sort_views(views: &mut [WatchView], sort: SortKey) {
+    use std::cmp::Reverse;
+    match sort {
+        SortKey::SizeDesc => views.sort_by_key(|view| Reverse(view.size_value())),
+        SortKey::SizeAsc => views.sort_by_key(|view| view.size_value()),
+        SortKey::NameAsc => views.sort_by(|a, b| a.watch.path.cmp(&b.watch.path)),
+        SortKey::NameDesc => views.sort_by(|a, b| b.watch.path.cmp(&a.watch.path)),
+        SortKey::FilesDesc => views.sort_by_key(|view| Reverse(view.file_count())),
+        SortKey::FilesAsc => views.sort_by_key(|view| view.file_count()),
+    }
+}
+
+impl WatchView {
+    fn size_value(&self) -> u64 {
+        self.totals.map(|t| t.allocated_size).unwrap_or(0)
+    }
+
+    fn file_count(&self) -> u64 {
+        self.totals.map(|t| t.total_files).unwrap_or(0)
+    }
+}
+
+fn sort_children(children: &mut [ChildRow], sort: SortKey) {
+    match sort {
+        SortKey::NameAsc => children.sort_by(|a, b| a.record.name.cmp(&b.record.name)),
+        SortKey::NameDesc => children.sort_by(|a, b| b.record.name.cmp(&a.record.name)),
+        SortKey::FilesAsc => children.sort_by(|a, b| {
+            a.record
+                .totals
+                .total_files
+                .cmp(&b.record.totals.total_files)
+        }),
+        _ => children.sort_by(|a, b| {
+            b.record
+                .totals
+                .allocated_size
+                .cmp(&a.record.totals.allocated_size)
+        }),
+    }
+}
