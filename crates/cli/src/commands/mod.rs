@@ -1,6 +1,6 @@
 //! 六个非交互子命令的实现。
 
-use std::io::IsTerminal;
+use std::io::{BufWriter, IsTerminal, Write as _};
 use std::path::PathBuf;
 
 use dirscope_core::domain::{DisplayStatus, ScanScope};
@@ -513,74 +513,75 @@ fn report(path: Option<&std::path::Path>, depth: u32, ctx: &Context) -> i32 {
             return exit::code_for(&error);
         }
     };
-    let watches = report
-        .watches
-        .iter()
-        .map(|watch| ReportWatch {
-            path: watch.watch.path.display().to_string(),
-            scanned: watch.snapshot.is_some(),
-            allocated_size: watch
-                .snapshot
-                .as_ref()
-                .map(|s| s.totals.allocated_size)
-                .unwrap_or(0),
-            logical_size: watch
-                .snapshot
-                .as_ref()
-                .map(|s| s.totals.logical_size)
-                .unwrap_or(0),
-            children: watch
-                .dirs
-                .iter()
-                .map(|dir| ReportChild {
-                    path: dir.path.clone(),
-                    depth: dir.depth,
-                    allocated_size: dir.totals.allocated_size,
-                })
-                .collect(),
-        })
-        .collect();
-    let data = ReportData {
-        generated_at: report.generated_at.to_string(),
-        watches,
-    };
     if ctx.json {
+        let watches = report
+            .watches
+            .iter()
+            .map(|watch| ReportWatch {
+                path: watch.watch.path.display().to_string(),
+                scanned: watch.snapshot.is_some(),
+                allocated_size: watch
+                    .snapshot
+                    .as_ref()
+                    .map(|s| s.totals.allocated_size)
+                    .unwrap_or(0),
+                logical_size: watch
+                    .snapshot
+                    .as_ref()
+                    .map(|s| s.totals.logical_size)
+                    .unwrap_or(0),
+                children: watch
+                    .dirs
+                    .iter()
+                    .map(|dir| ReportChild {
+                        path: dir.path.clone(),
+                        depth: dir.depth,
+                        allocated_size: dir.totals.allocated_size,
+                    })
+                    .collect(),
+            })
+            .collect();
+        let data = ReportData {
+            generated_at: report.generated_at.to_string(),
+            watches,
+        };
         output::json::print(&output::json::success("report", &data, Vec::new()));
     } else {
         let prefs = ctx.service.display_preferences();
-        let lines: Vec<(u32, String, String)> = data
-            .watches
-            .iter()
-            .flat_map(|watch| {
-                let label = if watch.scanned {
-                    watch.path.clone()
-                } else {
-                    format!("{} (not scanned)", watch.path)
-                };
-                let mut lines = vec![(
-                    0,
-                    label,
+        // 文本报告经 BufWriter 逐行写出，不构造 ReportData、全量行列表和一个大字符串。
+        let stdout = std::io::stdout();
+        let mut out = BufWriter::new(stdout.lock());
+        for watch in &report.watches {
+            let label = match &watch.snapshot {
+                Some(_) => watch.watch.path.display().to_string(),
+                None => format!("{} (not scanned)", watch.watch.path.display()),
+            };
+            let allocated = watch
+                .snapshot
+                .as_ref()
+                .map(|s| s.totals.allocated_size)
+                .unwrap_or(0);
+            let _ = writeln!(
+                out,
+                "{}  {}",
+                label,
+                dirscope_core::service::format_size(allocated, prefs.units, prefs.precision)
+            );
+            for dir in &watch.dirs {
+                let _ = writeln!(
+                    out,
+                    "{}{}  {}",
+                    "  ".repeat(dir.depth as usize + 1),
+                    dir.path,
                     dirscope_core::service::format_size(
-                        watch.allocated_size,
+                        dir.totals.allocated_size,
                         prefs.units,
-                        prefs.precision,
-                    ),
-                )];
-                lines.extend(watch.children.iter().map(|child| {
-                    (
-                        child.depth + 1,
-                        child.path.clone(),
-                        dirscope_core::service::format_size(
-                            child.allocated_size,
-                            prefs.units,
-                            prefs.precision,
-                        ),
+                        prefs.precision
                     )
-                }));
-                lines
-            })
-            .collect();
-        safe_println!("{}", output::text::report_tree(&lines));
+                );
+            }
+        }
+        let _ = out.flush();
     }
     exit::OK
 }

@@ -14,18 +14,6 @@ pub fn watch_table(rows: &[(String, String, u64, String)]) -> String {
     lines.join("\n")
 }
 
-/// 报告文本的树形输出。
-pub fn report_tree(lines: &[(u32, String, String)]) -> String {
-    lines
-        .iter()
-        .map(|(depth, name, detail)| {
-            let indent = "  ".repeat(*depth as usize);
-            format!("{indent}{name}  {detail}")
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
 fn truncate(text: &str, max: usize) -> String {
     if text.chars().count() <= max {
         return text.to_owned();
