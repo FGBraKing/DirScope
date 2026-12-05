@@ -3,15 +3,19 @@
 DirScope 是一个离线运行的目录存储占用查看器：监控若干目录，扫描它们的存储占用，
 在终端里查看总览与目录浏览器。它对被监控目录**只读**：不会删除、移动或修改任何用户文件。
 
-## 安装
+## 从源码安装
 
-需要 Rust 1.100.1（见 `rust-toolchain.toml`）与 Apple clang（macOS）或 GCC（Linux）。
+运行要求：Rust 1.100.1（见 `rust-toolchain.toml`）、C 编译器（macOS 上是 Xcode 命令行工具的 Apple clang，Linux 上是 GCC）、至少 80×24 的终端。程序离线运行，不需要账户或网络。macOS 与 Linux 都能构建；Linux 目前只做过自动化验证，没有性能基准与真实终端手测。
 
 ```bash
+git clone https://github.com/FGBraKing/DirScope.git
+cd DirScope
+git checkout v0.1.0
 cargo build --release
+./target/release/dirscope --help
 ```
 
-可执行文件在 `target/release/dirscope`。
+可执行文件在 `target/release/dirscope`；也可以把该目录加入 `PATH`，或执行 `cargo install --path .`。仓库内的 `Cargo.lock` 已提交，构建使用锁定的依赖版本。
 
 ## 快速开始
 
@@ -118,7 +122,7 @@ color = "auto"              # auto / always / never
 - macOS 上 `st_dev` 分不清系统卷与数据卷，不建议监控 `/` 与 `/System`。
 - 病态挂载（NFS 硬挂载、失联网络盘）上的取消可能不生效；界面仍可操作，等待上限 2 秒。
 - Linux 是"能构建、自动化测试通过"的支持级别：没有做过性能基准，也没有在真实终端里手测（验证机是单核）。
-- 目录数上百万的树，扫描时内存可能到几百 MiB（约 740 字节每个目录）。
+- 目录数上百万的树，扫描时进程峰值内存可能到几百 MiB；该读数含干净映射页，不是纯堆占用，见[基准报告](docs/reviews/2026-12-05-benchmark.md)第 15 章。
 - Linux 的验证记录：格式检查、lint、全部测试通过（2026-12-05）。
 - 浏览器中按 `r` 刷新当前目录的子树；按 `R` 刷新全部。
 - 子树刷新后受影响的合计是估算值，直到下一次全量扫描。
