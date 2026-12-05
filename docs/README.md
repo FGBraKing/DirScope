@@ -67,4 +67,4 @@
 
 ## 状态
 
-Phase 1 至 Phase 4 已完成并确认（Phase 4 于 2026-12-05 通过 MVP 评审）。当前在 Phase 5：5-0 稳定化（5-0a 至 5-0g）已全部关闭，5-0f 的 Linux 门禁通过、真实目录验收留到 5-3；下一步是有界并发 5-1。执行状态见 [plans/2026-12-05-remediation-plan.md](./plans/2026-12-05-remediation-plan.md) 第 4.8 节。
+Phase 1 至 Phase 4 已完成并确认（Phase 4 于 2026-12-05 通过 MVP 评审）。Phase 5 已完成（5-0 稳定化、5-1 并发实验、5-2 基准与优化、5-3 双平台验收）。MVP 验收标准五条中三条勾选，两条因百万条目档推迟与终端键位未逐一手测而保持开放，理由见 [roadmap.md](./roadmap.md) 第 3 章。执行状态见 [plans/2026-12-05-remediation-plan.md](./plans/2026-12-05-remediation-plan.md) 第 4.8 节。
