@@ -254,6 +254,17 @@ impl AppService {
                 data_from: None,
             });
         };
+        if super::is_stale(
+            self.inner.clock.now(),
+            current.finished_at,
+            super::stale_threshold(&self.inner.config),
+        ) {
+            return Ok(WatchStatus {
+                display: DisplayStatus::Stale,
+                last_attempt,
+                data_from: Some(current),
+            });
+        }
         let display = match current.status {
             ScanState::Incomplete => DisplayStatus::Incomplete,
             _ => DisplayStatus::Complete,
@@ -396,6 +407,10 @@ impl AppService {
 impl AppService {
     pub(super) fn inner_store(&self) -> &Arc<dyn Store> {
         &self.inner.store
+    }
+
+    pub(super) fn inner_config(&self) -> &crate::config::app_config::AppConfig {
+        &self.inner.config
     }
 }
 

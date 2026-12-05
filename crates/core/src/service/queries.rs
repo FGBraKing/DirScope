@@ -136,11 +136,11 @@ impl AppService {
         let own = own_bytes(&dir, &child_dirs, SizeBasis::Logical);
         let own_percent =
             (dir.totals.logical_size > 0).then(|| own as f32 / dir.totals.logical_size as f32);
-        let stale = self
-            .inner_now()
-            .as_nanoseconds()
-            .saturating_sub(current.finished_at.as_nanoseconds())
-            > 86_400_000_000_000;
+        let stale = super::is_stale(
+            self.inner_now(),
+            current.finished_at,
+            super::stale_threshold(self.inner_config()),
+        );
         Ok(DirViewModel {
             watch,
             path: resolved,

@@ -266,7 +266,7 @@ fn display_label(view: &dirscope_core::service::WatchView) -> &'static str {
 fn display_role(view: &dirscope_core::service::WatchView) -> Role {
     use dirscope_core::domain::DisplayStatus;
     match view.status.display {
-        DisplayStatus::Missing | DisplayStatus::Incomplete => Role::Warning,
+        DisplayStatus::Missing | DisplayStatus::Incomplete | DisplayStatus::Stale => Role::Warning,
         _ if view.estimated.estimated => Role::Estimated,
         _ => Role::Normal,
     }

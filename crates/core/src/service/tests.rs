@@ -15,26 +15,67 @@ use crate::fs::mem::MemFs;
 use crate::storage::Store;
 use crate::storage::sqlite::SqliteStore;
 
-fn service(fs: MemFs) -> (AppService, tempfile::TempDir) {
+fn service_with_store(
+    fs: MemFs,
+    config: AppConfig,
+) -> (AppService, Arc<dyn Store>, tempfile::TempDir) {
     let dir = tempfile::tempdir().expect("temp dir");
     let paths = AppPaths::new(
         dir.path().join("config.toml"),
         dir.path().join("watchlist.toml"),
         dir.path().to_path_buf(),
     );
-    let store = Arc::new(SqliteStore::open(&dir.path().join("dirscope.db")).expect("store"));
+    let store: Arc<dyn Store> =
+        Arc::new(SqliteStore::open(&dir.path().join("dirscope.db")).expect("store"));
     let clock = Arc::new(FixedClock::new(
         Timestamp::from_nanoseconds(1_800_000_000_000_000_000).unwrap(),
     ));
     let app = AppService::with_dependencies(
         paths,
-        AppConfig::default(),
+        config,
         Vec::new(),
-        store,
+        Arc::clone(&store),
         Arc::new(fs),
         clock,
     );
+    (app, store, dir)
+}
+
+fn service(fs: MemFs) -> (AppService, tempfile::TempDir) {
+    let (app, _store, dir) = service_with_store(fs, AppConfig::default());
     (app, dir)
+}
+
+fn outcome_at(finished_at: Timestamp) -> crate::domain::ScanOutcome {
+    crate::domain::ScanOutcome {
+        scope: ScanScope::Full,
+        status: ScanState::Complete,
+        started_at: finished_at,
+        finished_at,
+        dirs: vec![crate::domain::DirRecord {
+            dir_id: 0,
+            parent_id: None,
+            name: String::new(),
+            depth: 0,
+            path: String::new(),
+            own: crate::domain::DirOwn::default(),
+            totals: crate::domain::DirTotals {
+                logical_size: 100,
+                allocated_size: 100,
+                total_files: 1,
+                total_dirs: 1,
+                subtree_errors: 0,
+            },
+            flags: 0,
+            scanned_at: finished_at,
+        }],
+        errors: crate::domain::ErrorList::default(),
+        vanished: 0,
+        hardlink_skipped: 0,
+        hardlink_skipped_bytes: 0,
+        allocated_is_estimate: false,
+        config_digest: "d".to_owned(),
+    }
 }
 
 fn add(app: &AppService, path: &str) -> WatchId {
@@ -98,6 +139,24 @@ fn service_scan_blocking_commits_snapshot() {
     assert_eq!(overview.watches.len(), 1);
     assert!(overview.watches[0].totals.is_some());
     assert!(overview.aggregate.totals.is_some());
+}
+
+#[test]
+fn service_stale_status_uses_configured_threshold() {
+    let now = Timestamp::from_nanoseconds(1_800_000_000_000_000_000).expect("timestamp");
+    let older = Timestamp::from_nanoseconds(now.as_nanoseconds() - 31 * 60 * 1_000_000_000)
+        .expect("older timestamp");
+    let mut config = AppConfig::default();
+    config.display.stale_after = "30m".to_owned();
+    let fs = MemFs::builder().dir("/w").file("/w/a", 100).build();
+    let (app, store, _dir) = service_with_store(fs, config);
+    let id = add(&app, "/w");
+    store
+        .commit_full_scan(&id, &outcome_at(older))
+        .expect("seed");
+
+    let status = app.watch_details(&id).expect("details").status.display;
+    assert_eq!(status, crate::domain::DisplayStatus::Stale);
 }
 
 #[test]

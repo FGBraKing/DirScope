@@ -2,6 +2,20 @@
 //!
 //! 业务代码获取时间只通过 [`Clock`]；生产用 [`SystemClock`]，测试用固定时钟。
 
+/// 配置里的陈旧阈值；配置已经校验过，非法值回落到默认值。
+pub(super) fn stale_threshold(config: &AppConfig) -> Duration {
+    parse_duration(&config.display.stale_after).unwrap_or_else(|| Duration::from_secs(24 * 3600))
+}
+
+/// 快照是否陈旧。时间一律经注入的时钟取得。
+pub(super) fn is_stale(now: Timestamp, finished_at: Timestamp, threshold: Duration) -> bool {
+    let elapsed = now
+        .as_nanoseconds()
+        .saturating_sub(finished_at.as_nanoseconds());
+    let limit = i128::try_from(threshold.as_nanos()).unwrap_or(i128::MAX);
+    elapsed > limit
+}
+
 pub mod coordinator;
 pub mod views;
 
@@ -26,6 +40,9 @@ pub use views::{
 };
 
 use std::path::PathBuf;
+use std::time::Duration;
+
+use crate::config::app_config::{AppConfig, parse_duration};
 
 use crate::config::ConfigError;
 use crate::config::paths::resolve_paths;
