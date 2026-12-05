@@ -61,7 +61,9 @@ impl Inner {
                 .overrides
                 .dedupe_hardlinks
                 .unwrap_or(self.config.scan.dedupe_hardlinks),
-            count_dir_overhead: false,
+            // D-08：目录自身 inode 占用计入。APFS 上目录恒为 0 块（V-01），
+            // Linux 实测 ext4 空目录为 8 块即 4096 字节，计入后才与 du 一致。
+            count_dir_overhead: cfg!(target_os = "linux"),
             exclude,
             exclude_patterns: patterns,
             case_sensitive_exclude: cfg!(target_os = "linux"),

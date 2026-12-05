@@ -18,6 +18,7 @@
 | [ADR-0010](./0010-config-layout.md) | 配置文件形态 | 已确认（2026-12-05） | 两个 TOML 文件 |
 | [ADR-0011](./0011-subtree-refresh-storage.md) | 子树刷新的存储语义 | 已确认（2026-12-05） | 原地替换，祖先重算 |
 | [ADR-0012](./0012-exclude-pattern-semantics.md) | 排除规则的匹配语义 | 已确认（2026-12-05） | 任意层级同名条目，`*` 跨分隔符 |
+| [ADR-0013](./0013-directory-inode-overhead.md) | 目录自身 inode 占用 | 已确认（2026-12-05） | D-08 计入；Linux 生效，APFS 等效为 0 |
 
 ## 状态流转
 

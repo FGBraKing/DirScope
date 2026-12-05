@@ -95,6 +95,39 @@ fn scan_exclude_dir_prunes_and_file_skips() {
 }
 
 #[test]
+fn scan_directory_inode_overhead_is_optional() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let child = dir.path().join("child");
+    std::fs::create_dir(&child).expect("child dir");
+    let child_size = std::fs::symlink_metadata(&child).expect("metadata").len();
+
+    let scan = |count: bool| {
+        let policy = ScanPolicy {
+            count_dir_overhead: count,
+            ..ScanPolicy::default()
+        };
+        let engine = ScanEngine::new(Arc::new(crate::fs::real::RealFs), policy);
+        engine
+            .run(
+                dir.path(),
+                ScanScope::Full,
+                &CancelToken::new(),
+                Timestamp::UNIX_EPOCH,
+                None,
+                &|_| {},
+            )
+            .expect("scan")
+    };
+    let without = scan(false);
+    let with = scan(true);
+    assert_eq!(
+        with.dirs[0].own.logical_size - without.dirs[0].own.logical_size,
+        child_size,
+        "the child directory inode size must be charged to the parent only when enabled"
+    );
+}
+
+#[test]
 fn scan_root_depth_is_zero() {
     let fs = MemFs::builder()
         .dir("/w")
