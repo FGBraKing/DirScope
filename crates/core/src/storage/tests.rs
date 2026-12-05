@@ -371,6 +371,18 @@ fn storage_corrupt_database_is_detected() {
 }
 
 #[test]
+fn storage_large_non_database_file_is_rejected_by_header() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("dirscope.db");
+    let file = std::fs::File::create(&path).unwrap();
+    file.set_len(64 * 1024 * 1024).unwrap();
+    assert!(matches!(
+        SqliteStore::open(&path),
+        Err(StorageError::Corrupt(_))
+    ));
+}
+
+#[test]
 fn storage_recover_corrupt_database_renames() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("dirscope.db");

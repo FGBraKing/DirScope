@@ -6,6 +6,7 @@ pub(crate) mod queries_maintenance;
 pub(crate) mod queries_read;
 pub(crate) mod schema;
 
+use std::io::Read;
 use std::path::Path;
 use std::sync::Mutex;
 
@@ -26,11 +27,13 @@ pub struct SqliteStore {
 impl SqliteStore {
     /// 打开一个数据库，执行迁移与快速完整性检查。
     pub fn open(path: &Path) -> Result<Self, StorageError> {
-        // SQLite 会把非数据库文件当作空库，所以先查文件头。
-        if let Ok(bytes) = std::fs::read(path)
-            && !bytes.is_empty()
-            && !bytes.starts_with(b"SQLite format 3\0")
-        {
+        // SQLite 会把非数据库文件当作空库，所以先查文件头。只读 16 字节，
+        // 避免把整个库读进内存（大库上这是启动峰值内存的主要来源）。
+        let mut header = [0u8; 16];
+        let read = std::fs::File::open(path)
+            .and_then(|mut file| file.read(&mut header))
+            .unwrap_or(0);
+        if read > 0 && !header.starts_with(b"SQLite format 3\0") {
             return Err(StorageError::Corrupt("bad database header".to_owned()));
         }
         let mut read = Connection::open(path)?;
