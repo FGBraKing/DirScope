@@ -50,9 +50,8 @@ impl FsBackend for SlowFs {
     ) -> Result<Box<dyn Iterator<Item = Result<EntryStat, EntryError>> + Send>, EntryError> {
         let iter = self.inner.read_dir(dir)?;
         let delay = self.delay;
-        Ok(Box::new(iter.map(move |entry| {
+        Ok(Box::new(iter.inspect(move |_| {
             std::thread::sleep(delay);
-            entry
         })))
     }
 
