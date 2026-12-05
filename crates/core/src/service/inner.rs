@@ -7,6 +7,7 @@ use std::time::Instant;
 use super::coordinator::{CancelTokenHandle, ScanExecutor};
 use super::views::CommitSummary;
 use super::{AppPaths, Clock, ServiceError};
+use crate::config::digest::config_digest;
 use crate::config::watchlist_file::write_watchlist;
 use crate::domain::{ProgressSnapshot, ScanFatalError, ScanOutcome, ScanScope, ScanState, WatchId};
 use crate::fs::FsBackend;
@@ -78,6 +79,7 @@ impl Inner {
         let started = Instant::now();
         let started_at = self.clock.now();
         let policy = self.policy_for(watch_id)?;
+        let digest = config_digest(&policy);
         let root = {
             let watches = self.watchlist.read().unwrap_or_else(|e| e.into_inner());
             watches
@@ -121,7 +123,10 @@ impl Inner {
         let _ = bridge_thread.join();
 
         let outcome = match outcome {
-            Ok(outcome) => outcome,
+            Ok(mut outcome) => {
+                outcome.config_digest = digest.clone();
+                outcome
+            }
             Err(ScanFatalError::Cancelled) => {
                 self.store.record_attempt(
                     watch_id,
@@ -145,7 +150,7 @@ impl Inner {
                     Err(crate::storage::StorageError::NotFound) => {
                         // 回退为全量扫描，只回退一次。
                         let full = ScanScope::Full;
-                        let outcome = engine.run(
+                        let mut outcome = engine.run(
                             &root,
                             full.clone(),
                             &token,
@@ -153,6 +158,7 @@ impl Inner {
                             estimate_base,
                             emit,
                         )?;
+                        outcome.config_digest = digest.clone();
                         self.store.commit_full_scan(watch_id, &outcome)?
                     }
                     Err(error) => return Err(ServiceError::Storage(error)),

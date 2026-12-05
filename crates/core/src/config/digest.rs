@@ -20,8 +20,7 @@ pub fn config_digest(policy: &ScanPolicy) -> String {
 fn canonical_string(policy: &ScanPolicy) -> String {
     let patterns = &policy.exclude_patterns;
     format!(
-        "jobs={}|include_hidden={}|same_filesystem={}|dedupe_hardlinks={}|count_dir_overhead={}|case_sensitive_exclude={}|exclude={}",
-        policy.jobs,
+        "include_hidden={}|same_filesystem={}|dedupe_hardlinks={}|count_dir_overhead={}|case_sensitive_exclude={}|exclude={}",
         policy.include_hidden,
         policy.same_filesystem,
         policy.dedupe_hardlinks,

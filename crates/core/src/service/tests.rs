@@ -167,6 +167,24 @@ fn service_root_read_failure_keeps_previous_snapshot() {
 }
 
 #[test]
+fn service_scan_persists_config_digest() {
+    let fs = MemFs::builder().dir("/w").file("/w/a", 100).build();
+    let (app, _dir) = service(fs);
+    let id = add(&app, "/w");
+    app.scan_blocking(&id, ScanScope::Full, &mut |_| {})
+        .expect("scan");
+
+    let details = app.watch_details(&id).expect("details");
+    let digest = details.current.expect("current snapshot").config_digest;
+    assert_eq!(
+        digest.len(),
+        16,
+        "effective config digest must be persisted"
+    );
+    assert!(!digest.chars().all(|c| c == '0'));
+}
+
+#[test]
 fn service_explorer_reads_snapshot_without_scanning() {
     let fs = MemFs::builder()
         .dir("/w")

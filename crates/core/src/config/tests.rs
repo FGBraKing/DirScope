@@ -282,16 +282,25 @@ fn app_config_reports_syntax_error_location() {
 }
 
 #[test]
-fn config_digest_is_stable_and_changes_with_config() {
+fn config_digest_ignores_jobs_and_tracks_scan_behavior() {
     let a = ScanPolicy::default();
-    let b = ScanPolicy {
-        jobs: 4,
-        ..ScanPolicy::default()
-    };
     let digest_a = config_digest(&a);
     assert_eq!(digest_a.len(), 16);
     assert_eq!(digest_a, config_digest(&a));
-    assert_ne!(digest_a, config_digest(&b));
+
+    // 并发度不影响结果，不能让两份可比快照被判为配置变更。
+    let more_jobs = ScanPolicy {
+        jobs: 4,
+        ..ScanPolicy::default()
+    };
+    assert_eq!(digest_a, config_digest(&more_jobs));
+
+    // 影响结果的配置必须改变摘要。
+    let hidden = ScanPolicy {
+        include_hidden: !a.include_hidden,
+        ..ScanPolicy::default()
+    };
+    assert_ne!(digest_a, config_digest(&hidden));
 }
 
 #[test]
