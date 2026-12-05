@@ -166,6 +166,16 @@ roadmap.md 把 Phase 5 分成 5-1（有界并发）、5-2（基准与优化）�
 
 5-0b 收口时 `cargo fmt --all --check`、`cargo clippy --workspace --all-targets -- -D warnings` 与 `cargo test --workspace` 全绿（core 115、CLI 16、TUI lib 5、快照 15）。RV-11（文件锁）属于 5-0c，RV-16/RV-17 属于 5-0d。
 
+**5-0c 界面达到 P0（已完成，2026-12-05）**
+
+| 评审项 | 提交 | 证据 |
+|---|---|---|
+| RV-08 | `b64ad07` | `visible_range_is_bounded_by_height_not_total_len`、`cursor_stays_visible_while_moving_through_many_rows`、`list_height_matches_screen_layout_chrome` 通过；500 行时只构造不超过 18 行 |
+| RV-07 | `b64ad07` | 12 项新增/增强测试覆盖进度与取消、详情与错误列表内容、列与标记、三种空状态、失败原因、添加失败反馈、排序菜单六项、Home/End、长路径截断 |
+| RV-11 | `bcc8bb1` | `service_file_lock_rejects_a_second_scan` 通过：持锁时第二次扫描返回 `AlreadyScanning`，`locks/<watch_id>.lock` 存在，扫描结束后可再次扫描 |
+
+收口门禁 `cargo test --workspace` 全绿（core 116、CLI 16、TUI lib 10、快照 26）。伪终端冒烟中帮助、排序菜单、Home/End、扫描取消后按 `q` 均退出码 0，输出含 `?1049l`/`?2004l`/`?25h`；**说明**：本次只留存了终端文本记录，未生成截图，逐项截图的证据要求尚未满足。
+
 ## 5. 回到原计划：5-1 至 5-3
 
 ### 5.1 有界并发（范围取决于第 3 章第 5 项）
