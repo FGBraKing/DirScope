@@ -5,6 +5,8 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, List, ListItem, Paragraph};
 
+use dirscope_core::service::{DisplayPreferences, format_absolute_time, format_relative_time};
+
 use crate::app::{App, Overlay, Screen, SortTarget};
 use crate::strings;
 use crate::theme::Role;
@@ -12,13 +14,14 @@ use crate::theme::Role;
 /// 渲染一帧。
 pub fn render(frame: &mut Frame<'_>, app: &App) {
     let area = frame.area();
+    let prefs = app.preferences;
     if app.too_small() {
         render_too_small(frame, area, app);
         return;
     }
     match app.screen {
-        Screen::Overview => render_overview(frame, area, app),
-        Screen::Explorer => render_explorer(frame, area, app),
+        Screen::Overview => render_overview(frame, area, app, prefs),
+        Screen::Explorer => render_explorer(frame, area, app, prefs),
     }
     if let Some(overlay) = &app.overlay {
         render_overlay(frame, area, app, overlay);
@@ -29,14 +32,14 @@ fn render_too_small(frame: &mut Frame<'_>, area: Rect, app: &App) {
     let text = strings::TOO_SMALL;
     let x = area.x + area.width.saturating_sub(text.len() as u16) / 2;
     let y = area.y + area.height / 2;
-    let paragraph = Paragraph::new(text).style(app.theme_style(Role::Warning));
+    let paragraph = Paragraph::new(text).style(app.theme.style(Role::Warning));
     frame.render_widget(
         paragraph,
         Rect::new(x, y, area.width.min(text.len() as u16), 1),
     );
 }
 
-fn render_overview(frame: &mut Frame<'_>, area: Rect, app: &App) {
+fn render_overview(frame: &mut Frame<'_>, area: Rect, app: &App, prefs: DisplayPreferences) {
     let [header, list_area, status, help] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Min(1),
@@ -49,7 +52,7 @@ fn render_overview(frame: &mut Frame<'_>, area: Rect, app: &App) {
         .overview
         .aggregate
         .totals
-        .map(|totals| format_size(totals.allocated_size))
+        .map(|totals| format_size(totals.allocated_size, prefs))
         .unwrap_or_else(|| "-".to_owned());
     let title = format!(
         "{}  watches: {}  total: {}  files: {}  dirs: {}",
@@ -68,7 +71,7 @@ fn render_overview(frame: &mut Frame<'_>, area: Rect, app: &App) {
             .unwrap_or(0),
     );
     frame.render_widget(
-        Paragraph::new(title).style(app.theme_style(Role::Title)),
+        Paragraph::new(title).style(app.theme.style(Role::Title)),
         header,
     );
 
@@ -86,17 +89,17 @@ fn render_overview(frame: &mut Frame<'_>, area: Rect, app: &App) {
                 .unwrap_or_else(|| view.watch.path.display().to_string());
             let size = view
                 .totals
-                .map(|t| format_size(t.allocated_size))
+                .map(|t| format_size(t.allocated_size, prefs))
                 .unwrap_or_else(|| strings::NO_SNAPSHOT.to_owned());
             let state = display_label(view);
             let line = Line::from(vec![
-                Span::styled(format!("{name:<20}"), app.theme_style(Role::Normal)),
-                Span::styled(format!("{size:>10}"), app.theme_style(Role::Normal)),
-                Span::styled(format!("  {state}"), app.theme_style(display_role(view))),
+                Span::styled(format!("{name:<20}"), app.theme.style(Role::Normal)),
+                Span::styled(format!("{size:>10}"), app.theme.style(Role::Normal)),
+                Span::styled(format!("  {state}"), app.theme.style(display_role(view))),
             ]);
             let item = ListItem::new(line);
             if index == app.overview_list.cursor {
-                item.style(app.theme_style(Role::Selected))
+                item.style(app.theme.style(Role::Selected))
             } else {
                 item
             }
@@ -115,7 +118,7 @@ fn render_overview(frame: &mut Frame<'_>, area: Rect, app: &App) {
     frame.render_widget(Paragraph::new(strings::HELP_HINT), help);
 }
 
-fn render_explorer(frame: &mut Frame<'_>, area: Rect, app: &App) {
+fn render_explorer(frame: &mut Frame<'_>, area: Rect, app: &App, prefs: DisplayPreferences) {
     let [head1, head2, head3, head4, list_area, status, help] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Length(1),
@@ -134,14 +137,14 @@ fn render_explorer(frame: &mut Frame<'_>, area: Rect, app: &App) {
     };
     frame.render_widget(
         Paragraph::new(format!("{}  /{path}", view.watch.path.display()))
-            .style(app.theme_style(Role::Title)),
+            .style(app.theme.style(Role::Title)),
         head1,
     );
     frame.render_widget(
         Paragraph::new(format!(
             "total: {}  logical: {}",
-            format_size(view.dir.totals.allocated_size),
-            format_size(view.dir.totals.logical_size)
+            format_size(view.dir.totals.allocated_size, prefs),
+            format_size(view.dir.totals.logical_size, prefs)
         )),
         head2,
     );
@@ -152,11 +155,16 @@ fn render_explorer(frame: &mut Frame<'_>, area: Rect, app: &App) {
         )),
         head3,
     );
+    let scan_time = if prefs.relative_time {
+        format_relative_time(view.snapshot.finished_at, app.now)
+    } else {
+        format_absolute_time(view.snapshot.finished_at)
+    };
     frame.render_widget(
         Paragraph::new(format!(
             "own: {}  scan: {}",
-            format_size(view.own_bytes),
-            view.snapshot.finished_at
+            format_size(view.own_bytes, prefs),
+            scan_time
         )),
         head4,
     );
@@ -169,20 +177,23 @@ fn render_explorer(frame: &mut Frame<'_>, area: Rect, app: &App) {
             let line = Line::from(vec![
                 Span::styled(
                     format!("{:<30}", child.record.name),
-                    app.theme_style(Role::Normal),
+                    app.theme.style(Role::Normal),
                 ),
                 Span::styled(
-                    format!("{:>10}", format_size(child.record.totals.allocated_size)),
-                    app.theme_style(Role::Normal),
+                    format!(
+                        "{:>10}",
+                        format_size(child.record.totals.allocated_size, prefs)
+                    ),
+                    app.theme.style(Role::Normal),
                 ),
                 Span::styled(
                     format!("  files: {}", child.record.totals.total_files),
-                    app.theme_style(Role::Normal),
+                    app.theme.style(Role::Normal),
                 ),
             ]);
             let item = ListItem::new(line);
             if index == app.explorer_list.cursor {
-                item.style(app.theme_style(Role::Selected))
+                item.style(app.theme.style(Role::Selected))
             } else {
                 item
             }
@@ -236,7 +247,7 @@ fn render_overlay(frame: &mut Frame<'_>, area: Rect, app: &App, overlay: &Overla
         Overlay::Fatal(message) => (strings::FATAL_TITLE, message.clone()),
     };
     frame.render_widget(
-        Paragraph::new(title).style(app.theme_style(Role::Title)),
+        Paragraph::new(title).style(app.theme.style(Role::Title)),
         Rect::new(inner.x, inner.y, inner.width, 1),
     );
     frame.render_widget(
@@ -272,20 +283,6 @@ fn display_role(view: &dirscope_core::service::WatchView) -> Role {
     }
 }
 
-fn format_size(bytes: u64) -> String {
-    dirscope_core::service::format_size(bytes, dirscope_core::service::Units::Binary, 1)
+fn format_size(bytes: u64, prefs: DisplayPreferences) -> String {
+    dirscope_core::service::format_size(bytes, prefs.units, prefs.precision)
 }
-
-impl App {
-    fn theme_style(&self, role: Role) -> ratatui::style::Style {
-        match role {
-            Role::Normal => Style::new(),
-            Role::Selected => Style::new().on_dark_gray().white().bold(),
-            Role::Title => Style::new().cyan().bold(),
-            Role::Warning => Style::new().yellow(),
-            Role::Estimated => Style::new().magenta(),
-        }
-    }
-}
-
-use ratatui::style::Style;

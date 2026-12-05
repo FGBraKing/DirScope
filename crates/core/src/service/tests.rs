@@ -408,3 +408,144 @@ fn service_reconcile_and_reset() {
     app.reset_cache().expect("reset");
     assert!(store.snapshots(&ghost).expect("snapshots").is_none());
 }
+
+#[test]
+fn app_paths_resolve_reads_configured_data_dir_and_cli_overrides_it() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let config = dir.path().join("config.toml");
+    let configured = dir.path().join("data-from-config");
+    std::fs::write(
+        &config,
+        format!("[storage]\ndata_dir = {:?}\n", configured.to_string_lossy()),
+    )
+    .expect("write config");
+
+    let overrides = super::RunOverrides {
+        config: Some(config.clone()),
+        ..super::RunOverrides::default()
+    };
+    let paths = super::AppPaths::resolve(&overrides).expect("resolve");
+    assert_eq!(paths.config_file, config);
+    assert_eq!(paths.data_dir, configured);
+    assert_eq!(paths.watchlist_file, dir.path().join("watchlist.toml"));
+
+    let cli_dir = dir.path().join("data-from-cli");
+    let overrides = super::RunOverrides {
+        config: Some(config),
+        data_dir: Some(cli_dir.clone()),
+        ..super::RunOverrides::default()
+    };
+    let paths = super::AppPaths::resolve(&overrides).expect("resolve with override");
+    assert_eq!(paths.data_dir, cli_dir);
+}
+
+fn explorer_dir(
+    dir_id: u64,
+    parent_id: Option<u64>,
+    name: &str,
+    path: &str,
+    logical: u64,
+    allocated: u64,
+    at: Timestamp,
+) -> crate::domain::DirRecord {
+    crate::domain::DirRecord {
+        dir_id,
+        parent_id,
+        name: name.to_owned(),
+        depth: if parent_id.is_some() { 1 } else { 0 },
+        path: path.to_owned(),
+        own: crate::domain::DirOwn::default(),
+        totals: crate::domain::DirTotals {
+            logical_size: logical,
+            allocated_size: allocated,
+            total_files: 1,
+            total_dirs: if parent_id.is_some() { 1 } else { 2 },
+            subtree_errors: 0,
+        },
+        flags: 0,
+        scanned_at: at,
+    }
+}
+
+#[test]
+fn service_explorer_percent_follows_configured_size_basis() {
+    let now = Timestamp::from_nanoseconds(1_800_000_000_000_000_000).expect("timestamp");
+    let mut config = AppConfig::default();
+    config.display.size_basis = "allocated".to_owned();
+    let fs = MemFs::builder().dir("/w").dir("/w/a").build();
+    let (app, store, _dir) = service_with_store(fs, config);
+    let id = add(&app, "/w");
+    let outcome = crate::domain::ScanOutcome {
+        scope: ScanScope::Full,
+        status: ScanState::Complete,
+        started_at: now,
+        finished_at: now,
+        dirs: vec![
+            explorer_dir(0, None, "", "", 1000, 200, now),
+            explorer_dir(1, Some(0), "a", "a", 900, 100, now),
+        ],
+        errors: crate::domain::ErrorList::default(),
+        vanished: 0,
+        hardlink_skipped: 0,
+        hardlink_skipped_bytes: 0,
+        allocated_is_estimate: false,
+        config_digest: "d".to_owned(),
+    };
+    store.commit_full_scan(&id, &outcome).expect("seed");
+
+    let view = app.explorer(&id, "", SortKey::default()).expect("explorer");
+    assert_eq!(view.children.len(), 1);
+    assert_eq!(view.children[0].percent, Some(0.5));
+    assert_eq!(view.own_bytes, 100);
+    assert_eq!(view.own_percent, Some(0.5));
+}
+
+#[test]
+fn service_explorer_percent_uses_logical_basis_when_configured() {
+    let now = Timestamp::from_nanoseconds(1_800_000_000_000_000_000).expect("timestamp");
+    let mut config = AppConfig::default();
+    config.display.size_basis = "logical".to_owned();
+    let fs = MemFs::builder().dir("/w").dir("/w/a").build();
+    let (app, store, _dir) = service_with_store(fs, config);
+    let id = add(&app, "/w");
+    let outcome = crate::domain::ScanOutcome {
+        scope: ScanScope::Full,
+        status: ScanState::Complete,
+        started_at: now,
+        finished_at: now,
+        dirs: vec![
+            explorer_dir(0, None, "", "", 1000, 200, now),
+            explorer_dir(1, Some(0), "a", "a", 900, 100, now),
+        ],
+        errors: crate::domain::ErrorList::default(),
+        vanished: 0,
+        hardlink_skipped: 0,
+        hardlink_skipped_bytes: 0,
+        allocated_is_estimate: false,
+        config_digest: "d".to_owned(),
+    };
+    store.commit_full_scan(&id, &outcome).expect("seed");
+
+    let view = app.explorer(&id, "", SortKey::default()).expect("explorer");
+    assert_eq!(view.children[0].percent, Some(0.9));
+    assert_eq!(view.own_bytes, 100);
+    assert_eq!(view.own_percent, Some(0.1));
+}
+
+#[test]
+fn service_exposes_display_preferences_from_config() {
+    let mut config = AppConfig::default();
+    config.display.units = "decimal".to_owned();
+    config.display.precision = 0;
+    config.display.relative_time = false;
+    config.display.stale_after = "30m".to_owned();
+    config.display.color = "always".to_owned();
+    let fs = MemFs::builder().dir("/w").build();
+    let (app, _store, _dir) = service_with_store(fs, config);
+    let prefs = app.display_preferences();
+    assert_eq!(prefs.units, crate::config::format::Units::Decimal);
+    assert_eq!(prefs.precision, 0);
+    assert!(!prefs.relative_time);
+    assert_eq!(prefs.stale_after, std::time::Duration::from_secs(30 * 60));
+    assert_eq!(prefs.color, super::ColorMode::Always);
+}

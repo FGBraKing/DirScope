@@ -1,17 +1,13 @@
 //! 文本表格输出：列间两个空格，不画竖线，大小右对齐。
 
-use dirscope_core::service::Units;
-use dirscope_core::service::format_size;
-
-/// 监控目录列表的文本表格。
+/// 监控目录列表的文本表格。`size` 已由调用方按展示偏好格式化。
 pub fn watch_table(rows: &[(String, String, u64, String)]) -> String {
     let mut lines = vec![format!("{:<24}  {:>10}  {}", "PATH", "SIZE", "STATE")];
-    for (path, size, bytes, state) in rows {
-        let _ = size;
+    for (path, size, _bytes, state) in rows {
         lines.push(format!(
             "{:<24}  {:>10}  {}",
             truncate(path, 24),
-            format_size(*bytes, Units::Binary, 1),
+            size,
             state
         ));
     }

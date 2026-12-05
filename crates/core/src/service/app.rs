@@ -6,7 +6,9 @@ use std::time::Duration;
 use super::coordinator::{ScanCoordinator, ScanEvent};
 use super::inner::Inner;
 use super::views::{CommitSummary, WatchDetails};
-use super::{AppPaths, Clock, RunOverrides, ServiceError, SystemClock, WatchlistError};
+use super::{
+    AppPaths, Clock, DisplayPreferences, RunOverrides, ServiceError, SystemClock, WatchlistError,
+};
 use crate::config::ConfigWarning;
 use crate::config::app_config::load_config_file;
 use crate::config::input_path::{PathCheck, check_path as check_input_path, normalize};
@@ -415,6 +417,11 @@ impl AppService {
 }
 
 impl AppService {
+    /// 当前生效的展示偏好，由启动时加载的配置派生。
+    pub fn display_preferences(&self) -> DisplayPreferences {
+        DisplayPreferences::from_config(&self.inner.config)
+    }
+
     /// 供界面显示使用的当前时间，由注入的 Clock 提供。
     pub fn now_for_ui(&self) -> Timestamp {
         self.inner.clock.now()

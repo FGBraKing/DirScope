@@ -118,12 +118,14 @@ impl AppService {
             Some(dir) => dir,
             None => unreachable!("loop exits only with Some"),
         };
+        let basis = self.display_preferences().size_basis;
+        let dir_size = basis_size(dir.totals, basis);
         let child_records = self.inner_store_children(current.scan_id, dir.dir_id)?;
         let mut children: Vec<ChildRow> = child_records
             .into_iter()
             .map(|record| {
-                let percent = (dir.totals.logical_size > 0)
-                    .then(|| record.totals.logical_size as f32 / dir.totals.logical_size as f32);
+                let percent = (dir_size > 0)
+                    .then(|| basis_size(record.totals, basis) as f32 / dir_size as f32);
                 ChildRow {
                     estimated: record.flags & dir_flags::TOTALS_PARTIAL != 0,
                     record,
@@ -133,9 +135,8 @@ impl AppService {
             .collect();
         sort_children(&mut children, sort);
         let child_dirs: Vec<_> = children.iter().map(|c| c.record.clone()).collect();
-        let own = own_bytes(&dir, &child_dirs, SizeBasis::Logical);
-        let own_percent =
-            (dir.totals.logical_size > 0).then(|| own as f32 / dir.totals.logical_size as f32);
+        let own = own_bytes(&dir, &child_dirs, basis);
+        let own_percent = (dir_size > 0).then(|| own as f32 / dir_size as f32);
         let stale = super::is_stale(
             self.inner_now(),
             current.finished_at,
@@ -238,6 +239,14 @@ impl WatchView {
 
     fn file_count(&self) -> u64 {
         self.totals.map(|t| t.total_files).unwrap_or(0)
+    }
+}
+
+/// 按展示口径取一个目录的合计大小。
+fn basis_size(totals: crate::domain::DirTotals, basis: SizeBasis) -> u64 {
+    match basis {
+        SizeBasis::Allocated => totals.allocated_size,
+        SizeBasis::Logical => totals.logical_size,
     }
 }
 

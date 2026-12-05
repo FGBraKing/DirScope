@@ -173,6 +173,7 @@ fn list(sort: Option<&str>, ascending: bool, ctx: &Context) -> i32 {
         sort_key
     };
     let model = ctx.service.overview(sort_key);
+    let prefs = ctx.service.display_preferences();
     let rows: Vec<WatchRow> = model
         .watches
         .iter()
@@ -187,14 +188,14 @@ fn list(sort: Option<&str>, ascending: bool, ctx: &Context) -> i32 {
                 allocated_size: totals.allocated_size,
                 allocated_size_human: dirscope_core::service::format_size(
                     totals.allocated_size,
-                    dirscope_core::service::Units::Binary,
-                    1,
+                    prefs.units,
+                    prefs.precision,
                 ),
                 logical_size: totals.logical_size,
                 logical_size_human: dirscope_core::service::format_size(
                     totals.logical_size,
-                    dirscope_core::service::Units::Binary,
-                    1,
+                    prefs.units,
+                    prefs.precision,
                 ),
                 total_files: totals.total_files,
                 total_dirs: totals.total_dirs,
@@ -445,6 +446,7 @@ fn report(path: Option<&std::path::Path>, depth: u32, ctx: &Context) -> i32 {
     if ctx.json {
         output::json::print(&output::json::success("report", &data, Vec::new()));
     } else {
+        let prefs = ctx.service.display_preferences();
         let lines: Vec<(u32, String, String)> = data
             .watches
             .iter()
@@ -458,8 +460,8 @@ fn report(path: Option<&std::path::Path>, depth: u32, ctx: &Context) -> i32 {
                             child.path.clone(),
                             dirscope_core::service::format_size(
                                 child.allocated_size,
-                                dirscope_core::service::Units::Binary,
-                                1,
+                                prefs.units,
+                                prefs.precision,
                             ),
                         )
                     })

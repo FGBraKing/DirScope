@@ -2,9 +2,9 @@
 //!
 //! 业务代码获取时间只通过 [`Clock`]；生产用 [`SystemClock`]，测试用固定时钟。
 
-/// 配置里的陈旧阈值；配置已经校验过，非法值回落到默认值。
+/// 配置里的陈旧阈值；由同一份展示偏好提供，避免两处解析。
 pub(super) fn stale_threshold(config: &AppConfig) -> Duration {
-    parse_duration(&config.display.stale_after).unwrap_or_else(|| Duration::from_secs(24 * 3600))
+    DisplayPreferences::from_config(config).stale_after
 }
 
 /// 快照是否陈旧。时间一律经注入的时钟取得。
@@ -21,13 +21,16 @@ pub mod views;
 
 mod app;
 mod inner;
+mod preferences;
 mod queries;
 #[cfg(test)]
 mod tests;
 
 pub use app::AppService;
 pub use coordinator::ScanEvent;
-// 展示层共用的格式化函数，由 config 重新导出。
+pub use preferences::{ColorMode, DisplayPreferences};
+// 展示层共用的口径与格式化函数，由内部模块重新导出。
+pub use crate::accounting::overview::SizeBasis;
 pub use crate::config::format::{
     Units, format_absolute_time, format_duration, format_relative_time, format_size,
 };
@@ -42,10 +45,10 @@ pub use views::{
 use std::path::PathBuf;
 use std::time::Duration;
 
-use crate::config::app_config::{AppConfig, parse_duration};
+use crate::config::app_config::{AppConfig, load_config_file};
 
 use crate::config::ConfigError;
-use crate::config::paths::resolve_paths;
+use crate::config::paths::{default_config_dir, resolve_paths};
 use crate::domain::{ScanFatalError, Timestamp, WatchId};
 use crate::storage::StorageError;
 
@@ -94,6 +97,8 @@ impl Clock for FixedClock {
 /// 命令行传入的覆盖项。
 #[derive(Clone, Debug, Default)]
 pub struct RunOverrides {
+    /// 命令行指定的配置文件。
+    pub config: Option<PathBuf>,
     /// 命令行指定的数据目录。
     pub data_dir: Option<PathBuf>,
     /// 命令行指定的工作线程数。
@@ -112,9 +117,19 @@ pub struct AppPaths {
 }
 
 impl AppPaths {
-    /// 按平台惯例解析路径，并应用命令行覆盖。
+    /// 先定位配置文件并读取其中的 `storage.data_dir`，再解析全部路径。
+    /// 命令行 `--data-dir` 优先于配置文件。
     pub fn resolve(overrides: &RunOverrides) -> Result<Self, ServiceError> {
-        let resolved = resolve_paths(None, overrides.data_dir.as_deref(), None)?;
+        let config_file = match overrides.config.as_deref() {
+            Some(path) => path.to_path_buf(),
+            None => default_config_dir()?.join("config.toml"),
+        };
+        let (config, _warnings) = load_config_file(&config_file)?;
+        let resolved = resolve_paths(
+            Some(&config_file),
+            overrides.data_dir.as_deref(),
+            config.storage.data_dir.as_deref(),
+        )?;
         Ok(Self {
             config_file: resolved.config_file,
             watchlist_file: resolved.watchlist_file,

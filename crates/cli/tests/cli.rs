@@ -18,6 +18,16 @@ fn run(args: &[&str], config: &Path, data: &Path) -> Output {
         .expect("run binary")
 }
 
+/// 不带 `--data-dir`，用于验证配置里的数据目录。
+fn run_with_config_only(args: &[&str], config: &Path) -> Output {
+    Command::new(bin())
+        .args(args)
+        .arg("--config")
+        .arg(config)
+        .output()
+        .expect("run binary")
+}
+
 fn setup() -> (tempfile::TempDir, PathBuf, PathBuf) {
     let dir = tempfile::tempdir().expect("temp dir");
     let config = dir.path().join("config.toml");
@@ -150,6 +160,73 @@ fn invalid_config_exits_two() {
     let data = dir.path().join("data");
     let output = run(&["list"], &config, &data);
     assert_eq!(output.status.code(), Some(2));
+}
+
+#[test]
+fn storage_data_dir_from_config_is_used() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let config = dir.path().join("config.toml");
+    let data = dir.path().join("data-from-config");
+    std::fs::write(
+        &config,
+        format!("[storage]\ndata_dir = {:?}\n", data.to_string_lossy()),
+    )
+    .expect("write config");
+
+    let output = run_with_config_only(&["list"], &config);
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(data.join("dirscope.db").exists());
+    assert!(data.join("locks").is_dir());
+    assert!(data.join("logs").is_dir());
+    assert!(!dir.path().join("dirscope.db").exists());
+}
+
+#[test]
+fn text_output_uses_display_units_and_precision() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let config = dir.path().join("config.toml");
+    let data = dir.path().join("data");
+    std::fs::write(&config, "[display]\nunits = \"decimal\"\nprecision = 0\n")
+        .expect("write config");
+    let target = tempfile::tempdir().expect("target dir");
+    std::fs::create_dir(target.path().join("child")).expect("child dir");
+    std::fs::write(target.path().join("child").join("f.txt"), b"hello").expect("file");
+    let path = target.path().to_string_lossy();
+
+    assert_eq!(run(&["add", &path], &config, &data).status.code(), Some(0));
+    assert_eq!(
+        run(&["scan", "--all"], &config, &data).status.code(),
+        Some(0)
+    );
+
+    let listed = run(&["list", "--json"], &config, &data);
+    let json: serde_json::Value = serde_json::from_str(&stdout(&listed)).expect("json");
+    let bytes = json["data"]["watches"][0]["allocated_size"]
+        .as_u64()
+        .expect("allocated size");
+    let expected =
+        dirscope_core::service::format_size(bytes, dirscope_core::service::Units::Decimal, 0);
+    let binary =
+        dirscope_core::service::format_size(bytes, dirscope_core::service::Units::Binary, 1);
+    let text = stdout(&run(&["list"], &config, &data));
+    assert!(text.contains(&expected), "{text}");
+    assert!(!text.contains(&binary), "{text}");
+
+    let report_json = run(&["report", "--depth", "2", "--json"], &config, &data);
+    let json: serde_json::Value = serde_json::from_str(&stdout(&report_json)).expect("json");
+    let child_bytes = json["data"]["watches"][0]["children"][0]["allocated_size"]
+        .as_u64()
+        .expect("child size");
+    let child_expected =
+        dirscope_core::service::format_size(child_bytes, dirscope_core::service::Units::Decimal, 0);
+    let report = stdout(&run(&["report", "--depth", "2"], &config, &data));
+    assert!(report.contains(&child_expected), "{report}");
+    assert!(!report.contains("KiB"), "{report}");
 }
 
 #[test]

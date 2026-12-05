@@ -35,7 +35,8 @@ use crate::event::{UiEvent, spawn_input_thread, spawn_scan_bridge};
 
 /// 启动界面，进入备用屏幕与原始模式，退出时恢复终端。
 pub fn run(service: AppService, color: bool) -> Result<(), Box<dyn std::error::Error>> {
-    let _theme = theme::Theme::new(color);
+    let preferences = service.display_preferences();
+    let theme = theme::Theme::new(&preferences, color);
     enable_raw_mode()?;
     let mut output = stdout();
     execute!(
@@ -46,7 +47,12 @@ pub fn run(service: AppService, color: bool) -> Result<(), Box<dyn std::error::E
     let backend = CrosstermBackend::new(output);
     let mut terminal = Terminal::new(backend)?;
     let size = terminal.size()?;
-    let app = App::new(service.clone(), (size.width, size.height));
+    let app = App::new(
+        service.clone(),
+        (size.width, size.height),
+        preferences,
+        theme,
+    );
 
     let (threads, rx) = spawn_ui_threads(&service);
 

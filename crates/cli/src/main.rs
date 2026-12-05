@@ -125,10 +125,11 @@ fn open_service(
 
 fn run(cli: Cli) -> i32 {
     let overrides = dirscope_core::service::RunOverrides {
+        config: cli.config.clone(),
         data_dir: cli.data_dir.clone(),
         jobs: cli.jobs_value(),
     };
-    let paths = match resolve_paths(&cli, &overrides) {
+    let paths = match dirscope_core::service::AppPaths::resolve(&overrides) {
         Ok(paths) => paths,
         Err(message) => {
             eprintln!("{message}");
@@ -166,23 +167,6 @@ impl Cli {
             _ => None,
         }
     }
-}
-
-fn resolve_paths(
-    cli: &Cli,
-    overrides: &dirscope_core::service::RunOverrides,
-) -> Result<dirscope_core::service::AppPaths, String> {
-    let mut paths =
-        dirscope_core::service::AppPaths::resolve(overrides).map_err(|error| error.to_string())?;
-    if let Some(config) = &cli.config {
-        paths.config_file = config.clone();
-        let dir = config
-            .parent()
-            .unwrap_or_else(|| std::path::Path::new("."))
-            .to_path_buf();
-        paths.watchlist_file = dir.join("watchlist.toml");
-    }
-    Ok(paths)
 }
 
 fn start_tui(cli: &Cli, paths: dirscope_core::service::AppPaths) -> i32 {

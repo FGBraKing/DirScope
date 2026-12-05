@@ -5,11 +5,12 @@ use std::collections::HashMap;
 use crossterm::event::KeyEvent;
 use dirscope_core::domain::{Timestamp, WatchId};
 use dirscope_core::service::{
-    AppService, DirViewModel, OverviewModel, ScanEvent, SortKey, WatchDetails,
+    AppService, DirViewModel, DisplayPreferences, OverviewModel, ScanEvent, SortKey, WatchDetails,
 };
 
 use crate::event::UiEvent;
 use crate::keys;
+use crate::theme::Theme;
 use crate::widgets::list_view::ListView;
 use crate::widgets::text_input::TextInput;
 
@@ -104,15 +105,26 @@ pub struct App {
     pub size: (u16, u16),
     /// 最近一次提示。
     pub notice: Option<String>,
+    /// 当前生效的展示偏好。
+    pub preferences: DisplayPreferences,
+    /// 渲染使用的主题。
+    pub theme: Theme,
 }
 
 impl App {
     /// 构造应用状态并加载总览。
-    pub fn new(service: AppService, size: (u16, u16)) -> Self {
+    pub fn new(
+        service: AppService,
+        size: (u16, u16),
+        preferences: DisplayPreferences,
+        theme: Theme,
+    ) -> Self {
         let overview = service.overview(SortKey::default());
         let clock_now = service.now_for_ui();
         Self {
             service,
+            preferences,
+            theme,
             screen: Screen::Overview,
             overlay: None,
             overview,
