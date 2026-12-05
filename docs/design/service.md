@@ -12,7 +12,7 @@ service 是展示层唯一的入口。它持有配置、清单、存储、文件
 
 | 文件 | 内容 |
 |---|---|
-| `mod.rs` | `Clock`、`AppPaths`、`ServiceError` 等类型 |
+| `mod.rs` | `AppPaths`、`ServiceError` 等类型；`Clock` 与相关实现从 `domain::time` 重新导出 |
 | `app.rs` | `AppService` 的构造、清单与扫描用例 |
 | `queries.rs` | `AppService` 的查询与维护用例 |
 | `inner.rs` | 内部状态与实际扫描执行器 |
@@ -35,7 +35,7 @@ struct Inner {
 
 `AppService` 是可克隆、可跨线程的轻量句柄，界面与命令行各自持有一份。
 
-`Clock` 是只有 `now()` 一个方法的 trait。生产用系统时钟，测试用固定时钟，界面的快照测试因此不会因为时间变化而不稳定。
+`Clock` 定义在 `domain::time`，是只有 `now()` 一个方法的 trait。生产用系统时钟，测试用固定时钟；`scan` 与 `storage` 也从这里取时间，因此不反向依赖 `service`。界面的快照测试因此不会因为时间变化而不稳定。
 
 ## 2. 用例清单
 

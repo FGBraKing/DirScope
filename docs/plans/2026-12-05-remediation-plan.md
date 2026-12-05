@@ -184,8 +184,9 @@ roadmap.md 把 Phase 5 分成 5-1（有界并发）、5-2（基准与优化）�
 | RV-16 | `312507f` | `scan_exclude_matches_nested_entries`；ADR-0012 记录语义变化，spec.md 第 5 章同步 |
 | RV-22 | `312507f` | `scan_root_depth_is_zero`：全量扫描根深度 0、子目录 1 |
 | RV-17 | `2b9f374` | Linux 临时目录实测目录 8 块、稀疏文件 0 块；ADR-0013 决定按 D-08 计入；`scan_directory_inode_overhead_is_optional` 通过 |
+| RV-27、RV-32 | `ffa12f5` | `Clock`/`SystemClock`/`FixedClock` 下沉到 `domain::time`；`scan/` 与 `storage/` 内 `crate::service` 引用为 0；扫描结束时间、`record_attempt` 时间与损坏库改名时间戳都经注入时钟取得。两条回归测试修复前失败（实测 `1796458671987283000` vs 注入 `1800000000000000000`），修复后通过；全量测试、`cargo fmt --all --check`、`cargo clippy --workspace --all-targets -- -D warnings` 全绿 |
 
-**未完成，仍在 5-0d**：RV-27/RV-32/RV-26（依赖方向与时钟下沉）、RV-28（计量层归位）、RV-29/RV-30/RV-24（存储启动、提交顺序、错误分类）、RV-23/RV-25（进度与退避重试）、RV-38（遍历顺序，需先复测库文件增大的副作用）、RV-31/RV-33/RV-35/RV-36（日志、阻断错误说明、死代码与未使用依赖、健壮性小问题）。
+**未完成，仍在 5-0d**：RV-26（协调器与线程模型）、RV-28（计量层归位）、RV-29/RV-30/RV-24（存储启动、提交顺序、错误分类）、RV-23/RV-25（进度与退避重试）、RV-38（遍历顺序，需先复测库文件增大的副作用）、RV-31/RV-33/RV-35/RV-36（日志、阻断错误说明、死代码与未使用依赖、健壮性小问题）。
 
 **5-0f 跨平台（部分完成，2026-12-05）**
 
