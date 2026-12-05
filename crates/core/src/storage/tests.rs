@@ -128,6 +128,46 @@ fn storage_snapshot_retention_keeps_last_two() {
 }
 
 #[test]
+fn storage_commit_keeps_database_at_two_snapshots() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = store(&dir);
+    let id = WatchId::new();
+    let mut snapshot = outcome(1, ScanState::Complete);
+    let root = snapshot.dirs[0].clone();
+    snapshot.dirs.clear();
+    snapshot.dirs.push(root.clone());
+    for index in 1..2000 {
+        let mut child = root.clone();
+        child.dir_id = index;
+        child.parent_id = Some(0);
+        child.name = format!("d{index}");
+        child.path = format!("d{index}");
+        child.depth = 1;
+        snapshot.dirs.push(child);
+    }
+    let mut sizes = Vec::new();
+    for _ in 0..6 {
+        store.commit_full_scan(&id, &snapshot).expect("commit");
+        let connection = rusqlite::Connection::open(dir.path().join("dirscope.db"))
+            .expect("checkpoint connection");
+        connection
+            .execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+            .expect("checkpoint");
+        drop(connection);
+        sizes.push(
+            std::fs::metadata(dir.path().join("dirscope.db"))
+                .expect("database file")
+                .len(),
+        );
+    }
+    eprintln!("database sizes after six commits: {sizes:?}");
+    assert!(
+        sizes[5] < sizes[1] * 4 / 3,
+        "database must reuse freed pages: {sizes:?}"
+    );
+}
+
+#[test]
 fn storage_record_attempt() {
     let dir = tempfile::tempdir().unwrap();
     let id = WatchId::new();

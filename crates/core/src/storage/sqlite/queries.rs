@@ -27,10 +27,8 @@ pub(crate) fn commit_full_scan(
 ) -> Result<SnapshotMeta, StorageError> {
     let transaction = connection.transaction()?;
     let root = outcome.dirs.first().ok_or(StorageError::NotFound)?;
-    let scan_id = insert_scan(&transaction, watch_id, outcome, &root.totals)?;
-    insert_dirs(&transaction, scan_id, &outcome.dirs)?;
-    insert_errors(&transaction, scan_id, &outcome.errors.entries)?;
 
+    // 先查状态并删除最旧的快照，让释放出的页在本事务内就能被新快照复用。
     let (current, previous): (Option<i64>, Option<i64>) = transaction
         .query_row(
             "SELECT current_scan_id, previous_scan_id FROM watch_state WHERE watch_id = ?1",
@@ -39,6 +37,18 @@ pub(crate) fn commit_full_scan(
         )
         .optional()?
         .unwrap_or((None, None));
+    if let Some(old) = previous {
+        // watch_state 仍引用最旧快照，先解除引用再删，否则外键拒绝删除。
+        transaction.execute(
+            "UPDATE watch_state SET previous_scan_id = NULL WHERE watch_id = ?1",
+            params![watch_id.as_str()],
+        )?;
+        transaction.execute("DELETE FROM scans WHERE scan_id = ?1", params![old])?;
+    }
+
+    let scan_id = insert_scan(&transaction, watch_id, outcome, &root.totals)?;
+    insert_dirs(&transaction, scan_id, &outcome.dirs)?;
+    insert_errors(&transaction, scan_id, &outcome.errors.entries)?;
 
     transaction.execute(
         "INSERT INTO watch_state (watch_id, current_scan_id, previous_scan_id,
@@ -60,9 +70,6 @@ pub(crate) fn commit_full_scan(
         ],
     )?;
 
-    if let Some(old) = previous {
-        transaction.execute("DELETE FROM scans WHERE scan_id = ?1", params![old])?;
-    }
     transaction.commit()?;
 
     Ok(snapshot_meta(scan_id, watch_id, outcome, &root.totals))
