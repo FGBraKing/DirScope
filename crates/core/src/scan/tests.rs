@@ -570,3 +570,81 @@ fn scan_cancel_mid_dir() {
     let result = handle.join().expect("scan thread");
     assert!(matches!(result, Err(ScanFatalError::Cancelled)));
 }
+
+/// 阶段计时探针，默认跳过。设置 `PROBE_TREE=<真实目录>` 后用 release 构建运行：
+/// `PROBE_TREE=<树> cargo test -p dirscope-core --release --lib probe_phase_timing -- --nocapture --test-threads=1`
+///
+/// 把一次扫描拆成遍历、聚合、组装记录三段。聚合与组装单独重放一遍来计时，
+/// 遍历取差值。提交不在引擎里，用 `scripts/bench/perf.sh` 的整次 `scan` 减去这里的外层耗时。
+/// 第一次运行是预热，不计入结论。
+#[test]
+fn probe_phase_timing() {
+    use std::time::Instant;
+
+    let Ok(tree) = std::env::var("PROBE_TREE") else {
+        return;
+    };
+    let runs: usize = std::env::var("PROBE_RUNS")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(3);
+    let engine = ScanEngine::new(Arc::new(crate::fs::real::RealFs), ScanPolicy::default());
+    println!("probe_phase_timing tree={tree} runs={runs}");
+    for run in 0..=runs {
+        let started = Instant::now();
+        let outcome = engine
+            .run(
+                Path::new(&tree),
+                ScanScope::Full,
+                &CancelToken::new(),
+                Timestamp::UNIX_EPOCH,
+                None,
+                &|_| {},
+            )
+            .expect("scan should finish");
+        let total = started.elapsed();
+
+        let mut replay: Vec<super::node::DirNode> = outcome
+            .dirs
+            .iter()
+            .map(|record| super::node::DirNode {
+                parent: record.parent_id.map(|parent| parent as u32),
+                name: record.name.clone(),
+                path: record.path.clone(),
+                depth: record.depth,
+                own: record.own,
+                totals: crate::domain::DirTotals::from_own(record.own),
+                flags: record.flags,
+            })
+            .collect();
+        let aggregate_started = Instant::now();
+        crate::accounting::aggregate::aggregate(&mut replay);
+        let aggregate = aggregate_started.elapsed();
+
+        let build_started = Instant::now();
+        let rebuilt: Vec<crate::domain::DirRecord> = replay
+            .into_iter()
+            .enumerate()
+            .map(|(index, node)| crate::domain::DirRecord {
+                dir_id: index as u64,
+                parent_id: node.parent.map(|parent| parent as u64),
+                name: node.name,
+                depth: node.depth,
+                path: node.path,
+                own: node.own,
+                totals: node.totals,
+                flags: node.flags,
+                scanned_at: Timestamp::UNIX_EPOCH,
+            })
+            .collect();
+        let build = build_started.elapsed();
+        std::hint::black_box(&rebuilt);
+
+        let walk = total.saturating_sub(aggregate + build);
+        println!(
+            "run {run}: dirs={} entries={} total={total:?} walk≈{walk:?} aggregate={aggregate:?} build≈{build:?}",
+            outcome.dirs.len(),
+            outcome.dirs[0].totals.total_files + outcome.dirs[0].totals.total_dirs,
+        );
+    }
+}

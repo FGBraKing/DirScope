@@ -4,7 +4,7 @@
 //
 // 用法: node scripts/bench/gen.mjs <输出目录> [树名...]
 // 不给树名时生成报告第 3 章的四棵：wide100k tree1m dirs200k hl50k。
-// 另有两棵按需生成：mix100k（5-1 并发实验用）、deep131k（deep1m 的八分之一，5-1 的深树档）。
+// 另有两棵按需生成：mix100k（5-1 并发实验用）、deep262k（deep1m 的四分之一，5-1 的深树档）。
 // 性能树的文件全部是空文件：遍历成本只取决于条目数。
 
 import fs from "node:fs";
@@ -63,8 +63,9 @@ const trees = {
       for (let f = 0; f < 100; f++) touch(path.join(dir, `f${pad(f, 3)}.txt`));
     }
   },
-  // 二叉分支到第 17 层，每个叶目录 1 个文件：131071 目录、65536 文件。
-  deep131k(root) {
+  // 二叉分支到第 17 层，每个叶目录 1 个文件：262143 目录、131072 文件，共 393215 条目。
+  deep262k(root) {
+    mkdir(root);
     let level = [root];
     for (let depth = 1; depth <= 17; depth++) {
       const next = [];

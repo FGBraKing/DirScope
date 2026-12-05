@@ -3,7 +3,7 @@
 # 并测扫描、du、list 与库体积。这是 RV-38（遍历顺序）与 RV-39（目录节点内存）的复核形态。
 # 用法: scripts/bench/deep1m.sh <工作目录>
 # 注意：规模很大（库文件数百 MiB），只在有足够空间的本机跑；<linux-host> 上不跑。
-# 只想看深树形态的小规模读数时，用 gen.mjs 的 deep131k 加 perf.sh。
+# 只想看深树形态的小规模读数时，用 gen.mjs 的 deep262k 加 perf.sh。
 
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
