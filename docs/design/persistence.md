@@ -209,7 +209,7 @@ COMMIT
 
 ## 5. 保留策略
 
-每个监控目录最多两份：当前快照与上一份快照。清理发生在提交新快照的同一个事务里（4.1 的最后一步）。将来扩展到更多份时，只需要改 `commit_full_scan` 里的清理逻辑。
+每个监控目录最多两份：当前快照与上一份快照。清理发生在提交新快照的同一个事务里，且**先解除 `watch_state.previous_scan_id` 引用并删除最旧快照，再插入新快照**：反过来做会让释放的页来不及复用，库文件涨到三份快照的页数。将来扩展到更多份时，只需要改 `commit_full_scan` 里的清理逻辑。
 
 ## 6. 模块划分
 
@@ -220,7 +220,7 @@ COMMIT
 | `sqlite/schema.rs` | 建表语句 |
 | `sqlite/migrate.rs` | 版本管理与迁移 |
 | `sqlite/queries.rs` | 写操作的 SQL：提交、子树刷新、祖先重算 |
-| `sqlite/queries_read.rs` | 读操作的 SQL：快照、状态、目录行、错误明细 |
+| `sqlite/queries_read.rs` | 读操作的 SQL：快照、状态、目录行、错误明细、按类别统计整份快照的错误数 |
 | `sqlite/queries_maintenance.rs` | 维护操作的 SQL：尝试记录、删除、对账、重置 |
 
 ## 7. 迁移
