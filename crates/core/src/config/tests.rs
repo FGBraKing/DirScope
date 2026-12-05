@@ -226,6 +226,17 @@ fn app_config_rejects_follow_symlinks() {
 }
 
 #[test]
+fn app_config_jobs_one_does_not_warn() {
+    let text = "[scan]\njobs = 1\n";
+    let (config, warnings) = load_config(text, std::path::Path::new("config.toml")).expect("load");
+    assert_eq!(config.scan.jobs, 1);
+    assert!(
+        warnings.is_empty(),
+        "jobs=1 is a valid serial value, got {warnings:?}"
+    );
+}
+
+#[test]
 fn app_config_warns_on_non_mvp_values() {
     let text = "[refresh]\nschedule = \"daily\"\n[history]\nretain = 5\n";
     let (_, warnings) = load_config(text, std::path::Path::new("config.toml")).expect("load");

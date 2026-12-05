@@ -209,7 +209,7 @@ pub fn validate(config: &AppConfig) -> Result<Vec<ConfigWarning>, ConfigError> {
             message: "MVP only supports false".to_owned(),
         });
     }
-    if config.scan.jobs != 0 {
+    if config.scan.jobs > 1 {
         warnings.push(ConfigWarning {
             key: "scan.jobs".to_owned(),
             message: "reserved for bounded concurrency; value ignored in the MVP".to_owned(),
