@@ -54,6 +54,7 @@ impl Inner {
                 .overrides
                 .include_hidden
                 .unwrap_or(self.config.scan.include_hidden),
+            follow_symlinks: self.config.scan.follow_symlinks,
             same_filesystem: watch
                 .overrides
                 .same_filesystem

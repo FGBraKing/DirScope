@@ -89,6 +89,7 @@ JSON 输出使用统一信封：`schema_version`、`command`、`ok`、`data` 或
 [scan]
 jobs = 0                    # 0 表示默认：4 与 CPU 核心数的较小者；1 为串行
 include_hidden = true
+follow_symlinks = false        # 设为 true 时跟随符号链接并检测路径环
 same_filesystem = true
 
 [display]
@@ -99,8 +100,8 @@ stale_after = "24h"
 color = "auto"              # auto / always / never
 ```
 
-未知键只告警，不阻止启动。`scan.follow_symlinks` 只接受 `false`；
-`refresh.schedule` 只接受 `never`；`history` 固定为 `true` 与 `2`。
+未知键只告警，不阻止启动。`scan.follow_symlinks` 接受 `true` 与 `false`，默认 `false`；
+`refresh.schedule` 接受 `never` 或正时间段；`history.enabled` 只接受 `true`，`retain` 允许 `2..=20`。
 
 ## 计量说明
 
@@ -116,7 +117,7 @@ color = "auto"              # auto / always / never
 ## 已知限制
 
 - APFS 的克隆、透明压缩与本地快照会让分配大小与操作系统的"占用"显示不一致。
-- 跨监控目录的硬链接可能被重复计入，相关合计带估算标记。
+- 跨监控目录的硬链接可能被重复计入，相关合计带估算标记。开启 `scan.follow_symlinks` 后，跨监控目录的别名也可能重复计量，因为重叠检测基于添加时的 canonical 路径。
 - 扫描不是原子快照：扫描期间的文件变化可能反映在结果里。
 - macOS 隐私保护（TCC）会让受保护目录返回权限错误；对 `~/Desktop`、`~/Documents`、`~/Downloads`、`~/Library/Mail` 等已知路径，DirScope 会提示去系统设置授权。
 - macOS 上 `st_dev` 分不清系统卷与数据卷，不建议监控 `/` 与 `/System`。
@@ -126,7 +127,7 @@ color = "auto"              # auto / always / never
 - Linux 的验证记录：格式检查、lint、全部测试通过（2026-12-05）。
 - 浏览器中按 `r` 刷新当前目录的子树；按 `R` 刷新全部。
 - 子树刷新后受影响的合计是估算值，直到下一次全量扫描。
-- MVP 不跟随符号链接（根目录本身除外）、不做定时刷新、不保存完整历史。
+- 默认不跟随符号链接（根目录本身除外）；开启跟随会改变体积口径，前后快照不显示增减量。定时刷新已实现；完整历史仍不保存。
 
 ## 测试
 

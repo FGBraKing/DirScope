@@ -6,7 +6,7 @@ use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use super::unix::entry_stat;
-use super::{DeviceId, EntryError, EntryStat, FsBackend, PathInfo};
+use super::{DeviceId, EntryError, EntryStat, FollowStat, FsBackend, InodeKey, PathInfo};
 
 /// Filesystem backend based on `std::fs`.
 #[derive(Clone, Copy, Debug, Default)]
@@ -45,6 +45,23 @@ impl FsBackend for RealFs {
             // A directory needs read permission to be listed; a file only needs metadata access.
             readable: meta.permissions().mode() & 0o444 != 0,
             is_symlink: meta.file_type().is_symlink(),
+        })
+    }
+
+    fn stat_follow(&self, path: &Path) -> Result<FollowStat, EntryError> {
+        let meta = fs::metadata(path).map_err(|error| EntryError::from_io(&error))?;
+        let target = fs::canonicalize(path).map_err(|error| EntryError::from_io(&error))?;
+        Ok(FollowStat {
+            target,
+            dev: DeviceId(meta.dev()),
+            inode: InodeKey {
+                dev: meta.dev(),
+                ino: meta.ino(),
+            },
+            is_dir: meta.is_dir(),
+            size: meta.len(),
+            blocks: Some(meta.blocks()),
+            nlink: u32::try_from(meta.nlink()).ok(),
         })
     }
 

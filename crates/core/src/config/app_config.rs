@@ -48,7 +48,7 @@ pub struct ScanConfig {
     pub jobs: usize,
     /// Whether to include hidden entries.
     pub include_hidden: bool,
-    /// The MVP supports only false.
+    /// Whether to follow symbolic links while scanning (ADR-0022).
     pub follow_symlinks: bool,
     /// Whether to stay within a single file system.
     pub same_filesystem: bool,
@@ -244,12 +244,6 @@ pub fn collect_unknown_keys(text: &str) -> Vec<ConfigWarning> {
 /// Validate configuration values.
 pub fn validate(config: &AppConfig) -> Result<Vec<ConfigWarning>, ConfigError> {
     let mut warnings = Vec::new();
-    if config.scan.follow_symlinks {
-        return Err(ConfigError::InvalidValue {
-            key: "scan.follow_symlinks".to_owned(),
-            message: "MVP only supports false".to_owned(),
-        });
-    }
     if config.scan.jobs > crate::scan::policy::MAX_JOBS {
         return Err(ConfigError::InvalidValue {
             key: "scan.jobs".to_owned(),

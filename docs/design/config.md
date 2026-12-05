@@ -56,6 +56,7 @@ pub struct ScanConfig {
     /// 0 表示使用内置默认值。
     pub jobs: usize,
     pub include_hidden: bool,
+    /// 默认 false；true 时扫描跟随链接（ADR-0022）。
     pub follow_symlinks: bool,
     pub same_filesystem: bool,
     pub dedupe_hardlinks: bool,
@@ -84,7 +85,7 @@ pub struct StorageConfig { pub data_dir: Option<PathBuf> }
 | 键 | 规则 | 违反时 |
 |---|---|---|
 | `scan.jobs` | 0 至 64 的整数，0 表示内置默认值（ADR-0015） | 错误 |
-| `scan.follow_symlinks` | 只接受 `false` | 错误，并说明 MVP 不支持跟随 |
+| `scan.follow_symlinks` | 布尔值，默认 `false`；`true` 开启跟随（ADR-0022） | 非布尔值报错 |
 | `scan.same_filesystem`、`scan.include_hidden`、`scan.dedupe_hardlinks` | 布尔 | 错误 |
 | `exclude.patterns` | 每一项是合法的 glob | 错误，报出是哪一项 |
 | `refresh.schedule` | `never` 或正时间段（`s`/`m`/`h`/`d`，见 ADR-0017） | 错误：非法或零值 |
@@ -162,6 +163,7 @@ pub struct WatchFile {
 
 - 从合成后的 `ScanPolicy` 选择会影响计量合计的字段做规范化序列化：字段按固定顺序，排除规则保持原顺序。
 - `scan.jobs` 与 `top_files.count` 不进入摘要：前者不改变结果，后者只改变每目录保留的候选条数，不改变合计口径（ADR-0020）。
+- `scan.follow_symlinks` 进入摘要：它改变扫描口径与体积合计，摘要不同时快照不可比（ADR-0022）。
 - 取 FNV-1a 64 位哈希，格式化成 16 位十六进制，作为 `config_digest`。
 - 不用标准库的哈希器，因为它的输出不保证跨 Rust 版本稳定。
 - 用途：比较的两份快照摘要不同时不显示增减量（design/accounting.md）；详情弹层趋势的首尾摘要不同时差值显示 `-`（ADR-0021）。`history.retain` 不进入摘要。

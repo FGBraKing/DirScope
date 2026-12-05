@@ -75,7 +75,7 @@ let fs = MemFs::builder()
 | 嵌套目录聚合 | `aggregate_identity_on_hand_built_tree`、`aggregate_matches_naive_on_64_random_trees` | core |
 | 空目录 | `scan_empty_dir_has_only_root` | core |
 | 隐藏文件 | `scan_hidden_included_and_excluded` | core |
-| 符号链接 | `real_fs_symlinks_are_not_followed`（指向目录与文件；悬空与循环见下） | core |
+| 符号链接 | `real_fs_symlinks_are_not_followed`、`real_fs_stat_follows_file_and_directory_targets`、`mem_fs_stat_follow_resolves_relative_chain`、`mem_fs_stat_follow_reports_dangling_and_loop`、`scan_self_symlink_loop_is_skipped`、`scan_parent_child_symlink_loop_is_skipped`、`scan_sibling_symlinks_to_same_directory_are_not_loops`、`scan_follow_symlink_to_file_counts_bytes_without_top_file`、`scan_follow_symlink_to_directory_creates_descendants`、`scan_follow_symlink_cross_filesystem_is_skipped`、`scan_following_parallel_matches_serial` | core |
 | 硬链接 | `scan_hardlink_dedupe_counts_once`、`real_fs_hardlink_shares_inode` | core |
 | 稀疏文件 | `scan_sparse_file_uses_allocated_blocks`、`real_fs_sparse_reports_smaller_blocks` | core |
 | 权限错误 | `scan_permission_denied_marks_inaccessible`、`real_fs_permission_skips_when_root` | core |
@@ -94,8 +94,8 @@ let fs = MemFs::builder()
 
 未覆盖的场景与原因：
 
-- 符号链接的悬空与循环四项：`RealFs` 用 `symlink_metadata` 不跟随，循环与悬空都表现为符号链接条目，
-  与"指向目录/文件"在扫描结果上不可区分；`real_fs_symlinks_are_not_followed` 验证了不跟随语义。
+- 跟随开启时跨监控目录的别名重复计量：重叠检测基于添加时的 canonical 路径，两个不同路径的别名不会自动合并；这是 ADR-0022 的已知边界。
+- 跟随开启改变体积口径的前后快照对比仍由 config digest 阻止；没有做"改配置后真实目录重扫"的端到端演练，摘要翻转由配置测试覆盖。
 - `storage_read_during_write`：WAL 隔离由 SQLite 保证，4-6 的事务测试验证了提交失败时旧快照完整。
 - schema 迁移链：`MIGRATIONS` 为空，只有 v1；`schema_too_new` 与损坏检测已覆盖，`CannotMigrate` 在无历史版本时不可达。
 - 性能基准与峰值内存：按计划属于 Phase 5。

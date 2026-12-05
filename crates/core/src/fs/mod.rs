@@ -60,6 +60,25 @@ pub struct EntryStat {
     pub dev: DeviceId,
 }
 
+/// Metadata of a symbolic-link target, after following the whole chain.
+#[derive(Clone, Debug)]
+pub struct FollowStat {
+    /// Canonical path of the resolved target.
+    pub target: PathBuf,
+    /// Device containing the target.
+    pub dev: DeviceId,
+    /// `(st_dev, st_ino)` of the target, used for loop detection.
+    pub inode: InodeKey,
+    /// Whether the target is a directory.
+    pub is_dir: bool,
+    /// `st_size` of the target.
+    pub size: u64,
+    /// `st_blocks` of the target; `None` when the platform does not provide it.
+    pub blocks: Option<u64>,
+    /// `st_nlink` of the target; `None` when the platform does not provide it.
+    pub nlink: Option<u32>,
+}
+
 /// Read error for a single entry.
 #[derive(Debug, thiserror::Error)]
 #[error("{message}")]
@@ -112,6 +131,9 @@ pub trait FsBackend: Send + Sync {
 
     /// Queries the existence, type, and accessibility of a path. Does not follow symbolic links.
     fn stat_path(&self, path: &Path) -> Result<PathInfo, EntryError>;
+
+    /// Resolves symbolic links and returns metadata of the final target. Dangling links and link loops return `EntryError`.
+    fn stat_follow(&self, path: &Path) -> Result<FollowStat, EntryError>;
 
     /// Streams the direct children of a directory. If an entry's metadata cannot be read, yields `Err` without aborting the batch.
     fn read_dir(

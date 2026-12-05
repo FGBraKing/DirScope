@@ -239,6 +239,16 @@ fn jobs_resolution_prefers_cli_then_config_then_default() {
 }
 
 #[test]
+fn scan_policy_carries_follow_symlinks() {
+    assert!(!ScanPolicy::default().follow_symlinks);
+    let following = ScanPolicy {
+        follow_symlinks: true,
+        ..ScanPolicy::default()
+    };
+    assert!(following.follow_symlinks);
+}
+
+#[test]
 fn app_config_empty_uses_defaults() {
     let (config, _) = load_config("", std::path::Path::new("config.toml")).expect("load");
     assert_eq!(config.scan.jobs, 0);
@@ -246,10 +256,14 @@ fn app_config_empty_uses_defaults() {
 }
 
 #[test]
-fn app_config_rejects_follow_symlinks() {
-    let text = "[scan]\nfollow_symlinks = true\n";
-    let err = load_config(text, std::path::Path::new("config.toml")).expect_err("invalid");
-    assert!(matches!(err, ConfigError::InvalidValue { .. }));
+fn app_config_accepts_follow_symlinks_both_ways() {
+    for value in [false, true] {
+        let text = format!("[scan]\nfollow_symlinks = {value}\n");
+        let (config, warnings) =
+            load_config(&text, std::path::Path::new("config.toml")).expect("valid");
+        assert_eq!(config.scan.follow_symlinks, value);
+        assert!(warnings.is_empty(), "{text}: {warnings:?}");
+    }
 }
 
 #[test]
@@ -471,6 +485,13 @@ fn config_digest_ignores_jobs_and_tracks_scan_behavior() {
         ..ScanPolicy::default()
     };
     assert_ne!(digest_a, config_digest(&hidden));
+
+    // Following symlinks changes what is counted and must make snapshots incomparable.
+    let following = ScanPolicy {
+        follow_symlinks: true,
+        ..ScanPolicy::default()
+    };
+    assert_ne!(digest_a, config_digest(&following));
 }
 
 #[test]

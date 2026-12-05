@@ -3,7 +3,7 @@
 | 项 | 内容 |
 |---|---|
 | 对应需求 | FR-S-01 至 FR-S-17、FR-E-07、FR-E-10 |
-| 关联决策 | [ADR-0006](../decision/0006-no-async-runtime.md)、[ADR-0008](../decision/0008-scan-engine-structure.md)、[ADR-0009](../decision/0009-filesystem-abstraction.md)、[ADR-0020](../decision/0020-top-n-files.md) |
+| 关联决策 | [ADR-0006](../decision/0006-no-async-runtime.md)、[ADR-0008](../decision/0008-scan-engine-structure.md)、[ADR-0009](../decision/0009-filesystem-abstraction.md)、[ADR-0020](../decision/0020-top-n-files.md)、[ADR-0022](../decision/0022-symlink-following.md) |
 | 位置 | `crates/core/src/fs/`、`crates/core/src/scan/` |
 | 前置条件 | oq.md 中标为阻塞 4-2 的问题已解决 |
 
@@ -50,6 +50,18 @@ pub struct EntryStat {
     pub dev: DeviceId,
 }
 
+/// 符号链接链解析后的目标元数据；环检测不在这里。
+#[derive(Clone, Debug)]
+pub struct FollowStat {
+    pub target: PathBuf,
+    pub dev: DeviceId,
+    pub inode: InodeKey,
+    pub is_dir: bool,
+    pub size: u64,
+    pub blocks: Option<u64>,
+    pub nlink: Option<u32>,
+}
+
 #[derive(Debug, thiserror::Error)]
 #[error("{message}")]
 pub struct EntryError { pub kind: EntryErrorKind, pub message: String }
@@ -57,6 +69,8 @@ pub struct EntryError { pub kind: EntryErrorKind, pub message: String }
 pub trait FsBackend: Send + Sync {
     /// 验证扫描根：存在、是目录、可读。返回根目录的设备号。
     fn stat_root(&self, path: &Path) -> Result<DeviceId, EntryError>;
+    /// 跟随符号链接并返回最终目标的元数据；悬空与循环返回 EntryError。
+    fn stat_follow(&self, path: &Path) -> Result<FollowStat, EntryError>;
     /// 流式读取一个目录的直接子项。单个条目的元数据取不到时产出 Err，不中断整批。
     fn read_dir(&self, dir: &Path)
         -> Result<Box<dyn Iterator<Item = Result<EntryStat, EntryError>> + Send>, EntryError>;
@@ -67,8 +81,8 @@ pub trait FsBackend: Send + Sync {
 
 `RealFs` 的要点：
 
-- 用 `std::fs::read_dir` 逐项读取。`DirEntry::file_type()` 与 `DirEntry::metadata()` 都不跟随符号链接，正好是需要的语义。
-- 元数据字段来自 `std::os::unix::fs::MetadataExt`：`size`、`blocks`、`nlink`、`ino`、`dev`。
+- 用 `std::fs::read_dir` 逐项读取。`DirEntry::file_type()` 与 `DirEntry::metadata()` 默认不跟随符号链接，保持默认语义。
+- `stat_follow` 单独用 `fs::metadata` 跟随链接，并用 `canonicalize` 给出实际 `read_dir` 路径；元数据字段来自 `std::os::unix::fs::MetadataExt`：`size`、`blocks`、`nlink`、`ino`、`dev`。`MemFs` 保存链接目标，支持相对链、悬空与循环的错误返回。fs 层不维护全局 visited，环判定在扫描层。
 - 不对条目排序。顺序由文件系统决定，排序是展示时的事。
 - 每个常规文件取一次元数据是系统调用的下限，省不掉。
 - 设备号取自 `st_dev`。已实测：macOS 上封印的系统卷与数据卷的 `st_dev` 相同，而 `statvfs` 的文件系统 ID 不同。所以 `same_device` 在 macOS 上识别不出 `/` 这一层卷边界。判定集中在这一个方法里，怎么处理见 OQ-16。
@@ -92,6 +106,7 @@ pub struct ScanPolicy {
     /// 工作线程数，至少为 1。
     pub jobs: usize,
     pub include_hidden: bool,
+    pub follow_symlinks: bool,
     pub same_filesystem: bool,
     pub dedupe_hardlinks: bool,
     /// 是否把目录自身 inode 的块计入直属占用（D-08）。APFS 上目录恒为 0 块，这个开关只在 Linux 上有实际影响。
@@ -150,7 +165,8 @@ struct DirNode {
 ```
 run(root, scope, cancel, estimate_base, progress):
   1  root_dev = backend.stat_root(root)          失败则返回 RootInaccessible
-  2  nodes = [ 根节点 ]
+  1a follow_symlinks=true 时 root_inode = backend.stat_follow(子树根目录)；根节点祖先栈=[root_inode]
+  2  nodes = [ 根节点（真实路径与祖先栈） ]
   3  jobs = 1：在当前线程运行工作循环，节点数组与目录栈归它独占
      jobs > 1：立刻启动 jobs 个工作线程，共享目录栈与节点数组（见终止协议）
   4  工作循环每 256 条按 50 毫秒节流发一次进度
@@ -176,7 +192,8 @@ loop:
 **处理一个目录**：
 
 ```
-current_path = 这个目录的绝对路径
+current_path = 节点保存的实际读取路径（普通目录为父路径 + 名称；跟随链接为规范目标路径）
+ancestors = 从根到当前目录的 (dev, ino) 栈
 match backend.read_dir(current_path):
   Err(e) ->
     ENOENT 或 ENOTDIR：目录在扫描中途消失。标记 INACCESSIBLE，errors_here = 1，记一条错误
@@ -200,14 +217,26 @@ File    -> own.direct_files += 1
            own.logical_size += size
            own.allocated_size += blocks × 512；blocks 不存在时加上 size，并置 allocated_is_estimate
 Dir     -> own.direct_dirs += 1
+           子节点实际读取路径 = 父路径 + 名称；祖先栈加本目录 inode
            若配置限定同一文件系统，且设备号与根不同
                 -> 创建子节点并标记 MOUNT_SKIPPED，不入队
            否则创建子节点并入队
 Symlink -> own.symlinks += 1
+           默认关闭跟随 -> 结束
+           stat_follow(link) 失败 -> 记条目错误（悬空、循环、权限等），不 fatal
+           目标是目录：
+             目标 (dev, ino) 在祖先栈 -> 结束（只计符号链接）
+             own.direct_dirs += 1；以链接相对路径建子节点，实际读取路径为规范目标路径
+             目标设备与根不同且限定同一文件系统 -> 标记 MOUNT_SKIPPED，不入队
+             否则祖先栈加目标 inode 并入队
+           目标是文件：
+             若限定同一文件系统且目标设备与根不同 -> 结束
+             按目标 size/blocks 计入当前目录 own；沿用文件硬链接去重；不增加 direct_files
+             符号链接与跟随目标都不进入 Top-N
 Other   -> own.others += 1
 ```
 
-Top-N 候选只在 `Action::CountFile` 分支产生；目录、符号链接与其他条目不会进入候选。候选的 hardlink 去重发生在遍历结束后的 `finalize_top_files`，与上面计量合计的 `hardlinks` 集合互不影响。
+Top-N 候选只在 `Action::CountFile` 分支产生；目录、符号链接与其他条目不会进入候选。跟随链接时，目标文件本身也不进入 Top-N。候选的 hardlink 去重发生在遍历结束后的 `finalize_top_files`，与上面计量合计的 `hardlinks` 集合互不影响。祖先栈按目录复制，兄弟链接指向同一目录不会被误判为环；跨 watch 的别名重复计量仍属已知边界（ADR-0022）。
 
 **终止协议**：串行路径的目录栈是调用线程独占的 `DirQueue`（后进先出，深度优先）。并行路径的栈由一把互斥锁保护，另有一个原子计数 `active` 记录"手里正拿着一个目录的线程数"。
 
@@ -225,6 +254,7 @@ Top-N 候选只在 `Action::CountFile` 分支产生；目录、符号链接与�
 |---|---|---|
 | 目录栈 | 互斥锁 | 每个目录两段临界区：取目录一次，登记子目录一次 |
 | 节点数组 | 互斥锁 | 每个目录两次：读路径与深度，写回统计并追加子节点 |
+| 每目录祖先栈 | 随 `Child` 以 `Arc<Vec<InodeKey>>` 入队，并保存在节点里 | 每个目录一次；兄弟目录不共享可变 visited 集合 |
 | 硬链接集合 | 互斥锁保护的哈希集合 | 只有多链接文件才访问 |
 | Top-N 独立 inode 集合 | 互斥锁保护的哈希集合 | 遍历结束后按目录 path 顺序访问 |
 | 进度计数 | 原子整数 | 每个条目 |
@@ -307,6 +337,6 @@ impl CancelToken { pub fn cancel(&self); pub fn is_set(&self) -> bool; }
 - 内置默认值是 4 与逻辑核心数中的较小者（`default_jobs`）。超过 64 的值在加载配置时报错。
 - 依据见 [ADR-0015](../decision/0015-bounded-concurrency.md)：三种树形态上 8 线程比串行快 1.69 至 2.33 倍，4 线程不慢于 8 线程；半冷状态下并行也不比串行慢。
 - 单核机器上默认值是 1，与串行相同。Linux 上只跑过功能测试，没有做并发基准（验证机是单核）。
-- 线程数不影响扫描结果，所以配置摘要不包含它；并行的结果与串行逐目录一致，有测试保证。`top_files` 的保留数量同样不进入摘要，因为它只改变展示候选条数，不改变计量合计。
+- 线程数不影响扫描结果，所以配置摘要不包含它；并行的结果与串行逐目录一致，有测试保证。`top_files` 的保留数量同样不进入摘要，因为它只改变展示候选条数，不改变计量合计。跟随符号链接改变扫描口径，因此进入摘要（ADR-0022）。
 
 测试的形态与用例映射见 design/testing.md。

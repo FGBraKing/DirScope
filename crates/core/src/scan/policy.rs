@@ -3,11 +3,14 @@
 use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
 
 /// Configuration in effect for one scan.
+#[derive(Clone)]
 pub struct ScanPolicy {
     /// Worker thread count, at least 1. 1 means serial; see [`default_jobs`] for the default.
     pub jobs: usize,
     /// Whether to include hidden entries.
     pub include_hidden: bool,
+    /// Whether to follow symbolic links during traversal (ADR-0022).
+    pub follow_symlinks: bool,
     /// Whether to stay within one filesystem.
     pub same_filesystem: bool,
     /// Whether to deduplicate hardlinks.
@@ -29,6 +32,7 @@ impl std::fmt::Debug for ScanPolicy {
         f.debug_struct("ScanPolicy")
             .field("jobs", &self.jobs)
             .field("include_hidden", &self.include_hidden)
+            .field("follow_symlinks", &self.follow_symlinks)
             .field("same_filesystem", &self.same_filesystem)
             .field("dedupe_hardlinks", &self.dedupe_hardlinks)
             .field("count_dir_overhead", &self.count_dir_overhead)
@@ -76,6 +80,7 @@ impl Default for ScanPolicy {
         Self {
             jobs: 1,
             include_hidden: true,
+            follow_symlinks: false,
             same_filesystem: true,
             dedupe_hardlinks: true,
             count_dir_overhead: false,

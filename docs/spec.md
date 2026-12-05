@@ -82,20 +82,20 @@
 |---|---|---|---|
 | 常规文件 | 类型为普通文件 | 是 | `files` |
 | 子目录 | 类型为目录，排除 `.` 与 `..` | 目录自身 inode 的块计入其直属占用（D-08、ADR-0013）；Linux 实测 8 块，APFS 恒为 0 块 | `dirs` |
-| 符号链接 | 类型为符号链接，不跟随 | 否 | `symlinks` |
+| 符号链接 | 类型为符号链接；默认不跟随，开启 `scan.follow_symlinks` 后解析目标 | 目标为文件时计入目标大小；目标为目录时以链接路径生成子树 | `symlinks`（目标目录另计 `dirs`） |
 | 其他 | FIFO、socket、设备等 | 否 | `others` |
 | 隐藏条目 | 名称以 `.` 开头 | 按上述规则 | 按上述规则 |
 
 每个目录保存四个计数：`direct_files` 与 `direct_dirs` 是直接子项数，`total_files` 与 `total_dirs` 含全部后代（G-18）。
 
-Top-N 候选只取常规文件；目录、符号链接与其他条目不进入 Top-N。隐藏条目和排除规则按上表与 §5 的既有语义先生效：被隐藏开关跳过或被排除的条目不参与候选。
+Top-N 候选只取常规文件；目录、符号链接、其他条目与通过符号链接跟随到的目标文件都不进入 Top-N。隐藏条目和排除规则按上表与 §5 的既有语义先生效：被隐藏开关跳过或被排除的条目不参与候选。
 
 ### 2.3 文件系统特性处理策略
 
 | 特性 | 默认策略 | 可配置 | 说明 |
 |---|---|---|---|
 | 隐藏文件 | 计入 | 是（`scan.include_hidden`） | |
-| 符号链接 | 不跟随，不计大小，只计数 | 预留（`scan.follow_symlinks`，MVP 只支持 false） | 监控目录根路径在添加时解析一次；已实测：符号链接自身占 0 块 |
+| 符号链接 | 不跟随，不计大小，只计数 | 是（`scan.follow_symlinks`，默认 `false`） | 开启后按 `(dev, ino)` 祖先栈检测环；悬空与解析错误记为条目错误；仍遵守 `same_filesystem`；ADR-0022 |
 | 硬链接 | `st_nlink > 1` 时按 `(st_dev, st_ino)` 在单次扫描内去重 | 是（`scan.dedupe_hardlinks`） | 见 2.4 |
 | 稀疏文件 | 分配大小小于逻辑大小，两者分别报告 | 否 | 已实测：1 GiB 的稀疏文件报告 0 块 |
 | 透明压缩 | 分配大小反映压缩后的占用 | 否 | 已实测：系统自带的压缩文件逻辑大小 200,560 字节，占用 20,480 字节 |
@@ -259,7 +259,7 @@ CLI 与 TUI 必须经过同一个应用服务层，不允许各自实现业务�
 [scan]
 jobs = 0                    # 0 表示使用内置默认值（4 与逻辑核心数的较小者）；1 为串行
 include_hidden = true
-follow_symlinks = false     # MVP 只支持 false
+follow_symlinks = false     # 默认关闭；设为 true 时跟随并检测环
 same_filesystem = true
 dedupe_hardlinks = true
 
@@ -293,7 +293,7 @@ data_dir = "/path/to/data"  # 省略时用平台默认位置
 |---|---|---|
 | `scan.jobs` | `0` | 0 表示使用内置默认值，即 4 与逻辑核心数的较小者；1 为串行；大于 64 报错（ADR-0015） |
 | `scan.include_hidden` | `true` | 是否计入隐藏条目 |
-| `scan.follow_symlinks` | `false` | MVP 只支持 `false` |
+| `scan.follow_symlinks` | `false` | 接受 `true` 与 `false`；开启会改变体积口径并进入 config digest（ADR-0022） |
 | `scan.same_filesystem` | `true`（D-04） | 不跨挂载点 |
 | `scan.dedupe_hardlinks` | `true` | 单次扫描内按 inode 去重 |
 | `exclude.patterns` | `[]` | 全局排除规则 |
@@ -429,7 +429,7 @@ same_filesystem = false
 | 嵌套目录聚合 | 多层树上对每个目录断言恒等式 `T(d) = own(d) + Σ T(c)` |
 | 空目录 | 计数与大小为 0，不报错 |
 | 隐藏文件 | `include_hidden` 两种取值下的结果 |
-| 符号链接 | 指向目录、指向文件、悬空、循环四种；均不跟随、不报错 |
+| 符号链接 | 默认四种（指向目录/文件/悬空/循环）均不跟随、不报错；开启后断言目标文件计数、目标目录后代、自环与父子环跳过、兄弟别名不误判、跨设备跳过、悬空记为条目错误、并行与串行一致 |
 | 硬链接 | 同一 inode 的两个链接只计一次大小；`files` 计数为 2 |
 | Top-N 大文件 | 断言每目录候选有界、按 allocated size 降序与同大小 name 升序排列，并同时保留 logical size；目录与符号链接不进入候选 |
 | Top-N 硬链接去重 | 断言 Top-N 去重独立于计量合计；跨目录别名在按目录 path 字典序处理后并行与串行结果相同，去重后允许少于 N |

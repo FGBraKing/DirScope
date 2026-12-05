@@ -123,5 +123,21 @@
 
 未覆盖：真实终端里窄行趋势的截断手感；`retain = 20` 的大目录磁盘基准；摘要不一致的 TUI 场景由构造的 `WatchDetails` 覆盖，未做"改配置再扫真实目录"的端到端演练；CLI 未新增趋势字段，按 ADR-0021 不做端到端负向断言；扫描中不刷新按事件层断言，未做真实终端的逐一手测。这些不改变已确认的自动化验收结果。
 
+## 10. 7-6 跟随符号链接（含环检测）的自动化验收（2026-12-06）
+
+决策见 [ADR-0022](../decision/0022-symlink-following.md)：默认关闭，`scan.follow_symlinks = true` 开启跟随；扫描层按 `(dev, ino)` 祖先栈检测环，仍遵守 `same_filesystem`，悬空与解析错误只记为条目错误。原始门禁输出：[data/2026-12-06-symlink-following-gates.txt][symlink-following-gates]。
+
+| 项 | 自动化结果 | 证据 |
+|---|---|---|
+| 配置与摘要 | 通过 | `app_config_defaults_match_spec` 断言默认 `false`；`app_config_accepts_follow_symlinks_both_ways` 断言 `true`/`false` 均合法且无告警；`scan_policy_carries_follow_symlinks` 覆盖 `ScanPolicy` 字段；`config_digest_ignores_jobs_and_tracks_scan_behavior` 追加断言跟随开关翻转摘要 |
+| fs 解析能力 | 通过 | `real_fs_stat_follows_file_and_directory_targets` 覆盖文件/目录目标、悬空与循环错误；`mem_fs_stat_follow_resolves_relative_chain` 覆盖相对链式解析；`mem_fs_stat_follow_reports_dangling_and_loop` 覆盖受控错误 |
+| 环检测与兄弟别名 | 通过 | `scan_self_symlink_loop_is_skipped`、`scan_parent_child_symlink_loop_is_skipped` 断言祖先环只计链接；`scan_sibling_symlinks_to_same_directory_are_not_loops` 断言兄弟链接指向同一目录不误判 |
+| 体积口径与后代 | 通过 | `scan_follow_symlink_to_file_counts_bytes_without_top_file` 断言目标字节计入当前目录且不进 Top-N；`scan_follow_symlink_to_directory_creates_descendants` 断言链接路径下生成子树；`scan_follow_symlink_cross_filesystem_is_skipped` 断言目标设备跨边界时标记 `MOUNT_SKIPPED` |
+| 并发一致性 | 通过 | `scan_following_parallel_matches_serial` 在 2、4、8 线程下与串行规范化结果相同 |
+| 全量门禁 | 通过 | `cargo fmt --all --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace` 共 250 项通过（CLI 20、core 174、TUI lib 17、TUI 快照 37、CLI bin 2、doc-tests 0）、`node scripts/check-docs.mjs` 输出 `文档校验通过（53 个文档，188 个已定义的编号）` |
+
+未覆盖：跨 watch 的别名重复计量（重叠检测基于添加时的 canonical 路径）；开启跟前后改配置再扫真实目录的端到端演练；跟随开启下的性能基准与真实终端手感。摘要翻转由配置测试覆盖，默认关闭语义由 `scan_follow_symlinks_defaults_to_off` 覆盖。
+
 [top-n-gates]: ./data/2026-12-06-top-n-gates.txt
 [history-trend-gates]: ./data/2026-12-06-history-trend-gates.txt
+[symlink-following-gates]: ./data/2026-12-06-symlink-following-gates.txt

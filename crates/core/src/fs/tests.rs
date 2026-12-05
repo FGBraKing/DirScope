@@ -2,7 +2,7 @@
 // Panicking immediately on fixture failure identifies the specific test case; unwrap/expect are allowed here.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use super::mem::MemFs;
 use super::real::RealFs;
@@ -63,6 +63,43 @@ fn mem_fs_same_device_compares_ids() {
 }
 
 #[test]
+fn mem_fs_stat_follow_resolves_relative_chain() {
+    let fs = MemFs::builder()
+        .dir("/w")
+        .file("/w/target.txt", 100)
+        .symlink("/w/second", "target.txt")
+        .symlink("/w/first", "second")
+        .build();
+    let stat = fs
+        .stat_follow(Path::new("/w/first"))
+        .expect("chain resolves");
+    assert_eq!(stat.target, PathBuf::from("/w/target.txt"));
+    assert!(!stat.is_dir);
+    assert_eq!(stat.size, 100);
+    assert!(stat.blocks.is_some());
+    assert_eq!(stat.nlink, Some(1));
+}
+
+#[test]
+fn mem_fs_stat_follow_reports_dangling_and_loop() {
+    let fs = MemFs::builder()
+        .dir("/w")
+        .file("/w/target.txt", 10)
+        .symlink("/w/dangling", "missing.txt")
+        .symlink("/w/loop_a", "loop_b")
+        .symlink("/w/loop_b", "loop_a")
+        .build();
+    let dangling = fs
+        .stat_follow(Path::new("/w/dangling"))
+        .expect_err("dangling link");
+    assert!(dangling.message.contains("dangling"));
+    let cycle = fs
+        .stat_follow(Path::new("/w/loop_a"))
+        .expect_err("symlink loop");
+    assert!(cycle.message.contains("loop"));
+}
+
+#[test]
 fn real_fs_walk_reads_temp_dir() {
     let dir = tempfile::tempdir().expect("temp dir");
     std::fs::write(dir.path().join("a.txt"), b"hello").expect("write");
@@ -100,6 +137,50 @@ fn real_fs_symlinks_are_not_followed() {
             .unwrap_or_else(|| panic!("missing {name}"));
         assert_eq!(stat.kind, EntryKind::Symlink);
     }
+}
+
+#[test]
+fn real_fs_stat_follows_file_and_directory_targets() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let target_file = dir.path().join("target.txt");
+    let target_dir = dir.path().join("sub");
+    std::fs::write(&target_file, b"hello").expect("write");
+    std::fs::create_dir(&target_dir).expect("mkdir");
+    let link_file = dir.path().join("link_file");
+    let link_dir = dir.path().join("link_dir");
+    let dangling = dir.path().join("dangling");
+    let loop_a = dir.path().join("loop_a");
+    let loop_b = dir.path().join("loop_b");
+    std::os::unix::fs::symlink("target.txt", &link_file).expect("symlink");
+    std::os::unix::fs::symlink("sub", &link_dir).expect("symlink");
+    std::os::unix::fs::symlink("missing", &dangling).expect("symlink");
+    std::os::unix::fs::symlink("loop_b", &loop_a).expect("symlink");
+    std::os::unix::fs::symlink("loop_a", &loop_b).expect("symlink");
+
+    let fs = RealFs;
+    let file = fs.stat_follow(&link_file).expect("follow file");
+    assert_eq!(
+        file.target,
+        std::fs::canonicalize(&target_file).expect("canonical file")
+    );
+    assert!(!file.is_dir);
+    assert_eq!(file.size, 5);
+    assert!(file.blocks.is_some());
+    assert_eq!(
+        file.inode,
+        fs.stat_follow(&target_file).expect("target").inode
+    );
+
+    let directory = fs.stat_follow(&link_dir).expect("follow dir");
+    assert_eq!(
+        directory.target,
+        std::fs::canonicalize(&target_dir).expect("canonical dir")
+    );
+    assert!(directory.is_dir);
+
+    assert!(fs.stat_follow(&dangling).is_err());
+    let cycle = fs.stat_follow(&loop_a).expect_err("symlink loop");
+    assert!(!cycle.message.is_empty());
 }
 
 #[test]

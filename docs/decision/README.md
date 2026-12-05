@@ -27,6 +27,7 @@
 | [ADR-0019](./0019-protected-path-hint.md) | 受保护路径的授权提示 | 已确认（2026-12-06） | 四处常见 macOS 路径，TUI 与 CLI 都提示；不改错误分类与 schema |
 | [ADR-0020](./0020-top-n-files.md) | Top-N 大文件 | 已确认（2026-12-06） | 每目录有界 Top-N，schema v2 单独存表，Top-N 去重独立于计量合计 |
 | [ADR-0021](./0021-history-snapshots-and-trend.md) | 历史快照与趋势 | 已确认（2026-12-06） | `retain` 生效，默认 5、允许 2..=20；详情弹层显示文本趋势与首尾差值 |
+| [ADR-0022](./0022-symlink-following.md) | 跟随符号链接与环检测 | 已确认（2026-12-06） | 默认关闭；配置开启后按 `(dev, ino)` 祖先栈检测环，仍遵守 `same_filesystem` |
 
 ## 状态流转
 
