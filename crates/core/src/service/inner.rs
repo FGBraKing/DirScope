@@ -129,7 +129,12 @@ impl Inner {
             .store
             .snapshots(watch_id)?
             .and_then(|(current, _)| current.totals.total_files.into());
-        let engine = ScanEngine::with_clock(Arc::clone(&self.fs), policy, Arc::clone(&self.clock));
+        let jobs = policy.jobs;
+        let mut engine =
+            ScanEngine::with_clock(Arc::clone(&self.fs), policy, Arc::clone(&self.clock));
+        if jobs > 1 {
+            engine = engine.with_jobs(jobs);
+        }
         let run_scan = |scope: ScanScope| -> Result<ScanOutcome, ScanFatalError> {
             engine.run(&root, scope, cancel, started_at, estimate_base, emit)
         };

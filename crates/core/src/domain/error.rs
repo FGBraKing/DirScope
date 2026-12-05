@@ -80,6 +80,19 @@ impl ErrorListBuilder {
         self.total
     }
 
+    /// 并入另一个构建器的结果。明细上限同样生效：装不下的明细只计入总数与分类计数。
+    pub fn merge(&mut self, other: Self) {
+        self.total = self.total.saturating_add(other.total);
+        for (kind, count) in other.by_kind {
+            *self.by_kind.entry(kind).or_insert(0) += count;
+        }
+        for entry in other.entries {
+            if self.entries.len() < MAX_STORED_ERRORS {
+                self.entries.push(entry);
+            }
+        }
+    }
+
     /// 组装为 `ErrorList`。
     pub fn into_list(self) -> ErrorList {
         ErrorList {
