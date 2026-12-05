@@ -1,23 +1,23 @@
-//! 单行文本输入，支持 UTF-8、左右移动、Home/End、退格、删除与粘贴。
+//! Single-line text input with UTF-8 support, left/right movement, Home/End, backspace, delete, and paste.
 
 use crossterm::event::{KeyCode, KeyEvent};
 
-/// 单行文本输入状态。
+/// State for single-line text input.
 #[derive(Clone, Debug, Default)]
 pub struct TextInput {
-    /// 当前文本。
+    /// Current text.
     pub value: String,
-    /// 光标位置，按 Unicode 标量计数。
+    /// Cursor position, counted in Unicode scalars.
     pub cursor: usize,
 }
 
 impl TextInput {
-    /// 新建空输入。
+    /// Creates an empty input.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// 按字符收集，返回光标两侧的字节位置，供渲染切分。
+    /// Counts by character and returns the byte position at the cursor for rendering splits.
     pub fn cursor_byte(&self) -> usize {
         self.value
             .char_indices()
@@ -26,7 +26,7 @@ impl TextInput {
             .unwrap_or(self.value.len())
     }
 
-    /// 处理一个按键，返回是否修改了内容。
+    /// Handles one key press and returns whether the contents changed.
     pub fn handle_key(&mut self, key: &KeyEvent) -> bool {
         match key.code {
             KeyCode::Char(ch)
@@ -83,7 +83,7 @@ impl TextInput {
         }
     }
 
-    /// 粘贴文本，在当前光标处插入。
+    /// Pastes text at the current cursor position.
     pub fn paste(&mut self, text: &str) {
         let byte = self.cursor_byte();
         self.value.insert_str(byte, text);

@@ -1,4 +1,4 @@
-//! 界面组件：虚拟化列表、文本输入、弹层与进度。
+//! UI widgets: virtualized list, text input, overlay, and progress.
 
 pub mod list_view;
 pub mod overlay;

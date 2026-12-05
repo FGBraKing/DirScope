@@ -1,6 +1,6 @@
-//! Unix 平台上的元数据取值与错误码分类。
+//! Metadata retrieval and error-code classification on Unix.
 //!
-//! 模块内的函数不公开给 crate 外；平台差异只允许出现在这里。
+//! Functions in this module are not exported outside the crate; platform differences are allowed only here.
 
 use std::io;
 use std::os::unix::fs::MetadataExt;
@@ -17,7 +17,7 @@ const ENOTDIR: i32 = 20;
 const ENFILE: i32 = 23;
 const EMFILE: i32 = 24;
 
-/// 把 `Metadata` 转换为 `EntryStat`。调用方需要给出不跟随符号链接得到的元数据。
+/// Converts `Metadata` to `EntryStat`. The caller must provide metadata obtained without following symbolic links.
 pub(crate) fn entry_stat(name: String, meta: &std::fs::Metadata) -> EntryStat {
     let kind = if meta.is_file() {
         EntryKind::File
@@ -31,9 +31,9 @@ pub(crate) fn entry_stat(name: String, meta: &std::fs::Metadata) -> EntryStat {
     EntryStat {
         name,
         kind,
-        // `st_size` 在 Unix 上非负，转换不会溢出。
+        // `st_size` is non-negative on Unix, so the conversion cannot overflow.
         size: meta.size(),
-        // APFS 上目录与符号链接的块数恒为 0，0 是有效值而不是"不可用"。
+        // On APFS, directories and symbolic links always have a block count of 0; 0 is a valid value, not "unavailable".
         blocks: Some(meta.blocks()),
         nlink: u32::try_from(meta.nlink()).ok(),
         inode: Some(InodeKey {
@@ -44,7 +44,7 @@ pub(crate) fn entry_stat(name: String, meta: &std::fs::Metadata) -> EntryStat {
     }
 }
 
-/// 按原始错误码分类 I/O 错误。
+/// Classifies an I/O error by its raw error code.
 pub(crate) fn classify_io_error(error: &io::Error) -> EntryErrorKind {
     match error.raw_os_error() {
         Some(EACCES | EPERM) => EntryErrorKind::PermissionDenied,
@@ -53,7 +53,7 @@ pub(crate) fn classify_io_error(error: &io::Error) -> EntryErrorKind {
     }
 }
 
-/// 条目在扫描中消失：`ENOENT` 或 `ENOTDIR`。
+/// An entry vanished during scanning: `ENOENT` or `ENOTDIR`.
 pub(crate) fn is_vanished(error: &io::Error) -> bool {
     matches!(error.raw_os_error(), Some(ENOENT | ENOTDIR))
 }

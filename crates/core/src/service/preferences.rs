@@ -1,4 +1,4 @@
-//! 展示偏好：从 `AppConfig` 派生，供命令界面与终端界面共用。
+//! Display preferences: derived from `AppConfig` and shared by command-line and terminal interfaces.
 
 use std::time::Duration;
 
@@ -6,38 +6,38 @@ use crate::accounting::overview::SizeBasis;
 use crate::config::app_config::{AppConfig, parse_duration};
 use crate::config::format::Units;
 
-/// 颜色的选择。显式的关闭手段（`--no-color`、`NO_COLOR`）始终优先。
+/// Color selection. Explicit disabling methods (`--no-color`, `NO_COLOR`) always take precedence.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ColorMode {
-    /// 自动：由展示层决定是否着色。
+    /// Automatic: the display layer decides whether to colorize.
     Auto,
-    /// 总是着色，但仍遵守显式的关闭手段。
+    /// Always colorize, but still respect explicit disabling methods.
     Always,
-    /// 不着色。
+    /// Never colorize.
     Never,
 }
 
-/// 一份已经解析好的展示偏好。
+/// A fully resolved set of display preferences.
 ///
-/// 配置已经校验过；这里对可能的缺省值按配置默认值回落，保证展示层只处理枚举与时长。
+/// The configuration has already been validated; missing values fall back to configuration defaults, so the display layer only handles enums and durations.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DisplayPreferences {
-    /// 大小口径。
+    /// Size basis.
     pub size_basis: SizeBasis,
-    /// 单位制。
+    /// Unit system.
     pub units: Units,
-    /// 小数位数。
+    /// Number of decimal places.
     pub precision: u8,
-    /// 是否显示相对时间。
+    /// Whether to show relative times.
     pub relative_time: bool,
-    /// 快照陈旧阈值。
+    /// Snapshot staleness threshold.
     pub stale_after: Duration,
-    /// 颜色选择。
+    /// Color selection.
     pub color: ColorMode,
 }
 
 impl DisplayPreferences {
-    /// 从应用配置构造展示偏好。
+    /// Build display preferences from the application configuration.
     pub fn from_config(config: &AppConfig) -> Self {
         let display = &config.display;
         Self {

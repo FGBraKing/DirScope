@@ -1,4 +1,4 @@
-//! CLI 端到端测试：启动真实二进制，断言退出码、文本与 JSON 输出。
+//! CLI end-to-end tests: launches the real binary and asserts exit codes, text, and JSON output.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -18,7 +18,7 @@ fn run(args: &[&str], config: &Path, data: &Path) -> Output {
         .expect("run binary")
 }
 
-/// 不带 `--data-dir`，用于验证配置里的数据目录。
+/// Without `--data-dir`, used to verify the data directory from the configuration.
 fn run_with_config_only(args: &[&str], config: &Path) -> Output {
     Command::new(bin())
         .args(args)
@@ -85,7 +85,7 @@ fn duplicate_add_exits_partial() {
     let first = run(&["add", &path], &config, &data);
     assert_eq!(first.status.code(), Some(0));
     let second = run(&["add", &path], &config, &data);
-    // 全部路径都失败时按规格返回用法错误；部分成功才是 3。
+    // When all paths fail, the spec requires a usage error; only partial success yields 3.
     assert_eq!(second.status.code(), Some(2));
 }
 
@@ -100,7 +100,7 @@ fn remove_keep_data_and_report() {
     run(&["add", &path], &config, &data);
     run(&["scan", &path], &config, &data);
 
-    // 报告断言必须在 remove 之前：此时清单里还有监控目录。
+    // Report assertions must run before remove, while the watchlist still has watched directories.
     let shallow = run(&["report", "--depth", "1", "--json"], &config, &data);
     assert_eq!(shallow.status.code(), Some(0));
     let shallow: serde_json::Value = serde_json::from_str(&stdout(&shallow)).expect("json");
@@ -307,7 +307,7 @@ fn recover_cache_does_not_touch_newer_schema() {
     let created = run(&["list", "--json"], &config, &data);
     assert_eq!(created.status.code(), Some(0));
 
-    // SQLite 头的 60..64 字节是 user_version；把它改成未来版本。
+    // Bytes 60..64 of the SQLite header are user_version; change them to a future version.
     let mut bytes = std::fs::read(&db).expect("db");
     bytes[60..64].copy_from_slice(&999_u32.to_be_bytes());
     std::fs::write(&db, &bytes).expect("patch user_version");
@@ -352,8 +352,8 @@ fn storage_data_dir_from_config_is_used() {
     assert!(!dir.path().join("dirscope.db").exists());
 }
 
-/// 只传 `--data-dir` 时，清单与配置也必须落在数据目录里，
-/// 不得读写用户平台默认的配置目录（NFR-D-02）。
+/// With only `--data-dir` passed, the watchlist and configuration must also live in the data directory,
+/// and must not read or write the user's platform-default configuration directory (NFR-D-02).
 #[test]
 fn data_dir_alone_keeps_watchlist_out_of_default_config_dir() {
     let home = tempfile::tempdir().expect("fake home");
@@ -366,7 +366,7 @@ fn data_dir_alone_keeps_watchlist_out_of_default_config_dir() {
             .args(args)
             .arg("--data-dir")
             .arg(&data)
-            // 把所有平台默认位置都指进临时的 HOME，断言才有判别力。
+            // Point all platform-default locations into the temporary HOME so the assertion is meaningful.
             .env("HOME", home.path())
             .env("XDG_CONFIG_HOME", home.path().join("xdg-config"))
             .env("XDG_DATA_HOME", home.path().join("xdg-data"))
@@ -459,7 +459,7 @@ fn recover_cache_renames_corrupt_database() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    // 恢复后会新建一个可用的数据库文件，损坏文件改名保留。
+    // After recovery, a usable database file is created and the corrupt file is kept under a new name.
     assert!(
         std::fs::read(&db)
             .expect("new db")

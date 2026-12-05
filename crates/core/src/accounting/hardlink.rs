@@ -1,27 +1,27 @@
-//! 一次扫描内的硬链接去重集合。
+//! Set for hard-link deduplication within a single scan.
 
 use std::collections::HashSet;
 use std::sync::Mutex;
 
 use crate::fs::InodeKey;
 
-/// 记录已见过的多链接文件 inode。第一次见到返回 true。
+/// Track inodes of multi-link files that have been seen. Returns true on first sight.
 #[derive(Debug, Default)]
 pub struct HardLinkSet(Mutex<HashSet<InodeKey>>);
 
 impl HardLinkSet {
-    /// 新建一个空集合。
+    /// Create a new empty set.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// 第一次见到 `key` 时返回 true，之后返回 false。
+    /// Return true the first time `key` is seen, and false afterwards.
     pub fn insert(&self, key: InodeKey) -> bool {
         let mut inner = self.0.lock().unwrap_or_else(|error| error.into_inner());
         inner.insert(key)
     }
 
-    /// 集合中已记录的 inode 数；只在测试里断言去重结果。
+    /// Number of inodes recorded in the set; used only in tests to assert deduplication results.
     #[cfg(test)]
     pub fn len(&self) -> usize {
         let inner = self.0.lock().unwrap_or_else(|error| error.into_inner());

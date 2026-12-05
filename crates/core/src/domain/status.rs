@@ -1,44 +1,44 @@
-//! 界面显示的派生状态。
+//! Derived states displayed in the UI.
 
 use super::{ScanState, SnapshotMeta, Timestamp};
 
-/// 由协调器状态、路径可访问性与快照共同派生的显示状态。
+/// Display state derived from the coordinator state, path accessibility, and snapshot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DisplayStatus {
-    /// 已入队。
+    /// Queued.
     Queued,
-    /// 正在扫描。
+    /// Scanning.
     Running,
-    /// 路径当前不可访问。
+    /// The path is currently inaccessible.
     Missing,
-    /// 从未扫描。
+    /// Never scanned.
     NeverScanned,
-    /// 快照陈旧。
+    /// Snapshot is stale.
     Stale,
-    /// 上次扫描不完整。
+    /// Last scan was incomplete.
     Incomplete,
-    /// 上次扫描完整。
+    /// Last scan was complete.
     Complete,
 }
 
-/// 最近一次失败或取消的尝试记录。
+/// Record of the most recent failed or cancelled attempt.
 #[derive(Clone, Debug)]
 pub struct AttemptRecord {
-    /// `Failed` 或 `Cancelled`。
+    /// `Failed` or `Cancelled`.
     pub status: ScanState,
-    /// 尝试发生的时间。
+    /// Time of the attempt.
     pub at: Timestamp,
-    /// 失败原因。
+    /// Failure reason.
     pub message: Option<String>,
 }
 
-/// 一个监控目录当前的显示状态。
+/// Current display state of a watched directory.
 #[derive(Clone, Debug)]
 pub struct WatchStatus {
-    /// 派生后的显示状态。
+    /// Derived display state.
     pub display: DisplayStatus,
-    /// 最近一次失败或取消，可能没有。
+    /// Most recent failure or cancellation, if any.
     pub last_attempt: Option<AttemptRecord>,
-    /// 当前用于展示的快照，可能没有。
+    /// Snapshot currently used for display, if any.
     pub data_from: Option<SnapshotMeta>,
 }

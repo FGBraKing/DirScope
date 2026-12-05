@@ -1,165 +1,165 @@
-//! 全部界面文案，集中管理，均为英文。
+//! All UI copy is centralized here and is in English.
 
-/// 应用标题。
+/// Application title.
 pub const TITLE: &str = "DirScope";
-/// 帮助提示。
+/// Help hint.
 pub const HELP_HINT: &str = "? help  q quit  c cancel";
-/// 终端过小提示。
+/// Message for a terminal that is too small.
 pub const TOO_SMALL: &str = "Terminal too small";
-/// 估算标记。
+/// Estimated-value marker.
 pub const ESTIMATED: &str = "≈";
-/// 警告标记。
+/// Warning marker.
 pub const WARNING: &str = "!";
-/// 重叠标记。
+/// Overlap marker.
 pub const OVERLAP: &str = "overlap";
 
-/// 添加目录弹层标题。
+/// Title for the add-directory overlay.
 pub const ADD_TITLE: &str = "Add watch directory";
-/// 移除确认标题。
+/// Title for the removal confirmation overlay.
 pub const REMOVE_TITLE: &str = "Remove watch";
-/// 退出确认标题。
+/// Title for the quit confirmation overlay.
 pub const QUIT_TITLE: &str = "Quit DirScope";
-/// 帮助标题。
+/// Help title.
 pub const HELP_TITLE: &str = "Help";
-/// 详情标题。
+/// Details title.
 pub const DETAILS_TITLE: &str = "Watch details";
-/// 排序菜单标题。
+/// Sort-menu title.
 pub const SORT_TITLE: &str = "Sort by";
-/// 错误列表标题。
+/// Error-list title.
 pub const ERRORS_TITLE: &str = "Scan errors";
-/// 阻断错误标题。
+/// Blocking-error title.
 pub const FATAL_TITLE: &str = "Cannot start DirScope";
-/// 阻断错误的建议操作。
+/// Suggested action for a blocking error.
 pub const FATAL_ADVICE: &str =
     "Check the configuration and the data directory. If the cache is corrupt, reset it.";
-/// 可恢复时的按键提示。
+/// Key hint when recovery is available.
 pub const FATAL_HINT: &str = "r reset cache   q quit";
-/// 不可恢复时的按键提示。
+/// Key hint when recovery is unavailable.
 pub const FATAL_QUIT_HINT: &str = "q quit";
 
-/// 空清单提示。
+/// Message for an empty watchlist.
 pub const EMPTY_WATCHES: &str = "No watched directories. Press 'a' to add one.";
-/// 空子目录提示。
+/// Message for no subdirectories.
 pub const EMPTY_CHILDREN: &str = "No subdirectories in this snapshot.";
-/// 空错误列表提示。
+/// Message for an empty error list.
 pub const NO_ERRORS: &str = "No scan errors recorded.";
-/// 没有快照提示。
+/// Message when no snapshot exists.
 pub const NO_SNAPSHOT: &str = "never scanned";
-/// 扫描中提示。
+/// Scanning status text.
 pub const SCANNING: &str = "scanning";
-/// 已入队提示。
+/// Queued status text.
 pub const QUEUED: &str = "queued";
-/// 扫描完成提示。
+/// Scan-complete status text.
 pub const COMPLETE: &str = "complete";
-/// 路径不可访问提示。
+/// Message for an inaccessible path.
 pub const MISSING: &str = "path unavailable";
-/// 失联目录行里数字的历史值提示。
+/// Marker explaining that the number on a missing-directory row is a historical value.
 pub const LAST_SNAPSHOT: &str = "last snapshot";
-/// 合计含局部刷新数据的提示。
+/// Hint that the total includes partial-refresh data.
 pub const PARTIAL_HINT: &str = "includes partial refresh";
-/// 空目录提示。
+/// Empty-directory message.
 pub const EMPTY_DIR: &str = "empty";
-/// 无权访问的目录提示。
+/// Message for a directory with no access.
 pub const NO_ACCESS: &str = "no access";
-/// 陈旧提示。
+/// Stale status text.
 pub const STALE: &str = "stale";
-/// 不完整提示。
+/// Incomplete status text.
 pub const INCOMPLETE: &str = "incomplete";
 
-/// 扫描失败提示前缀。
+/// Prefix for scan-failure messages.
 pub const SCAN_FAILED: &str = "scan failed";
-/// 扫描取消提示。
+/// Scan-cancellation message.
 pub const SCAN_CANCEL_REQUESTED: &str = "cancel requested";
-/// 没有可取消的扫描。
+/// Message when there is no scan to cancel.
 pub const NO_ACTIVE_SCAN: &str = "no active scan to cancel";
-/// 扫描进度未知。
+/// Message when scan progress is unknown.
 pub const SCAN_PROGRESS_NONE: &str = "no active scan";
-/// 添加失败提示前缀。
+/// Prefix for add-failure messages.
 pub const ADD_FAILED: &str = "could not add watch";
-/// 路径不存在。
+/// Message for a path that does not exist.
 pub const PATH_NOT_FOUND: &str = "path does not exist";
-/// 路径不是目录。
+/// Message for a path that is not a directory.
 pub const PATH_NOT_DIRECTORY: &str = "path is not a directory";
-/// 路径不可读。
+/// Message for an unreadable path.
 pub const PATH_NOT_READABLE: &str = "path is not readable";
-/// 路径已被监控。
+/// Message for a path that is already watched.
 pub const PATH_ALREADY_WATCHED: &str = "path is already watched";
-/// 路径与已有监控重叠。
+/// Message for a path that overlaps an existing watch.
 pub const PATH_OVERLAPS: &str = "overlaps an existing watch";
-/// 校验通过。
+/// Validation-success message.
 pub const READY_TO_ADD: &str = "ready to add";
-/// 路径不在快照中。
+/// Message for a path absent from the snapshot.
 pub const PATH_NOT_IN_SNAPSHOT: &str = "path not in snapshot";
 
-/// 没有上一份快照时的增减量。
+/// Delta value when there is no previous snapshot.
 pub const DELTA_NEW: &str = "new";
-/// 配置变化时的增减量。
+/// Delta value when the configuration changes.
 pub const DELTA_UNAVAILABLE: &str = "-";
 
-/// 排序菜单说明。
+/// Sort-menu help text.
 pub const SORT_HINT: &str = "↑↓ select  Enter confirm  Esc cancel";
-/// 当前生效排序项标记。
+/// Marker for the active sort option.
 pub const CURRENT_MARK: &str = "(current)";
-/// 错误列表翻页说明。
+/// Paging hint for the error list.
 pub const ERRORS_HINT: &str = "PgUp/PgDn pages  Esc close";
-/// 弹层关闭说明。
+/// Overlay-close hint.
 pub const CLOSE_HINT: &str = "Esc close";
-/// 帮助正文。
+/// Help body text.
 pub const HELP_BODY: &str = "? help  q quit  c cancel scan  a add  d remove  s sort  i details  e errors  r refresh subtree  R refresh all  Home/End first/last";
-/// 移除确认正文。
+/// Removal-confirmation body text.
 pub const REMOVE_BODY: &str = "Remove this watch and its scan data? [y/N]";
-/// 退出确认正文。
+/// Quit-confirmation body text.
 pub const QUIT_BODY: &str = "A scan is running. Quit and discard it? [y/N]";
-/// 错误类别：权限不足。
+/// Error kind: permission denied.
 pub const ERROR_PERMISSION: &str = "permission denied";
-/// 错误类别：一般 I/O。
+/// Error kind: general I/O.
 pub const ERROR_IO: &str = "I/O error";
-/// 错误类别：资源耗尽。
+/// Error kind: resource exhausted.
 pub const ERROR_RESOURCE: &str = "resource exhausted";
-/// 错误类别：其他。
+/// Error kind: other.
 pub const ERROR_OTHER: &str = "other";
 
-/// 截断文本的省略号。
+/// Ellipsis used for truncated text.
 pub const ELLIPSIS: &str = "…";
-/// 标签：监控数。
+/// Label: number of watches.
 pub const LABEL_WATCHES: &str = "watches:";
-/// 标签：合计。
+/// Label: total.
 pub const LABEL_TOTAL: &str = "total:";
-/// 标签：文件数。
+/// Label: file count.
 pub const LABEL_FILES: &str = "files:";
-/// 标签：目录数。
+/// Label: directory count.
 pub const LABEL_DIRS: &str = "dirs:";
-/// 标签：错误数。
+/// Label: error count.
 pub const LABEL_ERRORS: &str = "errors:";
-/// 简写标签：错误数。
+/// Short label: error count.
 pub const LABEL_ERRORS_SHORT: &str = "err:";
-/// 标签：重叠数。
+/// Label: overlap count.
 pub const LABEL_OVERLAPS: &str = "overlaps:";
-/// 标签：逻辑大小。
+/// Label: logical size.
 pub const LABEL_LOGICAL: &str = "logical:";
-/// 标签：直属占用。
+/// Label: own usage.
 pub const LABEL_OWN: &str = "own:";
-/// 标签：扫描时间。
+/// Label: scan time.
 pub const LABEL_SCAN: &str = "scan:";
-/// 标签：扫描编号。
+/// Label: scan ID.
 pub const LABEL_SCAN_ID: &str = "scan";
-/// 标签：进度条目数。
+/// Label: progress entry count.
 pub const LABEL_ENTRIES: &str = "entries:";
-/// 标签：进度字节数。
+/// Label: progress byte count.
 pub const LABEL_BYTES: &str = "bytes:";
-/// 标签：当前路径。
+/// Label: current path.
 pub const LABEL_PATH: &str = "path:";
-/// 标签：页码。
+/// Label: page number.
 pub const LABEL_PAGE: &str = "page:";
-/// 标签：错误类别统计。
+/// Label: error-kind counts.
 pub const LABEL_KINDS: &str = "kinds:";
-/// 标签：状态。
+/// Label: status.
 pub const LABEL_STATUS: &str = "status:";
-/// 标签：最近一次尝试。
+/// Label: last attempt.
 pub const LABEL_LAST_ATTEMPT: &str = "last attempt:";
-/// 详情中的当前快照。
+/// Current snapshot in the details view.
 pub const LABEL_CURRENT: &str = "current";
-/// 详情中的上一份快照。
+/// Previous snapshot in the details view.
 pub const LABEL_PREVIOUS: &str = "previous";
-/// 标签：扫描结束时间。
+/// Label: scan finish time.
 pub const LABEL_FINISHED: &str = "finished:";

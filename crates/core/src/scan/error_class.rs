@@ -1,14 +1,14 @@
-//! 扫描层的错误决策：哪些错误致命、哪些算条目消失、哪些需要重试。
+//! Scan-layer error decisions: which errors are fatal, which mean an entry vanished, and which require a retry.
 
 use crate::domain::EntryErrorKind;
 use crate::fs::EntryError;
 
-/// 文件条目在扫描中消失：不算错误。
+/// A file entry that vanishes during a scan is not an error.
 pub(crate) fn entry_vanished(error: &EntryError) -> bool {
     error.vanished
 }
 
-/// 资源耗尽：目录级退避重试，条目级记为错误。
+/// Resource exhaustion: retry with backoff at the directory level; record it as an error at the entry level.
 pub(crate) fn exhausted(error: &EntryError) -> bool {
     error.kind == EntryErrorKind::ResourceExhausted
 }

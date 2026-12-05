@@ -1,4 +1,4 @@
-//! 渲染：把 App 的视图模型绘制到 Ratatui 缓冲区。
+//! Rendering: draws the App view model into a Ratatui buffer.
 
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -13,7 +13,7 @@ use crate::strings;
 use crate::theme::Role;
 use crate::widgets::progress::progress_line;
 
-/// 渲染一帧。
+/// Renders one frame.
 pub fn render(frame: &mut Frame<'_>, app: &App) {
     let area = frame.area();
     let prefs = app.preferences;
@@ -30,7 +30,7 @@ pub fn render(frame: &mut Frame<'_>, app: &App) {
     }
 }
 
-/// 把文本截断到给定显示宽度，超长部分用省略号表示。
+/// Truncates text to the given display width, replacing the excess with an ellipsis.
 fn fit(text: &str, width: usize) -> String {
     let width = width.max(1);
     if text.width() <= width {
@@ -138,7 +138,7 @@ fn render_overview(frame: &mut Frame<'_>, area: Rect, app: &App, prefs: DisplayP
                 } else {
                     ""
                 };
-                // 失联目录保留的是最后一份快照，避免把历史数字读成当前占用。
+                // A missing directory keeps its last snapshot so historical numbers are not read as current usage.
                 let historical = if view.status.display == DisplayStatus::Missing {
                     strings::LAST_SNAPSHOT
                 } else {
@@ -312,7 +312,7 @@ fn render_explorer(frame: &mut Frame<'_>, area: Rect, app: &App, prefs: DisplayP
                 } else {
                     ""
                 };
-                // FR-E-08：空目录与无权访问分开显示，二者不再共用同一个错误计数。
+                // FR-E-08: empty directories and inaccessible directories are shown separately and no longer share one error count.
                 let kind = if inaccessible {
                     strings::NO_ACCESS
                 } else if child.record.totals.total_files == 0

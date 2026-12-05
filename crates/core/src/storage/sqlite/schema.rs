@@ -1,9 +1,9 @@
-//! schema v1 的建表语句。
+//! Table creation statements for schema v1.
 
-/// schema 版本，与 `PRAGMA user_version` 对应。
+/// Schema version, corresponding to `PRAGMA user_version`.
 pub(crate) const SCHEMA_VERSION: u32 = 1;
 
-/// 建表 SQL，按顺序执行。
+/// Table creation SQL, executed in order.
 pub(crate) const SCHEMA_SQL: &str = r#"
 CREATE TABLE IF NOT EXISTS meta (
   key   TEXT PRIMARY KEY,

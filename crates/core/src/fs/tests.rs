@@ -1,5 +1,5 @@
-//! 文件系统抽象层的组件测试。
-// 固定装置失败时直接 panic 能定位到具体用例，这里允许 unwrap/expect。
+//! Component tests for the filesystem abstraction layer.
+// Panicking immediately on fixture failure identifies the specific test case; unwrap/expect are allowed here.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use std::path::Path;
@@ -119,7 +119,7 @@ fn debug_mount_children() {
 
 #[test]
 fn real_fs_permission_skips_when_root() {
-    // 以 root 运行时权限位不生效，跳过并输出原因。
+    // Permission bits do not apply when running as root; skip and print the reason.
     if running_as_root() {
         eprintln!("skip real_fs_permission: running as root");
         return;
@@ -138,7 +138,7 @@ fn real_fs_permission_skips_when_root() {
 }
 
 fn running_as_root() -> bool {
-    // 仅测试辅助：用 /usr/bin/id -u 判断，不引入 libc 依赖。
+    // Test helper only: use /usr/bin/id -u to decide, avoiding a libc dependency.
     std::process::Command::new("/usr/bin/id")
         .arg("-u")
         .output()
@@ -188,7 +188,7 @@ fn real_fs_sparse_reports_smaller_blocks() {
 fn real_fs_non_utf8_name_is_lossy() {
     use std::os::unix::ffi::OsStrExt;
     let dir = tempfile::tempdir().expect("temp dir");
-    // 某些文件系统（例如 APFS）拒绝部分非法 UTF-8 字节序列，逐个尝试并记录。
+    // Some filesystems (for example, APFS) reject certain invalid UTF-8 byte sequences; try each and record the result.
     let mut created = false;
     for byte in [0xff, 0xfe, 0x80, 0xc0] {
         let bytes = [b'f', byte, b'x'];

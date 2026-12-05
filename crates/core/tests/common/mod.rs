@@ -1,1 +1,1 @@
-//! 集成测试的公共辅助模块。
+//! Shared helper module for integration tests.

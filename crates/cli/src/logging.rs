@@ -1,17 +1,17 @@
-//! 日志初始化：只写数据目录里的文件，不污染标准输出与标准错误。
+//! Logging setup: writes only to a file in the data directory, without polluting stdout or stderr.
 
 use std::fs::OpenOptions;
 use std::path::{Path, PathBuf};
 
-/// 日志文件路径。
+/// Log file path.
 pub fn path(data_dir: &Path) -> PathBuf {
     data_dir.join("logs").join("dirscope.log")
 }
 
-/// 初始化日志。`--verbose` 开到 DEBUG，否则只记 INFO 及以上。
+/// Initializes logging. `--verbose` enables DEBUG; otherwise only INFO and above are recorded.
 ///
-/// 文件打不开时静默放弃：日志不能让命令行不可用。订阅者只能安装一次，
-/// 重复调用（测试或同一进程内多次入口）以第一次为准。
+/// Gives up silently if the file cannot be opened: logging must not make the CLI unusable. The subscriber can be installed only once;
+/// repeated calls (from tests or multiple entry points in one process) keep the first installation.
 pub fn init(data_dir: &Path, verbose: bool) {
     let path = path(data_dir);
     if let Some(parent) = path.parent()

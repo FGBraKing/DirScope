@@ -1,6 +1,6 @@
-//! 配置层测试。
+//! Configuration layer tests.
 
-// 固定装置失败时直接 panic 能定位到具体用例，这里允许 unwrap/expect。
+// Panicking on fixture failures pinpoints the exact test case, so unwrap/expect is allowed here.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use std::path::PathBuf;
@@ -147,7 +147,7 @@ fn check_path_detects_symlink() {
 
 #[test]
 fn oq03_paths_are_not_folded() {
-    // 大小写与 Unicode 归一化都不折叠，路径身份按原样比较。
+    // Neither case nor Unicode normalization is folded; path identity is compared as-is.
     let fs = MemFs::builder()
         .dir("/w")
         .dir("/W")
@@ -206,7 +206,7 @@ size_basis = "logical"
     assert_eq!(config.exclude.patterns, vec!["*.tmp"]);
     assert_eq!(config.display.precision, 2);
     assert_eq!(config.display.size_basis, "logical");
-    // jobs 是生效的配置键，不再告警。
+    // jobs is an effective configuration key and no longer produces a warning.
     assert!(warnings.is_empty(), "got {warnings:?}");
 }
 
@@ -225,7 +225,7 @@ fn jobs_resolution_prefers_cli_then_config_then_default() {
     assert_eq!(resolve_jobs(0, 0), default);
     assert_eq!(resolve_jobs(0, 2), 2);
     assert_eq!(resolve_jobs(8, 2), 8);
-    // 显式的 1 仍表示串行，不会被默认值覆盖。
+    // An explicit 1 still means serial execution and is not overridden by the default.
     assert_eq!(resolve_jobs(1, 4), 1);
     assert_eq!(resolve_jobs(0, 1), 1);
 }
@@ -364,14 +364,14 @@ fn config_digest_ignores_jobs_and_tracks_scan_behavior() {
     assert_eq!(digest_a.len(), 16);
     assert_eq!(digest_a, config_digest(&a));
 
-    // 并发度不影响结果，不能让两份可比快照被判为配置变更。
+    // Concurrency does not affect results and must not make two comparable snapshots appear to have different configurations.
     let more_jobs = ScanPolicy {
         jobs: 4,
         ..ScanPolicy::default()
     };
     assert_eq!(digest_a, config_digest(&more_jobs));
 
-    // 影响结果的配置必须改变摘要。
+    // Configuration that affects results must change the digest.
     let hidden = ScanPolicy {
         include_hidden: !a.include_hidden,
         ..ScanPolicy::default()

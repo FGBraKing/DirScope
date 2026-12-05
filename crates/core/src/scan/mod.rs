@@ -1,7 +1,7 @@
-//! 扫描引擎：验证根目录、串行遍历、聚合、组装结果。
+//! Scan engine: validate the root directory, traverse serially, aggregate, and assemble results.
 //!
-//! 扫描引擎只产出 `ScanOutcome` 与进度事件，不写数据库、不调用界面、
-//! 不修改任何用户文件。4-2 只实现 `jobs = 1` 的串行路径。
+//! The scan engine only produces `ScanOutcome` and progress events; it does not write to the database, call the UI,
+//! or modify any user files. 4-2 implements only the serial path with `jobs = 1`.
 
 pub(crate) mod error_class;
 pub(crate) mod exclude;
@@ -35,23 +35,23 @@ use self::policy::ScanPolicy;
 use self::progress::ProgressCounter;
 use self::queue::DirQueue;
 
-/// 扫描引擎，持有一个文件系统后端与一份生效配置。
+/// The scan engine, holding one filesystem backend and one effective configuration.
 pub struct ScanEngine {
     backend: Arc<dyn FsBackend>,
     policy: ScanPolicy,
     clock: Arc<dyn Clock>,
-    /// 显式指定的工作线程数；为 `None` 时串行。
+    /// Explicit worker thread count; serial when `None`.
     jobs_override: Option<usize>,
 }
 
 impl ScanEngine {
-    /// 构造扫描引擎，使用系统时钟。生产路径统一注入服务层的时钟。
+    /// Construct a scan engine using the system clock. Production code injects the service-layer clock.
     #[cfg(test)]
     pub fn new(backend: Arc<dyn FsBackend>, policy: ScanPolicy) -> Self {
         Self::with_clock(backend, policy, Arc::new(SystemClock))
     }
 
-    /// 构造扫描引擎并注入时钟，供服务层与测试控制扫描结束时间。
+    /// Construct a scan engine with an injected clock, allowing the service layer and tests to control scan end time.
     pub fn with_clock(
         backend: Arc<dyn FsBackend>,
         policy: ScanPolicy,
@@ -65,17 +65,17 @@ impl ScanEngine {
         }
     }
 
-    /// 显式指定工作线程数。配置里的 `scan.jobs` 经服务层传到这里；测试用它覆盖并行路径。
+    /// Explicitly set the worker thread count. The `scan.jobs` config is passed here by the service layer; tests use this to override the parallel path.
     pub fn with_jobs(mut self, jobs: usize) -> Self {
         self.jobs_override = Some(jobs.max(1));
         self
     }
 
-    /// 执行一次扫描。
+    /// Run one scan.
     ///
-    /// `root` 始终是监控目录根的绝对路径；`scope` 只决定节点路径是否带前缀。
-    /// 子树扫描时节点路径已含子树前缀，文件路径一律按 `root.join(relative)` 解析。
-    /// `estimate_base` 是上一份快照的条目数，用于进度估算。
+    /// `root` is always the absolute path of the monitored directory root; `scope` only determines whether node paths have a prefix.
+    /// During a subtree scan, node paths already include the subtree prefix; file paths are always resolved as `root.join(relative)`.
+    /// `estimate_base` is the entry count from the previous snapshot, used for progress estimation.
     pub fn run(
         &self,
         root: &Path,
@@ -144,7 +144,7 @@ impl ScanEngine {
             allocated_is_estimate,
         } = state;
 
-        // 自底向上聚合：每个节点的合计等于直属值加直接子目录合计之和。
+        // Aggregate bottom-up: each node's totals equal its direct values plus the totals of its direct child directories.
         crate::accounting::aggregate::aggregate(&mut nodes);
 
         let finished_at = self.clock.now();
@@ -183,8 +183,8 @@ impl ScanEngine {
         })
     }
 
-    /// 相对路径一律相对监控根解析。子树根节点自身的 `relative` 就是子树前缀，
-    /// 不能再回退到监控根，否则子树刷新会扫到整个监控目录。
+    /// Relative paths are always resolved from the monitored root. The `relative` of the subtree root node itself is the subtree prefix,
+    /// so it must not fall back to the monitored root; otherwise a subtree refresh would scan the entire monitored directory.
     fn absolute_path(&self, root: &Path, relative: &str) -> PathBuf {
         if relative.is_empty() {
             root.to_path_buf()
@@ -194,7 +194,7 @@ impl ScanEngine {
     }
 
     #[allow(clippy::too_many_arguments)]
-    /// 目录读取遇到资源耗尽时按 10/20 ms 退避重试，最多三次。
+    /// Retry directory reads with 10/20 ms backoff on resource exhaustion, up to three times.
     fn read_dir_with_retry(
         &self,
         path: &Path,
@@ -219,15 +219,15 @@ impl ScanEngine {
         ))
     }
 
-    /// 工作线程数：未显式指定时串行。
+    /// Worker thread count: serial when not explicitly specified.
     fn worker_count(&self) -> usize {
         self.jobs_override.unwrap_or(1)
     }
 
-    /// 遍历整棵树，返回按创建顺序排列的节点与合并后的累积量。
+    /// Traverse the entire tree, returning nodes in creation order and merged accumulators.
     ///
-    /// 节点顺序的不变量：父节点总在子节点之前。串行与并行两条路径都保证这一点，
-    /// 自底向上的聚合依赖它。
+    /// Node-order invariant: a parent always precedes its children. Both serial and parallel paths guarantee this,
+    /// which bottom-up aggregation relies on.
     fn walk(
         &self,
         ctx: &WalkContext<'_>,
@@ -241,7 +241,7 @@ impl ScanEngine {
         self.walk_parallel(ctx, jobs, root_node, progress)
     }
 
-    /// 串行遍历：调用线程独占节点数组与目录栈。
+    /// Serial traversal: the calling thread exclusively owns the node array and directory stack.
     fn walk_serial(
         &self,
         ctx: &WalkContext<'_>,
@@ -284,12 +284,12 @@ impl ScanEngine {
         Ok((nodes, state))
     }
 
-    /// 并行遍历（实验，5-1）：`jobs` 个线程共享一个目录栈。
+    /// Parallel traversal (experimental, 5-1): `jobs` threads share one directory stack.
     ///
-    /// 每个线程把一个目录的直属统计、错误与计数累积在自己手里，
-    /// 全局共享的只有目录栈与节点数组，每个目录各取一次锁：
-    /// 取目录时锁栈，把新发现的子目录一次追加进节点数组与栈时再锁一次。
-    /// 硬链接集合与进度计数自身是线程安全的。
+    /// Each thread accumulates one directory's direct statistics, errors, and counters locally;
+    /// only the directory stack and node array are globally shared, with one lock acquisition per directory:
+    /// lock the stack when taking a directory, then lock once more when appending all newly found subdirectories to the node array and stack.
+    /// The hardlink set and progress counter are thread-safe on their own.
     fn walk_parallel(
         &self,
         ctx: &WalkContext<'_>,
@@ -308,16 +308,16 @@ impl ScanEngine {
         std::thread::scope(|scope| {
             let mut workers = Vec::with_capacity(jobs);
             for worker_index in 0..jobs {
-                // `scope.spawn` 是惰性启动：要等当前线程让出才会真正开始跑，
-                // 而本线程接下来只是短暂睡眠，工作线程会迟迟不启动。
-                // `Builder::spawn_scoped` 立刻启动。
+                // `scope.spawn` starts lazily: it only begins running after the current thread yields,
+                // and this thread then just sleeps briefly, so workers start late.
+                // `Builder::spawn_scoped` starts immediately.
                 match std::thread::Builder::new()
                     .name(format!("dirscope-scan-{worker_index}"))
                     .spawn_scoped(scope, || self.walk_worker(ctx, &shared))
                 {
                     Ok(worker) => workers.push(worker),
                     Err(error) => {
-                        // 起不了线程：记下原因，已启动的线程看到之后自行退出。
+                        // Cannot start a thread: record the reason; already started threads will exit after seeing it.
                         shared
                             .abort
                             .lock()
@@ -331,7 +331,7 @@ impl ScanEngine {
                     }
                 }
             }
-            // 进度回调只在本线程发出：按节流间隔取各线程最近登记的目录。
+            // Progress callbacks are emitted only on this thread: take the most recently registered directory from each thread at the throttle interval.
             while !workers.iter().all(|worker| worker.is_finished()) {
                 if ctx.counter.due() {
                     let current = ctx
@@ -347,7 +347,7 @@ impl ScanEngine {
             }
             for worker in workers {
                 match worker.join() {
-                    // 执行器的 panic 转成失败，不传播到调用线程。
+                    // Convert worker panics into failures instead of propagating them to the calling thread.
                     Ok(state) => states.push(state),
                     Err(_) => {
                         let mut abort = shared.abort.lock().unwrap_or_else(|e| e.into_inner());
@@ -376,12 +376,12 @@ impl ScanEngine {
         Ok((nodes, merged))
     }
 
-    /// 并行遍历的一个工作线程：反复从共享栈取目录，直到栈空、被取消或出错。
+    /// One worker thread in a parallel traversal: repeatedly take directories from the shared stack until it is empty, cancellation occurs, or an error occurs.
     fn walk_worker(&self, ctx: &WalkContext<'_>, shared: &SharedWalk) -> WalkState {
         let mut state = WalkState::default();
         let result = self.walk_worker_loop(ctx, shared, &mut state);
         if let Err(error) = result {
-            // 只保留第一个错误；其余线程看到它之后尽快退出。
+            // Keep only the first error; other threads exit as soon as they see it.
             shared
                 .abort
                 .lock()
@@ -409,8 +409,8 @@ impl ScanEngine {
             {
                 return Ok(());
             }
-            // 栈空不等于没事可做：别的线程手里可能还有没登记完的子目录。
-            // 只有栈空且没有线程在处理目录时才算遍历结束。
+            // An empty stack does not mean there is no work: another thread may still have unregistered subdirectories.
+            // Traversal ends only when the stack is empty and no thread is processing a directory.
             let Some(index) = self.take_dir(ctx, shared) else {
                 return Ok(());
             };
@@ -423,7 +423,7 @@ impl ScanEngine {
             let visit = match self.visit_dir(ctx, index, &relative, &current_path, state, None) {
                 Ok(visit) => visit,
                 Err(error) => {
-                    // 出错的线程也要交还 `active`，否则等待的线程等不到"全部做完"。
+                    // The failing thread must also release `active`; otherwise waiting threads never see "all work done".
                     shared.active.fetch_sub(1, Ordering::SeqCst);
                     return Err(error);
                 }
@@ -446,18 +446,18 @@ impl ScanEngine {
                     }
                 }
             }
-            // 子目录已全部登记，本线程不再持有目录。
+            // All subdirectories have been registered; this thread no longer holds a directory.
             shared.active.fetch_sub(1, Ordering::SeqCst);
-            // 工作线程不调用进度回调，只登记当前目录；回调由发起线程发出。
+            // Worker threads do not invoke progress callbacks; they only record the current directory; callbacks are emitted by the initiating thread.
             *ctx.current.lock().unwrap_or_else(|e| e.into_inner()) =
                 Some(std::sync::Arc::from(current_path));
         }
     }
 
-    /// 从共享栈取一个目录；栈暂时为空时等待，确认全部做完才返回 `None`。
+    /// Take one directory from the shared stack; wait while it is temporarily empty, and return `None` only after confirming all work is done.
     ///
-    /// 取到目录的线程先把自己计入 `active`，登记完子目录再减回去。
-    /// 所以"栈空且 `active` 为 0"时不会再有新目录入栈。
+    /// A thread that takes a directory first counts itself in `active`, then decrements it after registering its subdirectories.
+    /// Therefore, no new directories can be pushed once "the stack is empty and `active` is 0".
     fn take_dir(&self, ctx: &WalkContext<'_>, shared: &SharedWalk) -> Option<u32> {
         loop {
             let popped = shared.queue.lock().unwrap_or_else(|e| e.into_inner()).pop();
@@ -468,7 +468,7 @@ impl ScanEngine {
             if shared.active.load(Ordering::SeqCst) == 0 {
                 return None;
             }
-            // 取消或有线程出错时不必再等：错误由当事线程报告。
+            // No need to keep waiting when cancellation or a worker error occurs: the affected thread reports the error.
             if ctx.cancel.is_set()
                 || shared
                     .abort
@@ -478,15 +478,15 @@ impl ScanEngine {
             {
                 return None;
             }
-            // 等待的时长远小于一次目录读取，又不会空转占满核心。
+            // The wait is much shorter than one directory read and avoids busy-spinning all cores.
             std::thread::park_timeout(Duration::from_micros(100));
         }
     }
 
-    /// 读取并处理一个目录。串行与并行路径共用这一步，所以两条路径的条目逻辑只有一份。
+    /// Read and process one directory. Serial and parallel paths share this step, so entry logic exists in only one place.
     ///
-    /// 根目录读不到时返回致命错误：没有任何数据可交付，不能覆盖上一份快照。
-    /// 其他目录读不到时记为无法访问，遍历继续。
+    /// If the root directory cannot be read, return a fatal error: there is no data to deliver and the previous snapshot must not be overwritten.
+    /// If another directory cannot be read, mark it inaccessible and continue traversal.
     fn visit_dir(
         &self,
         ctx: &WalkContext<'_>,
@@ -494,7 +494,7 @@ impl ScanEngine {
         relative: &str,
         current_path: &Path,
         state: &mut WalkState,
-        // 串行路径直接发进度；并行路径传 `None`，由发起线程按登记的目录发。
+        // The serial path emits progress directly; the parallel path passes `None`, and the initiating thread emits progress for registered directories.
         progress: Option<&dyn Fn(ProgressSnapshot)>,
     ) -> Result<DirVisit, ScanFatalError> {
         let mut visit = DirVisit::default();
@@ -502,7 +502,7 @@ impl ScanEngine {
             Ok(entries) => entries,
             Err(error) => {
                 if exhausted(&error) {
-                    // 资源耗尽是引擎级故障：退避重试仍失败就中止，不交付残缺快照。
+                    // Resource exhaustion is an engine-level failure: if backoff retries still fail, abort instead of delivering a partial snapshot.
                     return Err(ScanFatalError::Internal(format!(
                         "resource exhausted: {}",
                         error.message
@@ -526,7 +526,7 @@ impl ScanEngine {
                 if ctx.cancel.is_set() {
                     return Err(ScanFatalError::Cancelled);
                 }
-                // 宽目录可能长时间待在同一个 read_dir 里，按节流间隔发进度。
+                // A wide directory may stay in one `read_dir` for a long time, so emit progress at the throttle interval.
                 match progress {
                     Some(progress) if ctx.counter.due() => {
                         progress(ctx.counter.snapshot(current_path));
@@ -541,7 +541,7 @@ impl ScanEngine {
             match entry {
                 Ok(stat) => self.collect_entry(stat, relative, ctx, &mut visit, state),
                 Err(error) => {
-                    // 文件条目在扫描中消失不算错误；其他条目级错误不中断遍历。
+                    // A file entry vanishing during a scan is not an error; other entry-level errors do not stop traversal.
                     if error_class::entry_vanished(&error) {
                         state.vanished += 1;
                     } else {
@@ -555,7 +555,7 @@ impl ScanEngine {
         Ok(visit)
     }
 
-    /// 处理一个条目：计入直属统计，或登记一个新发现的子目录。
+    /// Process one entry: add it to direct statistics, or register a newly found subdirectory.
     fn collect_entry(
         &self,
         stat: EntryStat,
@@ -634,22 +634,22 @@ impl ScanEngine {
     }
 }
 
-/// 一次遍历中各线程共享的只读上下文与线程安全的累积器。
+/// Read-only context shared by all threads in one traversal, plus thread-safe accumulators.
 struct WalkContext<'a> {
-    /// 监控目录根的绝对路径。
+    /// Absolute path of the monitored directory root.
     root: &'a Path,
-    /// 根目录所在设备，用于判断是否跨文件系统。
+    /// Device containing the root directory, used to detect cross-filesystem boundaries.
     root_dev: DeviceId,
     cancel: &'a CancelToken,
-    /// 进度计数，自身线程安全。
+    /// Progress counter, itself thread-safe.
     counter: ProgressCounter,
-    /// 硬链接去重集合，自身线程安全。
+    /// Hardlink deduplication set, itself thread-safe.
     hardlinks: HardLinkSet,
-    /// 并行遍历时各线程最近登记的目录，供发起线程发进度。
+    /// Most recently registered directory from each thread during parallel traversal, used by the initiating thread to emit progress.
     current: Mutex<Option<Arc<Path>>>,
 }
 
-/// 每个遍历线程私有的累积量；并行遍历结束后合并。
+/// Accumulators private to each traversal thread; merged after parallel traversal ends.
 #[derive(Default)]
 struct WalkState {
     errors: ErrorListBuilder,
@@ -660,7 +660,7 @@ struct WalkState {
 }
 
 impl WalkState {
-    /// 并入另一个线程的累积量。
+    /// Merge another thread's accumulators into this one.
     fn merge(&mut self, other: Self) {
         self.errors.merge(other.errors);
         self.vanished += other.vanished;
@@ -670,27 +670,27 @@ impl WalkState {
     }
 }
 
-/// 一个目录处理完的直接产物。
+/// Direct result of processing one directory.
 #[derive(Default)]
 struct DirVisit {
-    /// 直属统计。
+    /// Direct statistics.
     own: DirOwn,
-    /// 处理中给这个目录打的标记。
+    /// Flags set for this directory during processing.
     flags: u8,
-    /// 新发现的子目录。
+    /// Newly discovered subdirectories.
     children: Vec<Child>,
 }
 
-/// 新发现的一个子目录。
+/// One newly discovered subdirectory.
 struct Child {
     name: String,
     relative: String,
-    /// 跨文件系统，登记节点但不深入。
+    /// On another filesystem: register the node but do not descend into it.
     mount_skipped: bool,
 }
 
 impl Child {
-    /// 转成节点数组里的一项。
+    /// Convert into an entry in the node array.
     fn into_node(self, parent: Option<u32>, depth: u32) -> DirNode {
         DirNode {
             parent,
@@ -707,14 +707,14 @@ impl Child {
     }
 }
 
-/// 并行遍历时线程间共享的可变状态。
+/// Mutable state shared between threads during parallel traversal.
 struct SharedWalk {
-    /// 待处理目录的栈，后进先出。
+    /// Stack of directories awaiting processing, last in first out.
     queue: Mutex<Vec<u32>>,
-    /// 节点数组，按创建顺序追加，所以父节点总在子节点之前。
+    /// Node array, appended in creation order so a parent always precedes its children.
     nodes: Mutex<Vec<DirNode>>,
-    /// 第一个致命错误；一旦有值，各线程尽快退出。
+    /// First fatal error; once present, all threads exit as soon as possible.
     abort: Mutex<Option<ScanFatalError>>,
-    /// 正在处理目录的线程数，用来判断遍历是否真的结束。
+    /// Number of threads currently processing directories, used to determine whether traversal has truly finished.
     active: AtomicUsize,
 }

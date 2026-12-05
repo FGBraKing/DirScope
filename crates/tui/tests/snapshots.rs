@@ -1,4 +1,4 @@
-//! 界面快照测试：用 TestBackend 渲染，与 golden 文件比对并断言关键文本。
+//! UI snapshot tests: render with TestBackend, compare against golden files, and assert key text.
 
 mod snapshot_support;
 
@@ -224,7 +224,7 @@ fn explorer_navigation_snapshot() {
     assert_eq!(app.screen, Screen::Overview);
 }
 
-/// 准备一个有子目录的快照，返回服务、监控 id 与快照时间。
+/// Prepares a snapshot with subdirectories and returns the service, watch id, and snapshot time.
 fn scanned_service(
     config: &str,
 ) -> (
@@ -259,7 +259,7 @@ fn into_explorer(mut app: App) -> App {
 fn explorer_scan_time_uses_relative_time_preference() {
     let (_dir, svc, _id, finished) = scanned_service("[display]\nrelative_time = true\n");
     let mut app = into_explorer(app(svc, (100, 24)));
-    // 固定时钟：把 now 拨到扫描完成 10 分钟后。
+    // Fixed clock: advances now to 10 minutes after the scan finished.
     app.now = Timestamp::from_nanoseconds(finished.as_nanoseconds() + 600 * 1_000_000_000)
         .expect("later timestamp");
     let mut term = terminal(100, 24);
@@ -324,7 +324,7 @@ fn theme_reaches_renderer_and_respects_color_switches() {
     }
 }
 
-/// 构造一个有大量子目录的浏览器，用于验证虚拟化与 Home/End。
+/// Builds a browser with many subdirectories to verify virtualization and Home/End.
 fn many_children_app(count: usize) -> App {
     let config = tempfile::tempdir().expect("config dir");
     let mut builder = MemFs::builder().dir("/w");
@@ -492,7 +492,7 @@ fn add_overlay_keeps_service_error_visible() {
     let svc = service_with_fs(dir.path(), fs, "");
     let duplicate = svc.add_watch("/w").expect("add watch");
     let mut app = app(svc, (100, 24));
-    // 直接构造一个“校验通过”的表单，令 Enter 走到 service.add_watch 并收到重复路径错误。
+    // Directly builds a "validation passed" form so Enter reaches service.add_watch and receives a duplicate-path error.
     app.overlay = Some(UiOverlay::AddPath(Box::new(dirscope_tui::app::AddForm {
         input: dirscope_tui::widgets::text_input::TextInput {
             value: duplicate.path.display().to_string(),

@@ -1,32 +1,32 @@
-//! 颜色主题：五种角色，处理 NO_COLOR、--no-color 与 display.color。
+//! Color theme: five roles, handling NO_COLOR, --no-color, and display.color.
 
 use dirscope_core::service::ColorMode;
 use ratatui::style::{Color, Modifier, Style};
 
-/// 主题角色。
+/// Theme roles.
 #[derive(Clone, Copy, Debug)]
 pub enum Role {
-    /// 普通文本。
+    /// Normal text.
     Normal,
-    /// 选中行。
+    /// Selected row.
     Selected,
-    /// 标题。
+    /// Title.
     Title,
-    /// 警告。
+    /// Warning.
     Warning,
-    /// 估算值。
+    /// Estimated value.
     Estimated,
 }
 
-/// 主题。无颜色时全部使用终端默认色。
+/// Theme. With colors disabled, all roles use the terminal default.
 #[derive(Clone, Copy, Debug)]
 pub struct Theme {
     color: bool,
 }
 
 impl Theme {
-    /// 按展示偏好与命令行开关构造主题。
-    /// `cli_color` 为 false 表示传了 `--no-color`；`NO_COLOR` 在这里读取。
+    /// Builds a theme from display preferences and command-line switches.
+    /// `cli_color == false` means `--no-color` was passed; `NO_COLOR` is read here.
     pub fn new(preferences: &dirscope_core::service::DisplayPreferences, cli_color: bool) -> Self {
         Self::from_settings(
             preferences.color,
@@ -35,9 +35,9 @@ impl Theme {
         )
     }
 
-    /// 纯函数形式的组合规则，便于测试三种开关的组合。
+    /// Pure-function combination rule, making it easy to test all three switches.
     ///
-    /// `display.color = never`、命令行 `--no-color` 与 `NO_COLOR` 任一生效即不着色。
+    /// Any of `display.color = never`, command-line `--no-color`, or `NO_COLOR` disables color.
     pub fn from_settings(mode: ColorMode, cli_color: bool, no_color_env: bool) -> Self {
         let enabled = match mode {
             ColorMode::Never => false,
@@ -46,17 +46,17 @@ impl Theme {
         Self { color: enabled }
     }
 
-    /// 无颜色主题，供快照测试使用。
+    /// Colorless theme for snapshot tests.
     pub fn plain() -> Self {
         Self { color: false }
     }
 
-    /// 是否启用颜色。
+    /// Whether color is enabled.
     pub fn enabled(&self) -> bool {
         self.color
     }
 
-    /// 返回一个角色的样式。
+    /// Returns the style for a role.
     pub fn style(&self, role: Role) -> Style {
         if !self.color {
             return Style::default();
@@ -82,17 +82,17 @@ mod tests {
 
     #[test]
     fn color_mode_combines_with_cli_and_env_switches() {
-        // 默认（auto）在有颜色终端上着色。
+        // Default (auto) uses color on a color-capable terminal.
         assert!(Theme::from_settings(ColorMode::Auto, true, false).enabled());
-        // display.color = never 关闭颜色。
+        // display.color = never disables color.
         assert!(!Theme::from_settings(ColorMode::Never, true, false).enabled());
-        // --no-color 关闭颜色，即使配置要求 always。
+        // --no-color disables color even if the configuration requests always.
         assert!(!Theme::from_settings(ColorMode::Always, false, false).enabled());
-        // NO_COLOR 关闭颜色，即使配置要求 always。
+        // NO_COLOR disables color even if the configuration requests always.
         assert!(!Theme::from_settings(ColorMode::Always, true, true).enabled());
-        // 两个显式关闭手段同时存在时仍然关闭。
+        // Color stays disabled when both explicit disable mechanisms are present.
         assert!(!Theme::from_settings(ColorMode::Always, false, true).enabled());
-        // 非终端（cli_color = false）的 auto 不着色。
+        // auto does not colorize when the output is not a terminal (cli_color = false).
         assert!(!Theme::from_settings(ColorMode::Auto, false, false).enabled());
     }
 

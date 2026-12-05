@@ -1,4 +1,4 @@
-//! 应用状态与事件处理。界面状态只在主线程修改。
+//! Application state and event handling. UI state is modified only on the main thread.
 
 use std::collections::HashMap;
 
@@ -15,25 +15,25 @@ use crate::theme::Theme;
 use crate::widgets::list_view::ListView;
 use crate::widgets::text_input::TextInput;
 
-/// 当前屏幕。
+/// Current screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Screen {
-    /// 总览。
+    /// Overview.
     Overview,
-    /// 目录浏览器。
+    /// Directory browser.
     Explorer,
 }
 
-/// 排序菜单的目标。
+/// Target of the sort menu.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SortTarget {
-    /// 总览列表。
+    /// Overview list.
     Overview,
-    /// 浏览器列表。
+    /// Browser list.
     Explorer,
 }
 
-/// 排序菜单的可选项。
+/// Options in the sort menu.
 pub fn sort_keys() -> [SortKey; 6] {
     [
         SortKey::SizeDesc,
@@ -45,41 +45,41 @@ pub fn sort_keys() -> [SortKey; 6] {
     ]
 }
 
-/// 添加目录弹层的状态。
+/// State of the add-directory overlay.
 #[derive(Clone, Debug, Default)]
 pub struct AddForm {
-    /// 文本输入。
+    /// Text input.
     pub input: TextInput,
-    /// 校验结果说明。
+    /// Validation result message.
     pub validation: String,
-    /// 是否可以添加。
+    /// Whether the watch can be added.
     pub can_add: bool,
 }
 
-/// 错误列表弹层状态。
+/// State of the error-list overlay.
 #[derive(Clone, Debug, Default)]
 pub struct ErrorListState {
-    /// 当前页。
+    /// Current page.
     pub page: u32,
-    /// 每页条数。
+    /// Entries per page.
     pub page_size: u32,
-    /// 错误所属的监控目录。
+    /// Watch directory to which the errors belong.
     pub watch_id: Option<WatchId>,
 }
 
-/// 排序菜单状态。
+/// State of the sort menu.
 #[derive(Clone, Copy, Debug)]
 pub struct SortMenuState {
-    /// 排序目标。
+    /// Sort target.
     pub target: SortTarget,
-    /// 菜单光标在 [`sort_keys`] 中的位置。
+    /// Menu cursor position in [`sort_keys`].
     pub selected: usize,
-    /// 当前生效的排序键。
+    /// Currently active sort key.
     pub current: SortKey,
 }
 
 impl SortMenuState {
-    /// 构造排序菜单，菜单光标落在当前生效项上。
+    /// Builds a sort menu with the cursor on the currently active item.
     pub fn new(target: SortTarget, current: SortKey) -> Self {
         let selected = sort_keys()
             .iter()
@@ -93,69 +93,69 @@ impl SortMenuState {
     }
 }
 
-/// 弹层。
+/// Overlay.
 #[derive(Clone, Debug)]
 pub enum Overlay {
-    /// 帮助。
+    /// Help.
     Help,
-    /// 添加目录。
+    /// Add directory.
     AddPath(Box<AddForm>),
-    /// 移除确认。
+    /// Remove confirmation.
     ConfirmRemove(WatchId),
-    /// 退出确认。
+    /// Quit confirmation.
     ConfirmQuit,
-    /// 排序菜单。
+    /// Sort menu.
     SortMenu(SortMenuState),
-    /// 错误列表。
+    /// Error list.
     ErrorList(ErrorListState),
-    /// 目录详情。
+    /// Directory details.
     Details(Box<WatchDetails>),
-    /// 阻断错误。
+    /// Blocking error.
     Fatal(String),
 }
 
-/// 应用状态。
+/// Application state.
 pub struct App {
-    /// 应用服务。
+    /// Application service.
     pub service: AppService,
-    /// 当前屏幕。
+    /// Current screen.
     pub screen: Screen,
-    /// 当前弹层。
+    /// Current overlay.
     pub overlay: Option<Overlay>,
-    /// 总览模型。
+    /// Overview model.
     pub overview: OverviewModel,
-    /// 总览排序。
+    /// Overview sort.
     pub overview_sort: SortKey,
-    /// 总览列表状态。
+    /// Overview list state.
     pub overview_list: ListView,
-    /// 浏览器状态：监控目录与当前路径。
+    /// Browser state: watched directory and current path.
     pub explorer: Option<(WatchId, String)>,
-    /// 浏览器视图缓存。
+    /// Browser view cache.
     pub explorer_cache: HashMap<String, DirViewModel>,
-    /// 浏览器排序。
+    /// Browser sort.
     pub explorer_sort: SortKey,
-    /// 浏览器列表状态。
+    /// Browser list state.
     pub explorer_list: ListView,
-    /// 最近一次进度事件，按监控目录保存。
+    /// Latest progress event, stored per watched directory.
     pub scan_progress: HashMap<WatchId, ProgressSnapshot>,
-    /// 当前时间。
+    /// Current time.
     pub now: Timestamp,
-    /// 是否需要重绘。
+    /// Whether a redraw is needed.
     pub dirty: bool,
-    /// 是否退出。
+    /// Whether to quit.
     pub quit: bool,
-    /// 终端尺寸。
+    /// Terminal size.
     pub size: (u16, u16),
-    /// 最近一次提示。
+    /// Latest message.
     pub notice: Option<String>,
-    /// 当前生效的展示偏好。
+    /// Currently active display preferences.
     pub preferences: DisplayPreferences,
-    /// 渲染使用的主题。
+    /// Theme used for rendering.
     pub theme: Theme,
 }
 
 impl App {
-    /// 构造应用状态并加载总览。
+    /// Constructs the application state and loads the overview.
     pub fn new(
         service: AppService,
         size: (u16, u16),
@@ -186,12 +186,12 @@ impl App {
         }
     }
 
-    /// 终端是否过小。
+    /// Whether the terminal is too small.
     pub fn too_small(&self) -> bool {
         self.size.0 < 40 || self.size.1 < 10
     }
 
-    /// 当前屏幕列表区域的高度，与 `render` 的固定行布局一致。
+    /// Height of the list area on the current screen, matching the fixed row layout in `render`.
     pub fn list_height(&self) -> usize {
         let chrome = match self.screen {
             Screen::Overview => 4, // title + list + status + help
@@ -200,7 +200,7 @@ impl App {
         self.size.1.saturating_sub(chrome) as usize
     }
 
-    /// 当前屏幕将构造的列表行数，供虚拟化测试断言上界。
+    /// Number of list rows the current screen will build, used by virtualization tests to assert an upper bound.
     pub fn rendered_row_count(&self) -> usize {
         match self.screen {
             Screen::Overview => self
@@ -213,13 +213,13 @@ impl App {
         .1
     }
 
-    /// 刷新总览。
+    /// Refreshes the overview.
     pub fn refresh_overview(&mut self) {
         self.overview = self.service.overview(self.overview_sort);
         self.dirty = true;
     }
 
-    /// 处理一个界面事件。
+    /// Handles one UI event.
     pub fn handle(&mut self, event: UiEvent) {
         match event {
             UiEvent::Key(key) => self.handle_key(&key),
@@ -612,7 +612,7 @@ impl App {
             .enqueue_scan(&watch, Self::refresh_scope(&path));
     }
 
-    /// 浏览器 `r` 按当前路径刷新；根路径保持全量扫描。
+    /// In the browser, `r` refreshes the current path; the root path keeps a full scan.
     fn refresh_scope(path: &str) -> dirscope_core::domain::ScanScope {
         if path.is_empty() {
             dirscope_core::domain::ScanScope::Full

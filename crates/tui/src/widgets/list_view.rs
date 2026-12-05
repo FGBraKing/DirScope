@@ -1,11 +1,11 @@
-//! 虚拟化列表：只渲染可见范围内的行。
+//! Virtualized list: renders only rows in the visible range.
 
 use ratatui::widgets::ListState;
 
-/// 列表光标与滚动位置。
+/// List cursor and scroll position.
 ///
-/// 光标与滚动偏移都由 ratatui 的 [`ListState`] 持有，`render` 直接把该状态交给
-/// `List` 的 stateful 渲染，避免界面状态与渲染状态各存一份。
+/// Both the cursor and scroll offset are held by ratatui's [`ListState`]; `render` passes this state directly to
+/// the stateful rendering of `List`, avoiding separate copies of UI and render state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ListView {
     state: ListState,
@@ -20,22 +20,22 @@ impl Default for ListView {
 }
 
 impl ListView {
-    /// 供 `List` 的 stateful 渲染使用的状态副本。
+    /// State copy used for `List`'s stateful rendering.
     pub fn state(&self) -> ListState {
         self.state
     }
 
-    /// 当前选中的下标。
+    /// Index of the current selection.
     pub fn cursor(&self) -> usize {
         self.state.selected().unwrap_or(0)
     }
 
-    /// 可见范围的第一行。
+    /// First row in the visible range.
     pub fn offset(&self) -> usize {
         self.state.offset()
     }
 
-    /// 计算可见范围 `[start, end)`。
+    /// Computes the visible range `[start, end)`.
     pub fn visible_range(&self, len: usize, height: usize) -> (usize, usize) {
         let height = height.max(1);
         let start = self.offset().min(len.saturating_sub(1));
@@ -43,7 +43,7 @@ impl ListView {
         (start, end)
     }
 
-    /// 移动光标到指定下标，并保证它可见。
+    /// Moves the cursor to the given index and ensures it is visible.
     pub fn move_to(&mut self, index: usize, len: usize, height: usize) {
         if len == 0 {
             self.state.select(Some(0));
@@ -63,7 +63,7 @@ impl ListView {
         *self.state.offset_mut() = offset.min(len.saturating_sub(1));
     }
 
-    /// 上移或下移一行。
+    /// Moves up or down one row.
     pub fn move_by(&mut self, delta: isize, len: usize, height: usize) {
         if len == 0 {
             return;
@@ -76,7 +76,7 @@ impl ListView {
         }
     }
 
-    /// 翻页。
+    /// Pages through the list.
     pub fn move_page(&mut self, forward: bool, len: usize, height: usize) {
         let page = height.max(1) as isize;
         self.move_by(if forward { page } else { -page }, len, height);

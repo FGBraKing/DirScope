@@ -1,11 +1,11 @@
-//! UTC 时间点的表示与固定格式序列化。
+//! Representation of UTC instants and fixed-format serialization.
 //!
-//! 内部保存自 Unix epoch 起的纳秒整数；对外序列化为固定宽度、9 位小数的
-//! RFC 3339 字符串。固定宽度保证字典序等于时间序，可直接作为数据库的排序键。
-//! 该保证对 epoch 之后、四位年份以内的时间点成立，这也是本项目的全部使用场景。
+//! Internally stores an integer count of nanoseconds since the Unix epoch; externally it is serialized as a fixed-width
+//! RFC 3339 string with 9 fractional digits. Fixed width ensures lexicographic order matches chronological order, so it can be used directly as a database sort key.
+//! This guarantee holds for instants after the epoch with four-digit years, which covers all use cases in this project.
 //!
-//! 系统时钟是业务代码唯一允许读取的环境时间来源，且只经 [`Clock`] 取得；
-//! 测试注入 [`FixedClock`] 后结果与真实时间无关。
+//! The system clock is the only source of ambient time that business code may read, and only through [`Clock`];
+//! after tests inject [`FixedClock`], results are independent of real time.
 
 use std::fmt;
 use std::str::FromStr;
@@ -14,41 +14,41 @@ use jiff::Timestamp as JiffTimestamp;
 use jiff::fmt::strtime;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-/// 一个 UTC 时间点。
+/// A UTC instant.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Timestamp {
     nanos: i128,
 }
 
-/// 解析或构造 [`Timestamp`] 失败。
+/// Failure to parse or construct a [`Timestamp`].
 #[derive(Clone, Debug, thiserror::Error, PartialEq, Eq)]
 pub enum TimestampError {
-    /// 输入不是可识别的 RFC 3339 文本。
+    /// Input is not recognizable RFC 3339 text.
     #[error("invalid RFC 3339 timestamp: {0}")]
     InvalidRfc3339(String),
-    /// 纳秒数超出 jiff 可表示的范围。
+    /// Nanosecond count is outside the range representable by jiff.
     #[error("timestamp out of representable range: {0}")]
     OutOfRange(i128),
 }
 
 impl Timestamp {
-    /// Unix epoch。
+    /// Unix epoch.
     pub const UNIX_EPOCH: Self = Self { nanos: 0 };
 
-    /// 从自 epoch 起的纳秒数构造，校验可表示范围。
+    /// Constructs from a nanosecond count since the epoch, validating the representable range.
     pub fn from_nanoseconds(nanos: i128) -> Result<Self, TimestampError> {
         JiffTimestamp::from_nanosecond(nanos).map_err(|_| TimestampError::OutOfRange(nanos))?;
         Ok(Self { nanos })
     }
 
-    /// 返回自 epoch 起的纳秒数。
+    /// Returns the nanosecond count since the epoch.
     pub fn as_nanoseconds(self) -> i128 {
         self.nanos
     }
 
-    /// 序列化为固定格式 `YYYY-MM-DDTHH:MM:SS.nnnnnnnnnZ`。
+    /// Serializes in the fixed format `YYYY-MM-DDTHH:MM:SS.nnnnnnnnnZ`.
     pub fn to_rfc3339(self) -> String {
-        // 构造时已校验范围；格式串是常量，两处失败在本类型上都不可能。
+        // Range was validated at construction; the format string is constant, so neither failure is possible for this type.
         #[allow(clippy::expect_used)]
         {
             let ts = JiffTimestamp::from_nanosecond(self.nanos)
@@ -94,13 +94,13 @@ impl<'de> Deserialize<'de> for Timestamp {
     }
 }
 
-/// 当前时间的来源。业务代码不直接读取系统时钟。
+/// Source of the current time. Business code does not read the system clock directly.
 pub trait Clock: Send + Sync {
-    /// 返回调用时刻的 UTC 时间点。
+    /// Returns the UTC instant at the time of the call.
     fn now(&self) -> Timestamp;
 }
 
-/// 生产环境使用的系统时钟。
+/// System clock used in production.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SystemClock;
 
@@ -114,7 +114,7 @@ impl Clock for SystemClock {
     }
 }
 
-/// 测试使用的固定时钟，只在 `test-util` feature 下导出。
+/// Fixed clock for tests, exported only under the `test-util` feature.
 #[cfg(any(test, feature = "test-util"))]
 #[derive(Clone, Debug)]
 pub struct FixedClock {
@@ -123,7 +123,7 @@ pub struct FixedClock {
 
 #[cfg(any(test, feature = "test-util"))]
 impl FixedClock {
-    /// 构造一个始终返回同一时间点的时钟。
+    /// Constructs a clock that always returns the same instant.
     pub fn new(now: Timestamp) -> Self {
         Self { now }
     }
@@ -136,7 +136,7 @@ impl Clock for FixedClock {
     }
 }
 
-// 固定装置失败时直接 panic 能定位到具体用例，这里允许 unwrap/expect。
+// Panicking immediately on fixture failure identifies the specific test case; unwrap/expect are allowed here.
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used)]
 mod tests {

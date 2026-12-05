@@ -1,6 +1,6 @@
-//! 持久化层测试。
+//! Persistence layer tests.
 
-// 固定装置失败时直接 panic 能定位到具体用例，这里允许 unwrap/expect。
+// Panicking directly when a fixture fails makes it possible to identify the specific case, so unwrap/expect is allowed here.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use crate::domain::{
@@ -290,7 +290,7 @@ fn storage_subtree_refresh_recomputes_ancestors() {
     refreshed.scope = ScanScope::Subtree {
         path: "a".to_owned(),
     };
-    // 子树刷新只产出子树根，路径用相对监控目录根的形式。
+    // Subtree refresh produces only the subtree root, with paths relative to the watched directory root.
     refreshed.dirs.truncate(1);
     refreshed.dirs[0].path = "a".to_owned();
     refreshed.dirs[0].depth = 1;
@@ -554,7 +554,7 @@ fn storage_atomicity_on_failed_batch() {
     store
         .commit_full_scan(&id, &outcome(100, ScanState::Complete))
         .unwrap();
-    // 用一个独立的连接注入触发器，让批量插入 dir_stats 时中途失败。
+    // Inject a trigger through a separate connection to make batch inserts into dir_stats fail midway.
     let connection = rusqlite::Connection::open(dir.path().join("dirscope.db")).unwrap();
     connection
         .execute_batch(

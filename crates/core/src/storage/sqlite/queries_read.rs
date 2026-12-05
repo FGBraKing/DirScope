@@ -1,4 +1,4 @@
-//! 读操作：快照、状态、目录行、错误明细。
+//! Read operations: snapshots, status, directory rows, and error entries.
 
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -177,7 +177,7 @@ pub(crate) fn watch_status(
 #[error("bad timestamp in dir_stats")]
 struct BadTimestamp;
 
-/// 把行解码错误里的损坏标记转成 `Corrupt`，其余保持为驱动错误。
+/// Convert corruption markers in row decoding errors to `Corrupt`, leaving all others as driver errors.
 fn map_dir_error(error: rusqlite::Error) -> StorageError {
     if let rusqlite::Error::FromSqlConversionFailure(_, _, source) = &error
         && source.downcast_ref::<BadTimestamp>().is_some()

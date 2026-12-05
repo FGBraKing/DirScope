@@ -1,8 +1,8 @@
-//! 弹层容器的辅助计算。
+//! Helper calculations for overlay containers.
 
 use ratatui::layout::Rect;
 
-/// 在给定区域内居中一个指定大小的矩形。
+/// Centers a rectangle of the given size within the given area.
 pub fn centered(area: Rect, width: u16, height: u16) -> Rect {
     let width = width.min(area.width);
     let height = height.min(area.height);

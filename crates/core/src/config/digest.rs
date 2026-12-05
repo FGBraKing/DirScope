@@ -1,11 +1,11 @@
-//! 配置摘要：对生效扫描配置取稳定哈希，用于判断两份快照是否可比。
+//! Configuration digest: a stable hash of the effective scan configuration, used to determine whether two snapshots are comparable.
 
 use crate::scan::policy::ScanPolicy;
 
 const FNV_OFFSET: u64 = 0xcbf29ce484222325;
 const FNV_PRIME: u64 = 0x100000001b3;
 
-/// FNV-1a 64 位哈希，输出 16 位小写十六进制。
+/// FNV-1a 64-bit hash, output as 16 lowercase hexadecimal digits.
 pub fn config_digest(policy: &ScanPolicy) -> String {
     let canonical = canonical_string(policy);
     let mut hash = FNV_OFFSET;
@@ -16,7 +16,7 @@ pub fn config_digest(policy: &ScanPolicy) -> String {
     format!("{hash:016x}")
 }
 
-/// 把扫描配置序列化为字段顺序固定的规范字符串。
+/// Serialize the scan configuration into a canonical string with a fixed field order.
 fn canonical_string(policy: &ScanPolicy) -> String {
     let patterns = &policy.exclude_patterns;
     format!(

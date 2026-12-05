@@ -1,4 +1,4 @@
-//! 领域模型：共享类型与错误，不依赖 core 的其他模块，也不做 I/O。
+//! Domain model: shared types and errors, with no dependencies on other core modules and no I/O.
 
 pub mod cancel;
 pub mod error;

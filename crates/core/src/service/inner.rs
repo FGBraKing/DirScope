@@ -1,4 +1,4 @@
-//! 应用服务的内部状态与实际扫描执行器。
+//! Internal state of the application service and the actual scan executor.
 
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, RwLock};
@@ -17,7 +17,7 @@ use crate::scan::ScanEngine;
 use crate::scan::policy::{ScanPolicy, build_exclude};
 use crate::storage::Store;
 
-/// 应用服务的内部状态。实现 `ScanExecutor` 以执行真实扫描。
+/// Internal state of the application service. Implements `ScanExecutor` to run real scans.
 pub(super) struct Inner {
     pub(super) paths: AppPaths,
     pub(super) config: crate::config::app_config::AppConfig,
@@ -30,13 +30,13 @@ pub(super) struct Inner {
 }
 
 impl Inner {
-    /// 保存当前清单到文件。
+    /// Persist the current watchlist to a file.
     pub(super) fn persist_watchlist(&self) -> Result<(), ServiceError> {
         let watches = self.watchlist.read().unwrap_or_else(|e| e.into_inner());
         write_watchlist(&self.paths.watchlist_file, &watches).map_err(ServiceError::from)
     }
 
-    /// 合成一个监控目录的扫描配置。
+    /// Build the scan policy for a watched directory.
     pub(super) fn policy_for(&self, watch_id: &WatchId) -> Result<ScanPolicy, ServiceError> {
         let watches = self.watchlist.read().unwrap_or_else(|e| e.into_inner());
         let watch = watches
@@ -62,8 +62,8 @@ impl Inner {
                 .overrides
                 .dedupe_hardlinks
                 .unwrap_or(self.config.scan.dedupe_hardlinks),
-            // D-08：目录自身 inode 占用计入。APFS 上目录恒为 0 块（V-01），
-            // Linux 实测 ext4 空目录为 8 块即 4096 字节，计入后才与 du 一致。
+            // D-08: Count the directory's own inode overhead. On APFS directories are always 0 blocks (V-01),
+            // while Linux ext4 measurements show an empty directory uses 8 blocks (4096 bytes); counting it matches du.
             count_dir_overhead: cfg!(target_os = "linux"),
             exclude,
             exclude_patterns: patterns,
@@ -71,7 +71,7 @@ impl Inner {
         })
     }
 
-    /// 致命错误统一记账，并转换成服务错误。
+    /// Record fatal errors consistently and convert them into service errors.
     fn fail_scan(&self, watch_id: &WatchId, error: ScanFatalError) -> ServiceError {
         let (status, message) = match &error {
             ScanFatalError::Cancelled => (ScanState::Cancelled, Some("scan cancelled".to_owned())),
@@ -89,7 +89,7 @@ impl Inner {
         }
     }
 
-    /// 执行一次扫描并提交，返回摘要。
+    /// Run one scan and commit the result, returning a summary.
     pub(super) fn perform_scan(
         &self,
         watch_id: &WatchId,
@@ -97,7 +97,7 @@ impl Inner {
         cancel: &CancelToken,
         emit: &dyn Fn(ProgressSnapshot),
     ) -> Result<CommitSummary, ServiceError> {
-        // 每个监控目录一个文件锁：界面与命令行共用这个入口，跨进程也互斥。
+        // One file lock per watched directory: the UI and CLI share this entry point, and locks also exclude other processes.
         let lock_path = self
             .paths
             .data_dir
@@ -142,7 +142,7 @@ impl Inner {
         let wanted_subtree = matches!(scope, ScanScope::Subtree { .. });
         let (mut outcome, mut effective_scope) = match run_scan(scope.clone()) {
             Ok(outcome) => (outcome, scope.clone()),
-            // 子树根不可访问（监控根本身不可访问也走这里）时回退为全量扫描。
+            // When the subtree root is inaccessible (including an inaccessible watch root), fall back to a full scan.
             Err(ScanFatalError::RootInaccessible(_)) if wanted_subtree => {
                 match run_scan(ScanScope::Full) {
                     Ok(full) => (full, ScanScope::Full),
@@ -159,7 +159,7 @@ impl Inner {
             {
                 Ok(meta) => meta,
                 Err(crate::storage::StorageError::NotFound) => {
-                    // 子树路径不在当前快照里：同样只回退一次。
+                    // When the subtree path is absent from the current snapshot, fall back only once here as well.
                     let mut full = match run_scan(ScanScope::Full) {
                         Ok(full) => full,
                         Err(error) => return Err(self.fail_scan(watch_id, error)),

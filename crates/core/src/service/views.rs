@@ -1,4 +1,4 @@
-//! 视图模型：展示层只读这些结构，不自行推导状态或估算标记。
+//! View models: the display layer reads only these structures and does not derive status or estimate markers itself.
 
 use crate::accounting::estimate::Estimate;
 use crate::accounting::overview::{Delta, DeltaUnavailable, OverviewAggregate};
@@ -7,147 +7,147 @@ use crate::domain::{
     Watch, WatchId, WatchStatus,
 };
 
-/// 排序键。
+/// Sort key.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SortKey {
-    /// 占用降序。
+    /// Size descending.
     #[default]
     SizeDesc,
-    /// 占用升序。
+    /// Size ascending.
     SizeAsc,
-    /// 名称升序。
+    /// Name ascending.
     NameAsc,
-    /// 名称降序。
+    /// Name descending.
     NameDesc,
-    /// 文件数降序。
+    /// File count descending.
     FilesDesc,
-    /// 文件数升序。
+    /// File count ascending.
     FilesAsc,
 }
 
-/// 总览中的一行。
+/// A row in the overview.
 #[derive(Clone, Debug)]
 pub struct WatchView {
-    /// 监控条目。
+    /// Watched entry.
     pub watch: Watch,
-    /// 派生显示状态。
+    /// Derived display status.
     pub status: WatchStatus,
-    /// 当前快照的合计。
+    /// Totals from the current snapshot.
     pub totals: Option<crate::domain::DirTotals>,
-    /// 当前快照的扫描结束时间。
+    /// Scan finish time of the current snapshot.
     pub scanned_at: Option<Timestamp>,
-    /// 与上一份快照的增减量。
+    /// Change since the previous snapshot.
     pub delta: Result<Delta, DeltaUnavailable>,
-    /// 估算标记。
+    /// Estimate marker.
     pub estimated: Estimate,
-    /// 被哪些监控目录包含。
+    /// Watched directories that contain this one.
     pub covered_by: Vec<WatchId>,
-    /// 错误总数。
+    /// Total error count.
     pub errors_total: u32,
-    /// 正在扫描时的进度。
+    /// Progress while a scan is running.
     pub progress: Option<ProgressSnapshot>,
 }
 
-/// 总览视图模型。
+/// Overview view model.
 #[derive(Clone, Debug)]
 pub struct OverviewModel {
-    /// 各监控目录的行，已按排序键排列。
+    /// Watched directory rows, ordered by the sort key.
     pub watches: Vec<WatchView>,
-    /// 合计与重叠信息。
+    /// Aggregate totals and overlap information.
     pub aggregate: OverviewAggregate,
 }
 
-/// 浏览器中的子目录行。
+/// A child directory row in the browser.
 #[derive(Clone, Debug)]
 pub struct ChildRow {
-    /// 目录行。
+    /// Directory row.
     pub record: DirRecord,
-    /// 占父目录合计的比例，分母为零时为 `None`。
+    /// Share of the parent directory's total, or `None` when the denominator is zero.
     pub percent: Option<f32>,
-    /// 合计是否为估算值。
+    /// Whether the total is an estimate.
     pub estimated: bool,
 }
 
-/// 目录浏览器视图模型。
+/// Directory browser view model.
 #[derive(Clone, Debug)]
 pub struct DirViewModel {
-    /// 所属监控条目。
+    /// Owning watched entry.
     pub watch: Watch,
-    /// 当前路径。
+    /// Current path.
     pub path: String,
-    /// 当前目录行。
+    /// Current directory row.
     pub dir: DirRecord,
-    /// 直接子目录行。
+    /// Direct child directory rows.
     pub children: Vec<ChildRow>,
-    /// 直属占用字节数。
+    /// Bytes occupied directly by this directory.
     pub own_bytes: u64,
-    /// 直属占用占父目录的比例。
+    /// Share of the parent directory's total represented by direct usage.
     pub own_percent: Option<f32>,
-    /// 当前快照元数据。
+    /// Current snapshot metadata.
     pub snapshot: SnapshotMeta,
-    /// 快照是否陈旧。
+    /// Whether the snapshot is stale.
     pub stale: bool,
 }
 
-/// 监控目录详情。
+/// Watched directory details.
 #[derive(Clone, Debug)]
 pub struct WatchDetails {
-    /// 监控条目。
+    /// Watched entry.
     pub watch: Watch,
-    /// 派生显示状态。
+    /// Derived display status.
     pub status: WatchStatus,
-    /// 当前快照。
+    /// Current snapshot.
     pub current: Option<SnapshotMeta>,
-    /// 上一份快照。
+    /// Previous snapshot.
     pub previous: Option<SnapshotMeta>,
 }
 
-/// 错误列表的一页。
+/// One page of the error list.
 #[derive(Clone, Debug)]
 pub struct ErrorPage {
-    /// 本页明细。
+    /// Details on this page.
     pub entries: Vec<ErrorEntry>,
-    /// 错误总数。
+    /// Total error count.
     pub total: u32,
-    /// 按类型计数。
+    /// Counts by kind.
     pub by_kind: Vec<(EntryErrorKind, u32)>,
 }
 
-/// 一个监控目录的报告。
+/// A report for one watched directory.
 #[derive(Clone, Debug)]
 pub struct WatchReport {
-    /// 监控条目。
+    /// Watched entry.
     pub watch: Watch,
-    /// 当前快照。
+    /// Current snapshot.
     pub snapshot: Option<SnapshotMeta>,
-    /// 按深度截断的目录行。
+    /// Directory rows truncated by depth.
     pub dirs: Vec<DirRecord>,
 }
 
-/// 报告视图模型。
+/// Report view model.
 #[derive(Clone, Debug)]
 pub struct Report {
-    /// 生成时间。
+    /// Generation time.
     pub generated_at: Timestamp,
-    /// 各监控目录的报告。
+    /// Reports for each watched directory.
     pub watches: Vec<WatchReport>,
 }
 
-/// 一次扫描的结果摘要。
+/// Summary of one scan result.
 #[derive(Clone, Debug)]
 pub struct CommitSummary {
-    /// 快照 ID。
+    /// Snapshot ID.
     pub scan_id: i64,
-    /// 监控目录。
+    /// Watched directory.
     pub watch_id: WatchId,
-    /// 扫描状态。
+    /// Scan status.
     pub status: ScanState,
-    /// 扫描范围。
+    /// Scan scope.
     pub scope: crate::domain::ScanScope,
-    /// 根的合计。
+    /// Root totals.
     pub totals: crate::domain::DirTotals,
-    /// 错误总数。
+    /// Total error count.
     pub errors_total: u32,
-    /// 扫描耗时。
+    /// Scan duration.
     pub duration: std::time::Duration,
 }

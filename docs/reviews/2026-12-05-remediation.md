@@ -86,7 +86,7 @@
 | RV-31 | `17a750a`、`b77f845` | 文件日志写入 `logs/dirscope.log`，`--verbose` 开 DEBUG，两条端到端测试；SIGINT 处理器只置原子标志，命令行在安全点检查并以 130 退出，实测退出码 130。TUI 模式不接管 SIGINT，保留 crossterm 按键退出 |
 | RV-33 | `1bb55b6` | 阻断错误屏含说明、建议与恢复按键；CLI 启动失败渲染该屏，按 `r` 触发缓存恢复后重新打开；两条 `TestBackend` 渲染测试 |
 | RV-35 | `a849653` | 移除 5 处 `dead_code` 例外，core 生产构建告警 0；删 5 个零引用依赖；`MemFs` 按 `test-util` 隔离并导出。评审中 `unicode-width` 零引用的判断有误，实际被 `render.rs` 使用，已恢复 |
-| RV-36 | `a22793a`、`6dd15eb`、`6b95b06` | 15 条逐条处理：条目错误带目录内序号、命名错误码常量、去掉 `unreachable!`、规范路径与时间戳损坏归 `Corrupt`、所有写事务改 `BEGIN IMMEDIATE`、订正返回值文档、相对数据目录相对配置文件解析、权限错误不再当不存在、`MemFs` 建子项索引、默认含隐藏文件、CLI help 与 README 补齐、`println!` 改忽略管道中断的安全宏。格式化函数已由 RV-09 接入；文案集中与中文注释只做了 help/README 与 `lib.rs` 的范围，剩余散落文案与内部注释不影响行为，留作样式 debt |
+| RV-36 | `a22793a`、`6dd15eb`、`6b95b06` | 15 条逐条处理：条目错误带目录内序号、命名错误码常量、去掉 `unreachable!`、规范路径与时间戳损坏归 `Corrupt`、所有写事务改 `BEGIN IMMEDIATE`、订正返回值文档、相对数据目录相对配置文件解析、权限错误不再当不存在、`MemFs` 建子项索引、默认含隐藏文件、CLI help 与 README 补齐、`println!` 改忽略管道中断的安全宏。格式化函数已由 RV-09 接入；文案集中与中文注释只做了 help/README 与 `lib.rs` 的范围，剩余部分留作样式 debt。2026-12-05 的 6-4 已清理这笔 debt：Rust 注释全英文，命令行文案集中到 `cli/src/output/messages.rs`，全量测试与快照不变 |
 
 **5-0d 全部关闭**。收口门禁：全量测试 core 137、CLI 18、TUI lib 12、快照 26、doc-tests 0 全绿，`cargo fmt --all --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`scripts/check-docs.mjs` 全通过；core 生产构建 0 告警。未推送。
 

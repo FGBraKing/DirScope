@@ -1,19 +1,19 @@
-//! 退出码常量与错误映射。
+//! Exit-code constants and error mapping.
 
 use dirscope_core::service::ServiceError;
 
-/// 成功。
+/// Success.
 pub const OK: i32 = 0;
-/// 运行时错误。
+/// Runtime error.
 pub const RUNTIME: i32 = 1;
-/// 用法、配置、路径或清单错误。
+/// Usage, configuration, path, or watchlist error.
 pub const USAGE: i32 = 2;
-/// 部分失败。
+/// Partial failure.
 pub const PARTIAL: i32 = 3;
 /// Ctrl-C。
 pub const INTERRUPTED: i32 = 130;
 
-/// 把服务错误映射为退出码。
+/// Maps a service error to an exit code.
 pub fn code_for(error: &ServiceError) -> i32 {
     match error {
         ServiceError::Config(_) | ServiceError::Watchlist(_) | ServiceError::InvalidArgument(_) => {

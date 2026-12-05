@@ -1,4 +1,4 @@
-//! golden 快照的序列化与比对，供 `tests/snapshots.rs` 使用。
+//! Serialization and comparison of golden snapshots, used by `tests/snapshots.rs`.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use std::path::{Path, PathBuf};
@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 
-/// 把 32 位十六进制的随机 watch id 换成稳定占位符。
+/// Replaces random 32-bit hexadecimal watch ids with a stable placeholder.
 fn normalize(line: &str) -> String {
     let bytes = line.as_bytes();
     let mut replacements = Vec::new();
@@ -38,7 +38,7 @@ fn normalize(line: &str) -> String {
     out
 }
 
-/// 把一帧渲染成可复核的文本：先逐行输出字符，再列出非默认样式的单元格。
+/// Renders one frame as reviewable text: first outputs characters line by line, then lists cells with non-default styles.
 pub fn render(term: &Terminal<TestBackend>) -> String {
     let buffer = term.backend().buffer();
     let mut lines = Vec::new();
@@ -75,7 +75,7 @@ fn snapshot_path(name: &str) -> PathBuf {
         .join(format!("{name}.snap"))
 }
 
-/// 与 golden 文件比对；`UPDATE_SNAPSHOTS=1` 时先写入再返回。
+/// Compares against the golden file; when `UPDATE_SNAPSHOTS=1`, writes it first and then returns.
 pub fn assert_snapshot(name: &str, term: &Terminal<TestBackend>) {
     let actual = render(term);
     let path = snapshot_path(name);

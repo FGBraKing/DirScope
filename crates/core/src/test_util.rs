@@ -1,4 +1,4 @@
-//! 测试辅助的导出点，由 `test-util` feature 开启。
+//! Export point for test helpers, enabled by the `test-util` feature.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use std::path::Path;
@@ -13,13 +13,13 @@ use crate::storage::sqlite::SqliteStore;
 pub use crate::fs::mem::{MemFs, MemFsBuilder};
 pub use crate::service::FixedClock;
 
-/// 展示层测试使用的固定时钟时刻（2027-01-15 前后）。
+/// Fixed clock instant used by presentation-layer tests (around 2027-01-15).
 pub const TEST_NOW_NANOS: i128 = 1_800_000_000_000_000_000;
 
-/// 用内存文件系统与固定时钟构造服务；数据库仍落在真实临时目录里。
+/// Build a service with an in-memory filesystem and a fixed clock; the database still lives in a real temporary directory.
 ///
-/// `config_text` 传空串时使用默认配置。监控目录由测试通过 [`AppService::add_watch`]
-/// 添加，路径必须是 `fs` 中存在的条目。
+/// When `config_text` is empty, the default configuration is used. Watched directories are added by tests via [`AppService::add_watch`],
+/// and each path must be an entry that exists in `fs`.
 pub fn service_with_memfs(dir: &Path, fs: MemFs, config_text: &str) -> AppService {
     let paths = AppPaths::new(
         dir.join("config.toml"),

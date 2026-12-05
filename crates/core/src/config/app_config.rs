@@ -1,4 +1,4 @@
-//! `config.toml` 的结构、默认值、加载与校验。
+//! Structure, default values, loading, and validation of `config.toml`.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -9,91 +9,91 @@ use serde::Deserialize;
 
 use super::{ConfigError, ConfigWarning};
 
-/// 应用配置。
+/// Application configuration.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct AppConfig {
-    /// 扫描配置。
+    /// Scan configuration.
     pub scan: ScanConfig,
-    /// 排除配置。
+    /// Exclusion configuration.
     pub exclude: ExcludeConfig,
-    /// 刷新配置。
+    /// Refresh configuration.
     pub refresh: RefreshConfig,
-    /// 历史配置。
+    /// History configuration.
     pub history: HistoryConfig,
-    /// 显示配置。
+    /// Display configuration.
     pub display: DisplayConfig,
-    /// 存储配置。
+    /// Storage configuration.
     pub storage: StorageConfig,
 }
 
-/// 扫描配置。
+/// Scan configuration.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(default)]
 pub struct ScanConfig {
-    /// 0 表示使用内置默认值。
+    /// 0 means use the built-in default.
     pub jobs: usize,
-    /// 是否包含隐藏条目。
+    /// Whether to include hidden entries.
     pub include_hidden: bool,
-    /// MVP 只支持 false。
+    /// The MVP supports only false.
     pub follow_symlinks: bool,
-    /// 是否不跨文件系统。
+    /// Whether to stay within a single file system.
     pub same_filesystem: bool,
-    /// 是否对硬链接去重。
+    /// Whether to deduplicate hard links.
     pub dedupe_hardlinks: bool,
 }
 
-/// 排除配置。
+/// Exclusion configuration.
 #[derive(Clone, Debug, Deserialize, Default)]
 #[serde(default)]
 pub struct ExcludeConfig {
-    /// 全局排除规则。
+    /// Global exclusion rules.
     pub patterns: Vec<String>,
 }
 
-/// 刷新配置。
+/// Refresh configuration.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(default)]
 pub struct RefreshConfig {
-    /// 启动时是否自动扫描。
+    /// Whether to scan automatically at startup.
     pub on_startup: bool,
-    /// MVP 只接受 never。
+    /// The MVP accepts only never.
     pub schedule: String,
 }
 
-/// 历史配置。
+/// History configuration.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(default)]
 pub struct HistoryConfig {
-    /// MVP 固定为 true。
+    /// The MVP fixes this to true.
     pub enabled: bool,
-    /// MVP 固定为 2。
+    /// The MVP fixes this to 2.
     pub retain: u32,
 }
 
-/// 显示配置。
+/// Display configuration.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(default)]
 pub struct DisplayConfig {
-    /// allocated 或 logical。
+    /// allocated or logical.
     pub size_basis: String,
-    /// binary 或 decimal。
+    /// binary or decimal.
     pub units: String,
-    /// 0 到 3。
+    /// 0 to 3.
     pub precision: u8,
-    /// 是否显示相对时间。
+    /// Whether to show relative times.
     pub relative_time: bool,
-    /// 陈旧阈值，如 24h。
+    /// Stale threshold, such as 24h.
     pub stale_after: String,
-    /// auto、always 或 never。
+    /// auto, always, or never.
     pub color: String,
 }
 
-/// 存储配置。
+/// Storage configuration.
 #[derive(Clone, Debug, Deserialize, Default)]
 #[serde(default)]
 pub struct StorageConfig {
-    /// 数据目录，省略时用平台默认值。
+    /// Data directory; the platform default is used when omitted.
     pub data_dir: Option<PathBuf>,
 }
 
@@ -140,7 +140,7 @@ impl Default for DisplayConfig {
     }
 }
 
-/// 已知键路径表，用于未知键告警。
+/// Table of known key paths, used to warn about unknown keys.
 fn known_keys() -> BTreeSet<&'static str> {
     [
         "scan.jobs",
@@ -165,7 +165,7 @@ fn known_keys() -> BTreeSet<&'static str> {
     .collect()
 }
 
-/// 收集未知键的完整键路径。只告警，不失败。
+/// Collect full key paths of unknown keys. Warn only; do not fail.
 pub fn collect_unknown_keys(text: &str) -> Vec<ConfigWarning> {
     let Ok(root) = text.parse::<toml::Table>() else {
         return Vec::new();
@@ -200,7 +200,7 @@ pub fn collect_unknown_keys(text: &str) -> Vec<ConfigWarning> {
     warnings
 }
 
-/// 校验配置取值。
+/// Validate configuration values.
 pub fn validate(config: &AppConfig) -> Result<Vec<ConfigWarning>, ConfigError> {
     let mut warnings = Vec::new();
     if config.scan.follow_symlinks {
@@ -284,8 +284,8 @@ pub fn validate(config: &AppConfig) -> Result<Vec<ConfigWarning>, ConfigError> {
     Ok(warnings)
 }
 
-/// 把 `24h`、`30m`、`1h30m` 这样的字符串解析为时长。
-/// 单位：`s`、`m`、`h`、`d`，可组合，按出现顺序累加。
+/// Parse strings such as `24h`, `30m`, and `1h30m` into durations.
+/// Units: `s`, `m`, `h`, `d`; they can be combined and are summed in order of appearance.
 pub fn parse_duration(text: &str) -> Option<Duration> {
     let bytes = text.as_bytes();
     let mut index = 0;
@@ -315,7 +315,7 @@ pub fn parse_duration(text: &str) -> Option<Duration> {
     parsed_any.then(|| Duration::from_secs(seconds))
 }
 
-/// 把字节偏移换算成 1 起的 lineno/columno。
+/// Convert a byte offset into 1-based lineno/columno.
 fn line_column(text: &str, offset: usize) -> (usize, usize) {
     let prefix = &text[..text.len().min(offset)];
     let line = prefix.bytes().filter(|byte| *byte == b'\n').count() + 1;
@@ -323,7 +323,7 @@ fn line_column(text: &str, offset: usize) -> (usize, usize) {
     (line, column)
 }
 
-/// 从文本内容加载配置，返回配置与告警。
+/// Load configuration from text content, returning the configuration and warnings.
 pub fn load_config(
     text: &str,
     path: &Path,
@@ -345,7 +345,7 @@ pub fn load_config(
     Ok((config, warnings))
 }
 
-/// 从文件加载配置；文件不存在时返回默认值。
+/// Load configuration from a file; return defaults when the file does not exist.
 pub fn load_config_file(path: &Path) -> Result<(AppConfig, Vec<ConfigWarning>), ConfigError> {
     match fs::read_to_string(path) {
         Ok(text) => load_config(&text, path),

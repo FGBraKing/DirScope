@@ -1,77 +1,77 @@
-//! 扫描状态、扫描范围、扫描结果与进度快照。
+//! Scan states, scan scopes, scan outcomes, and progress snapshots.
 
 use std::path::PathBuf;
 
 use super::{DirRecord, ErrorList, Timestamp};
 
-/// 一个监控目录的扫描状态。
+/// Scan state of a watched directory.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScanState {
-    /// 从未扫描。
+    /// Never scanned.
     NeverScanned,
-    /// 已入队，等待扫描。
+    /// Queued and waiting to be scanned.
     Queued,
-    /// 正在扫描。
+    /// Scanning.
     Running,
-    /// 扫描完整完成。
+    /// Scan completed fully.
     Complete,
-    /// 扫描完成但有条目级错误。
+    /// Scan completed with entry-level errors.
     Incomplete,
-    /// 扫描失败。
+    /// Scan failed.
     Failed,
-    /// 扫描被取消。
+    /// Scan cancelled.
     Cancelled,
 }
 
-/// 一次扫描的范围。
+/// Scope of a scan.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ScanScope {
-    /// 整个监控目录。
+    /// The entire watched directory.
     Full,
-    /// 监控目录下的子树，`path` 是相对监控目录根的路径，不能为空。
+    /// A subtree under the watched directory; `path` is relative to the watched directory root and must not be empty.
     Subtree { path: String },
 }
 
-/// 一次扫描的完整结果。
+/// Complete outcome of a scan.
 #[derive(Clone, Debug)]
 pub struct ScanOutcome {
-    /// 扫描范围。
+    /// Scan scope.
     pub scope: ScanScope,
-    /// 只会是 `Complete` 或 `Incomplete`。
+    /// Only `Complete` or `Incomplete`.
     pub status: ScanState,
-    /// 扫描开始时间。
+    /// Scan start time.
     pub started_at: Timestamp,
-    /// 扫描结束时间。
+    /// Scan end time.
     pub finished_at: Timestamp,
-    /// 扫描范围的根在第一个，`dir_id` 为 0；之后按创建顺序排列。
+    /// The root of the scan scope comes first and has `dir_id` 0; the remaining entries are in creation order.
     pub dirs: Vec<DirRecord>,
-    /// 条目级错误。
+    /// Entry-level errors.
     pub errors: ErrorList,
-    /// 扫描过程中消失的文件数，不算错误。
+    /// Number of files that vanished during the scan; not counted as errors.
     pub vanished: u64,
-    /// 被跳过的硬链接数。
+    /// Number of hard links skipped.
     pub hardlink_skipped: u64,
-    /// 被跳过的硬链接的逻辑字节数。
+    /// Logical byte count of skipped hard links.
     pub hardlink_skipped_bytes: u64,
-    /// 平台不提供分配块数时为 true，此时分配大小等于逻辑大小。
+    /// True when the platform does not provide allocated block counts; in that case allocated size equals logical size.
     pub allocated_is_estimate: bool,
-    /// 生效扫描配置的摘要。
+    /// Summary of the effective scan configuration.
     pub config_digest: String,
 }
 
-/// 进度的只读快照。
+/// Read-only snapshot of progress.
 #[derive(Clone, Debug)]
 pub struct ProgressSnapshot {
-    /// 已处理的条目数。
+    /// Number of entries processed.
     pub entries: u64,
-    /// 已处理的字节数。
+    /// Number of bytes processed.
     pub bytes: u64,
-    /// 已遇到的错误数。
+    /// Number of errors encountered.
     pub errors: u64,
-    /// 扫描开始时间。
+    /// Scan start time.
     pub started_at: Timestamp,
-    /// 当前正在处理的路径。
+    /// Path currently being processed.
     pub current_path: PathBuf,
-    /// 估算的完成比例，只在有上一份快照时存在。
+    /// Estimated completion ratio, present only when a previous snapshot is available.
     pub estimate: Option<f32>,
 }

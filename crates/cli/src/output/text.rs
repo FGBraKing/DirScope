@@ -1,6 +1,6 @@
-//! 文本表格输出：列间两个空格，不画竖线，大小右对齐。
+//! Text table output: two spaces between columns, no vertical separators, sizes right-aligned.
 
-/// 监控目录列表的文本表格。`size` 已由调用方按展示偏好格式化。
+/// Text table for the watched-directory list. `size` is formatted by the caller according to display preferences.
 pub fn watch_table(rows: &[(String, String, u64, String)]) -> String {
     let mut lines = vec![format!("{:<24}  {:>10}  {}", "PATH", "SIZE", "STATE")];
     for (path, size, _bytes, state) in rows {

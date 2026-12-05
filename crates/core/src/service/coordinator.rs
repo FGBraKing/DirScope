@@ -1,4 +1,4 @@
-//! 扫描协调器：同一监控目录同一时刻只有一个扫描，把队列串行化并汇聚事件。
+//! Scan coordinator: at most one scan per watched directory at a time; it serializes the queue and aggregates events.
 
 use std::collections::{HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -12,28 +12,28 @@ use crate::domain::{CancelToken, ProgressSnapshot, ScanScope, WatchId};
 use super::ServiceError;
 use super::views::CommitSummary;
 
-/// 扫描事件，发往界面或命令行的事件通道。
+/// Scan events sent to the UI or CLI event channel.
 #[derive(Clone, Debug)]
 pub enum ScanEvent {
-    /// 进度更新。
+    /// Progress update.
     Progress {
-        /// 监控目录。
+        /// Watched directory.
         watch_id: WatchId,
-        /// 进度快照。
+        /// Progress snapshot.
         progress: ProgressSnapshot,
     },
-    /// 一次扫描结束。错误转成字符串，事件只用于展示；需要类型的调用方用 `scan_blocking`。
+    /// A scan has finished. Errors are converted to strings because events are display-only; callers needing typed errors should use `scan_blocking`.
     Finished {
-        /// 监控目录。
+        /// Watched directory.
         watch_id: WatchId,
-        /// 结果。
+        /// Result.
         result: Result<CommitSummary, String>,
     },
 }
 
-/// 执行实际扫描的契约，由 `AppService` 提供，测试可替换为替身。
+/// Contract for running actual scans, provided by `AppService` and replaceable with test doubles.
 pub trait ScanExecutor: Send + Sync {
-    /// 执行一个扫描任务。
+    /// Run one scan task.
     fn execute(
         &self,
         watch_id: &WatchId,
@@ -52,7 +52,7 @@ struct State {
     queued_count: u64,
 }
 
-/// 扫描协调器。可克隆，跨线程共享。
+/// Scan coordinator. Cloneable and shareable across threads.
 #[derive(Clone)]
 pub struct ScanCoordinator {
     state: Arc<(Mutex<State>, Condvar)>,
@@ -63,7 +63,7 @@ pub struct ScanCoordinator {
 }
 
 impl ScanCoordinator {
-    /// 构造协调器。
+    /// Construct a coordinator.
     pub fn new(executor: Arc<dyn ScanExecutor>) -> Self {
         Self {
             state: Arc::new((Mutex::new(State::default()), Condvar::new())),
@@ -74,7 +74,7 @@ impl ScanCoordinator {
         }
     }
 
-    /// 订阅扫描事件。
+    /// Subscribe to scan events.
     pub fn subscribe(&self) -> Receiver<ScanEvent> {
         let (tx, rx) = std::sync::mpsc::channel();
         let mut subscribers = self.subscribers.lock().unwrap_or_else(|e| e.into_inner());
@@ -87,7 +87,7 @@ impl ScanCoordinator {
         subscribers.retain(|tx| tx.send(event.clone()).is_ok());
     }
 
-    /// 入队一个扫描任务。
+    /// Enqueue a scan task.
     pub fn enqueue(&self, watch_id: WatchId, scope: ScanScope) -> Result<(), ServiceError> {
         if self.stop.load(Ordering::SeqCst) {
             return Err(ServiceError::Message(
@@ -108,7 +108,7 @@ impl ScanCoordinator {
         Ok(())
     }
 
-    /// 取消一个任务：队列里的直接移除，正在执行的置取消标志。
+    /// Cancel a task: remove queued tasks directly, or set the cancel flag if it is running.
     pub fn cancel(&self, watch_id: &WatchId) -> bool {
         let (lock, condvar) = &*self.state;
         let mut state = lock.lock().unwrap_or_else(|e| e.into_inner());
@@ -133,7 +133,7 @@ impl ScanCoordinator {
         false
     }
 
-    /// 取消全部任务。
+    /// Cancel all tasks.
     pub fn cancel_all(&self) {
         let (lock, _) = &*self.state;
         let mut state = lock.lock().unwrap_or_else(|e| e.into_inner());
@@ -154,7 +154,7 @@ impl ScanCoordinator {
         }
     }
 
-    /// 指定监控目录是否正在执行扫描，不含已入队但未开始的。
+    /// Whether a watched directory is currently running a scan; excludes tasks that are queued but not started.
     pub fn is_running(&self, watch_id: &WatchId) -> bool {
         let (lock, _) = &*self.state;
         let state = lock.lock().unwrap_or_else(|e| e.into_inner());
@@ -164,7 +164,7 @@ impl ScanCoordinator {
             .is_some_and(|(id, _, _)| id == watch_id)
     }
 
-    /// 当前正在扫描或已入队的任务及其进度。
+    /// Currently running or queued tasks and their progress.
     pub fn active_scans(&self) -> Vec<(WatchId, Option<ProgressSnapshot>)> {
         let (lock, _) = &*self.state;
         let state = lock.lock().unwrap_or_else(|e| e.into_inner());
@@ -183,7 +183,7 @@ impl ScanCoordinator {
         result
     }
 
-    /// 等待队列与在执行的任务都清空，最多等 `timeout`。超时返回 false。
+    /// Wait until both the queue and running tasks are empty, up to `timeout`. Returns false on timeout.
     pub fn wait_for_idle(&self, timeout: Duration) -> bool {
         let deadline = Instant::now() + timeout;
         loop {
@@ -201,7 +201,7 @@ impl ScanCoordinator {
         }
     }
 
-    /// 停止调度线程，最多等待 `timeout`。超时返回 false。
+    /// Stop the scheduling thread, waiting up to `timeout`. Returns false on timeout.
     pub fn shutdown(&self, timeout: Duration) -> bool {
         self.stop.store(true, Ordering::SeqCst);
         self.cancel_all();
@@ -224,7 +224,7 @@ impl ScanCoordinator {
         }
     }
 
-    /// 累计入队的任务数，供测试断言。
+    /// Total number of enqueued tasks, for test assertions.
     pub fn queued_count(&self) -> u64 {
         let (lock, _) = &*self.state;
         let state = lock.lock().unwrap_or_else(|e| e.into_inner());
@@ -249,7 +249,7 @@ impl ScanCoordinator {
             let task = {
                 let (lock, _) = &*self.state;
                 let mut state = lock.lock().unwrap_or_else(|e| e.into_inner());
-                // 队列排空后调度线程就退出；下一次入队再起一个，不常驻到进程结束。
+                // Once the queue drains, the worker exits; a later enqueue starts a new one instead of staying alive until process exit.
                 if self.stop.load(Ordering::SeqCst) || state.queue.is_empty() {
                     return;
                 }
@@ -272,7 +272,7 @@ impl ScanCoordinator {
                         coordinator.record_progress(watch_for_emit.clone(), progress);
                     })
             }));
-            // 执行器 panic 不能让目录永远停在"已在扫描中"，转成一次失败并照常清理。
+            // An executor panic must not leave a directory stuck as "scanning"; convert it to a failure and clean up as usual.
             let result = executed.unwrap_or_else(|_| {
                 Err(ServiceError::Message("scan executor panicked".to_owned()))
             });

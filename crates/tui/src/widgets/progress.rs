@@ -1,4 +1,4 @@
-//! 进度行的文本构造。
+//! Builds the text for the progress line.
 
 use std::time::Duration;
 
@@ -6,7 +6,7 @@ use dirscope_core::domain::ProgressSnapshot;
 
 use crate::strings;
 
-/// 把进度快照格式化为状态行文本。
+/// Formats a progress snapshot as status-line text.
 pub fn progress_line(name: &str, progress: &ProgressSnapshot) -> String {
     let estimate = progress
         .estimate
@@ -26,7 +26,7 @@ pub fn progress_line(name: &str, progress: &ProgressSnapshot) -> String {
     )
 }
 
-/// 格式化扫描耗时。
+/// Formats the scan duration.
 pub fn elapsed_line(duration: Duration) -> String {
     dirscope_core::service::format_duration(duration)
 }

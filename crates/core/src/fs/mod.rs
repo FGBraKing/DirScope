@@ -1,7 +1,7 @@
-//! 文件系统抽象层：扫描引擎与操作系统之间的唯一边界。
+//! Filesystem abstraction layer: the only boundary between the scan engine and the operating system.
 //!
-//! 只读取目录项的元数据，不打开文件、不修改任何条目。
-//! 平台差异集中在 [`unix`] 与 [`RealFs::same_device`] 两处。
+//! Reads only directory entry metadata; it does not open files or modify any entries.
+//! Platform differences are confined to [`unix`] and [`RealFs::same_device`].
 
 #[cfg(any(test, feature = "test-util"))]
 pub(crate) mod mem;
@@ -15,65 +15,65 @@ use std::path::{Path, PathBuf};
 
 use crate::domain::EntryErrorKind;
 
-/// 设备号，来自 `st_dev`。
+/// Device number, from `st_dev`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct DeviceId(pub u64);
 
-/// 目录项的类型，不跟随符号链接。
+/// Type of a directory entry, without following symbolic links.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EntryKind {
-    /// 常规文件。
+    /// Regular file.
     File,
-    /// 目录。
+    /// Directory.
     Dir,
-    /// 符号链接。
+    /// Symbolic link.
     Symlink,
-    /// 其他类型，例如 FIFO、socket、设备文件。
+    /// Other types, such as FIFO, socket, or device files.
     Other,
 }
 
-/// 文件的设备号与 inode 号，用于硬链接去重。
+/// Device and inode numbers of a file, used for hard-link deduplication.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct InodeKey {
-    /// `st_dev`。
+    /// `st_dev`.
     pub dev: u64,
-    /// `st_ino`。
+    /// `st_ino`.
     pub ino: u64,
 }
 
-/// 一个目录项的元数据，不跟随符号链接。
+/// Metadata of a directory entry, without following symbolic links.
 #[derive(Clone, Debug)]
 pub struct EntryStat {
-    /// 条目名。原始字节经有损 UTF-8 转换，见 OQ-04。
+    /// Entry name. Raw bytes are converted via lossy UTF-8; see OQ-04.
     pub name: String,
-    /// 条目类型。
+    /// Entry type.
     pub kind: EntryKind,
-    /// `st_size`，逻辑大小。
+    /// `st_size`, the logical size.
     pub size: u64,
-    /// `st_blocks`；平台不提供时为 `None`。
+    /// `st_blocks`; `None` when the platform does not provide it.
     pub blocks: Option<u64>,
-    /// `st_nlink`；平台不提供时为 `None`。
+    /// `st_nlink`; `None` when the platform does not provide it.
     pub nlink: Option<u32>,
-    /// `(st_dev, st_ino)`；平台不提供时为 `None`。
+    /// `(st_dev, st_ino)`; `None` when the platform does not provide it.
     pub inode: Option<InodeKey>,
-    /// 条目所在的设备。
+    /// Device containing the entry.
     pub dev: DeviceId,
 }
 
-/// 单个条目的读取错误。
+/// Read error for a single entry.
 #[derive(Debug, thiserror::Error)]
 #[error("{message}")]
 pub struct EntryError {
-    /// 错误类别。
+    /// Error category.
     pub kind: EntryErrorKind,
-    /// 错误说明。
+    /// Error description.
     pub message: String,
-    /// 条目是否在读取前消失（`ENOENT` 或 `ENOTDIR`）。
+    /// Whether the entry disappeared before being read (`ENOENT` or `ENOTDIR`).
     pub vanished: bool,
 }
 
 impl EntryError {
-    /// 从一个 I/O 错误构造条目错误，按原始错误码分类。
+    /// Constructs an entry error from an I/O error, classified by the raw error code.
     pub fn from_io(error: &io::Error) -> Self {
         Self {
             kind: unix::classify_io_error(error),
@@ -82,7 +82,7 @@ impl EntryError {
         }
     }
 
-    /// 构造一个指定类别的条目错误。
+    /// Constructs an entry error with a specified category.
     pub fn new(kind: EntryErrorKind, message: impl Into<String>) -> Self {
         Self {
             kind,
@@ -92,36 +92,36 @@ impl EntryError {
     }
 }
 
-/// 一个路径的可访问性信息，用于添加监控目录前的校验。
+/// Accessibility information for a path, used for validation before adding a watched directory.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PathInfo {
-    /// 路径是否存在。
+    /// Whether the path exists.
     pub exists: bool,
-    /// 是否是目录。
+    /// Whether it is a directory.
     pub is_dir: bool,
-    /// 是否可读。
+    /// Whether it is readable.
     pub readable: bool,
-    /// 是否是符号链接。
+    /// Whether it is a symbolic link.
     pub is_symlink: bool,
 }
 
-/// 文件系统后端的契约。扫描引擎只依赖这个 trait。
+/// Contract for a filesystem backend. The scan engine depends only on this trait.
 pub trait FsBackend: Send + Sync {
-    /// 验证扫描根：存在、是目录、可读。返回根目录的设备号。
+    /// Validates a scan root: exists, is a directory, and is readable. Returns the root device number.
     fn stat_root(&self, path: &Path) -> Result<DeviceId, EntryError>;
 
-    /// 查询一个路径的存在性、类型与可访问性。不跟随符号链接。
+    /// Queries the existence, type, and accessibility of a path. Does not follow symbolic links.
     fn stat_path(&self, path: &Path) -> Result<PathInfo, EntryError>;
 
-    /// 流式读取一个目录的直接子项。单个条目的元数据取不到时产出 `Err`，不中断整批。
+    /// Streams the direct children of a directory. If an entry's metadata cannot be read, yields `Err` without aborting the batch.
     fn read_dir(
         &self,
         dir: &Path,
     ) -> Result<Box<dyn Iterator<Item = Result<EntryStat, EntryError>> + Send>, EntryError>;
 
-    /// 解析符号链接与 `.`、`..`，返回规范路径。
+    /// Resolves symbolic links and `.` and `..`, returning a canonical path.
     fn canonicalize(&self, path: &Path) -> io::Result<PathBuf>;
 
-    /// 两个设备号是否属于同一文件系统。
+    /// Whether two device numbers belong to the same filesystem.
     fn same_device(&self, a: DeviceId, b: DeviceId) -> bool;
 }

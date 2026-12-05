@@ -1,4 +1,4 @@
-//! SQLite 持久化实现：读写各一个连接，WAL 模式，所有写操作单事务。
+//! SQLite persistence implementation: one connection each for reads and writes, WAL mode, and all writes in a single transaction.
 
 pub(crate) mod migrate;
 pub(crate) mod queries;
@@ -18,17 +18,17 @@ use super::{
 };
 use crate::domain::Clock;
 
-/// SQLite 存储。
+/// SQLite storage.
 pub struct SqliteStore {
     read: Mutex<Connection>,
     write: Mutex<Connection>,
 }
 
 impl SqliteStore {
-    /// 打开一个数据库，执行迁移与快速完整性检查。
+    /// Open a database, run migrations, and perform a quick integrity check.
     pub fn open(path: &Path) -> Result<Self, StorageError> {
-        // SQLite 会把非数据库文件当作空库，所以先查文件头。只读 16 字节，
-        // 避免把整个库读进内存（大库上这是启动峰值内存的主要来源）。
+        // SQLite treats non-database files as empty databases, so check the file header first. Read only 16 bytes,
+        // to avoid loading the whole database into memory (the main source of peak startup memory on large databases).
         let mut header = [0u8; 16];
         let read = std::fs::File::open(path)
             .and_then(|mut file| file.read(&mut header))
@@ -38,7 +38,7 @@ impl SqliteStore {
         }
         let mut read = Connection::open(path)?;
         configure(&read)?;
-        // 强制读取 schema：非数据库文件在这一步会报 "file is not a database"。
+        // Force reading the schema: a non-database file will report "file is not a database" at this step.
         let _: i64 = read
             .query_row("SELECT count(*) FROM sqlite_master", [], |row| row.get(0))
             .map_err(|error| StorageError::Corrupt(error.to_string()))?;
@@ -64,7 +64,7 @@ fn configure(connection: &Connection) -> Result<(), StorageError> {
     Ok(())
 }
 
-/// 把损坏的数据库文件改名保存，不直接删除。时间戳由调用方经注入的时钟提供。
+/// Rename a corrupt database file to preserve it instead of deleting it. The timestamp is provided by the caller via the injected clock.
 pub fn recover_corrupt_database(
     data_dir: &Path,
     clock: &dyn Clock,
@@ -73,7 +73,7 @@ pub fn recover_corrupt_database(
     let stamp = clock.now().as_nanoseconds();
     let renamed = data_dir.join(format!("dirscope.db.corrupt-{stamp}"));
     std::fs::rename(&original, &renamed)?;
-    // WAL 与 SHM 属于同一个库；留下它们会让重建后的库读到旧内容。
+    // WAL and SHM files belong to the same database; leaving them behind would cause the rebuilt database to read stale content.
     for suffix in ["-wal", "-shm"] {
         let mut from = original.file_name().unwrap_or_default().to_os_string();
         from.push(suffix);

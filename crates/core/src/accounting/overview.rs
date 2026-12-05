@@ -1,4 +1,4 @@
-//! 总览合计、重叠处理、增减量与直属占用。
+//! Overview totals, overlap handling, deltas, and direct usage.
 
 use std::path::Path;
 
@@ -6,37 +6,37 @@ use crate::domain::{DirRecord, DirTotals, SnapshotMeta, Watch, WatchId};
 
 use super::estimate::{Estimate, EstimateReason};
 
-/// 一个监控目录及其当前快照，供总览合计使用。
+/// A watch directory and its current snapshot, used for overview totals.
 pub struct WatchSummary<'a> {
-    /// 监控条目。
+    /// Watch entry.
     pub watch: &'a Watch,
-    /// 当前快照，可能没有。
+    /// Current snapshot, if available.
     pub snapshot: Option<&'a SnapshotMeta>,
 }
 
-/// 一组重叠关系：外层监控目录包含若干内层监控目录。
+/// A set of overlap relationships: an outer watch directory contains several inner watch directories.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OverlapGroup {
-    /// 外层监控目录。
+    /// Outer watch directory.
     pub outer: WatchId,
-    /// 被包含的内层监控目录。
+    /// Contained inner watch directories.
     pub inners: Vec<WatchId>,
 }
 
-/// 总览合计结果。
+/// Overview total result.
 #[derive(Clone, Debug)]
 pub struct OverviewAggregate {
-    /// 所有未被覆盖且有快照的监控目录的合计之和；没有时为 `None`。
+    /// Sum of totals from all uncovered watch directories with snapshots; `None` if there are none.
     pub totals: Option<DirTotals>,
-    /// 合计的估算标记。
+    /// Estimate marker for the total.
     pub estimated: Estimate,
-    /// 重叠关系组。
+    /// Overlap groups.
     pub overlap_groups: Vec<OverlapGroup>,
-    /// 被有快照的祖先覆盖、没有计入合计的监控目录。
+    /// Watch directories covered by an ancestor with a snapshot and excluded from the total.
     pub covered: Vec<WatchId>,
 }
 
-/// 判断 `outer` 的路径段是否是 `inner` 的路径段前缀，即包含关系。
+/// Check whether the path segments of `outer` are a prefix of those of `inner`, indicating containment.
 fn contains_path(outer: &Path, inner: &Path) -> bool {
     let outer_parts: Vec<_> = outer.components().collect();
     let inner_parts: Vec<_> = inner.components().collect();
@@ -47,7 +47,7 @@ fn contains_path(outer: &Path, inner: &Path) -> bool {
             .all(|(a, b)| a == b)
 }
 
-/// 计算总览合计。只比较路径，不访问文件系统。
+/// Compute the overview total. Only paths are compared; the file system is not accessed.
 pub fn aggregate_overview(watches: &[WatchSummary<'_>]) -> OverviewAggregate {
     let mut groups: Vec<OverlapGroup> = Vec::new();
     for (i, summary) in watches.iter().enumerate() {
@@ -65,7 +65,7 @@ pub fn aggregate_overview(watches: &[WatchSummary<'_>]) -> OverviewAggregate {
         }
     }
 
-    // 被覆盖：自己有快照，且被另一个同样有快照的祖先包含。
+    // Covered: has its own snapshot and is contained by another ancestor that also has a snapshot.
     let mut covered = Vec::new();
     let mut totals: Option<DirTotals> = None;
     let mut has_cross_watch_hardlinks = false;
@@ -91,7 +91,7 @@ pub fn aggregate_overview(watches: &[WatchSummary<'_>]) -> OverviewAggregate {
         }
     }
 
-    // 存在任意重叠关系时，合计都带估算标记：被覆盖的目录用的可能是祖先在更早时间点的数据。
+    // If any overlap exists, the total is marked as an estimate: covered directories may use ancestor data from an earlier point in time.
     let estimated = if !groups.is_empty() {
         Estimate::of(EstimateReason::Overlap)
     } else if has_cross_watch_hardlinks {
@@ -108,25 +108,25 @@ pub fn aggregate_overview(watches: &[WatchSummary<'_>]) -> OverviewAggregate {
     }
 }
 
-/// 两份快照的增减量。
+/// Deltas between two snapshots.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Delta {
-    /// 分配大小的差值。
+    /// Difference in allocated size.
     pub allocated: i128,
-    /// 逻辑大小的差值。
+    /// Difference in logical size.
     pub logical: i128,
 }
 
-/// 增减量不可用的原因。
+/// Reason why deltas are unavailable.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DeltaUnavailable {
-    /// 没有上一份快照。
+    /// No previous snapshot.
     NoPrevious,
-    /// 两份快照的配置摘要不同，数字不可比。
+    /// The configuration digests of the two snapshots differ, so the numbers are not comparable.
     ConfigChanged,
 }
 
-/// 计算两份快照的增减量。
+/// Compute deltas between two snapshots.
 pub fn delta(
     current: &SnapshotMeta,
     previous: Option<&SnapshotMeta>,
@@ -142,16 +142,16 @@ pub fn delta(
     })
 }
 
-/// 大小口径。
+/// Size basis.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SizeBasis {
-    /// 分配大小。
+    /// Allocated size.
     Allocated,
-    /// 逻辑大小。
+    /// Logical size.
     Logical,
 }
 
-/// 推导一个目录的直属占用：合计减去直接子目录合计之和。负数按 0 处理。
+/// Derive a directory's direct usage: its total minus the sum of its direct child directory totals. Negative values are treated as 0.
 pub fn own_bytes(dir: &DirRecord, children: &[DirRecord], basis: SizeBasis) -> u64 {
     let (total, child_total) = match basis {
         SizeBasis::Allocated => (

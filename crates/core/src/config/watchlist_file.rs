@@ -1,4 +1,4 @@
-//! `watchlist.toml` 的读写、校验与原子写入。
+//! Reading, writing, validation, and atomic writes for `watchlist.toml`.
 
 use std::fs::File;
 use std::io::{self, Write};
@@ -31,7 +31,7 @@ struct WatchFile {
     overrides: WatchOverrides,
 }
 
-/// 把内存中的清单写为 TOML。覆盖配置为默认值时不写入。
+/// Write the in-memory watchlist as TOML. Do not write overrides that match default values.
 pub fn serialize_watchlist(watches: &[Watch]) -> Result<String, ConfigError> {
     let file = WatchlistFile {
         watches: watches
@@ -51,7 +51,7 @@ pub fn serialize_watchlist(watches: &[Watch]) -> Result<String, ConfigError> {
     Ok(format!("{FILE_HEADER}{body}"))
 }
 
-/// 从 TOML 文本解析清单。任何一条不合格都视作整份清单损坏。
+/// Parse a watchlist from TOML text. If any entry is invalid, treat the whole watchlist as corrupted.
 pub fn parse_watchlist(text: &str) -> Result<Vec<Watch>, ConfigError> {
     let file: WatchlistFile = toml::from_str(text)?;
     let mut watches = Vec::with_capacity(file.watches.len());
@@ -102,7 +102,7 @@ pub fn parse_watchlist(text: &str) -> Result<Vec<Watch>, ConfigError> {
     Ok(watches)
 }
 
-/// 读取清单文件。文件不存在时视作空清单。
+/// Read the watchlist file. Treat a missing file as an empty watchlist.
 pub fn load_watchlist(path: &Path) -> Result<Vec<Watch>, ConfigError> {
     match std::fs::read_to_string(path) {
         Ok(text) => parse_watchlist(&text),
@@ -111,7 +111,7 @@ pub fn load_watchlist(path: &Path) -> Result<Vec<Watch>, ConfigError> {
     }
 }
 
-/// 原子写入清单：同目录临时文件、刷盘、改名覆盖。失败时删除临时文件。
+/// Write the watchlist atomically: create a temporary file in the same directory, flush it, then rename over the target. Delete the temporary file on failure.
 pub fn write_watchlist(path: &Path, watches: &[Watch]) -> Result<(), ConfigError> {
     let content = serialize_watchlist(watches)?;
     let parent = path.parent().unwrap_or_else(|| Path::new("."));

@@ -1,4 +1,4 @@
-//! 六个非交互子命令的实现。
+//! Implementations of the six non-interactive subcommands.
 
 use std::io::{BufWriter, IsTerminal, Write as _};
 use std::path::PathBuf;
@@ -11,17 +11,17 @@ use crate::Command;
 use crate::exit;
 use crate::output;
 
-/// 命令执行的公共上下文。
+/// Context shared by all subcommands.
 pub struct Context {
-    /// 应用服务。
+    /// Application service.
     pub service: AppService,
-    /// 是否输出 JSON。
+    /// Whether to emit JSON.
     pub json: bool,
-    /// 是否抑制告警与进度。
+    /// Whether to suppress warnings and progress output.
     pub quiet: bool,
 }
 
-/// 分派一个子命令。
+/// Dispatch one subcommand.
 pub fn dispatch(command: &Command, ctx: &Context) -> i32 {
     match command {
         Command::Add { paths } => add(paths, ctx),
@@ -77,10 +77,10 @@ fn add(paths: &[PathBuf], ctx: &Context) -> i32 {
         output::json::print(&output::json::success("add", &data, Vec::new()));
     } else {
         for item in &data.added {
-            safe_println!("added  {}  {}", item.id, item.path);
+            safe_println!("{}", output::messages::added(&item.id, &item.path));
         }
         for item in &data.failed {
-            eprintln!("failed  {}  {}", item.path, item.reason);
+            eprintln!("{}", output::messages::failed(&item.path, &item.reason));
         }
     }
     if data.added.is_empty() && !data.failed.is_empty() {
@@ -113,7 +113,7 @@ fn remove(path: &std::path::Path, keep_data: bool, ctx: &Context) -> i32 {
         .filter(|w| w.canonical_path == normalized || w.path.as_path() == path)
         .collect();
     let Some(watch) = matches.first() else {
-        let message = format!("watch not found: {input}");
+        let message = output::messages::watch_not_found(&input);
         emit_error("remove", &message, exit::USAGE, ctx.json);
         return exit::USAGE;
     };
@@ -134,7 +134,7 @@ fn remove(path: &std::path::Path, keep_data: bool, ctx: &Context) -> i32 {
     if ctx.json {
         output::json::print(&output::json::success("remove", &data, Vec::new()));
     } else {
-        safe_println!("removed  {}", id);
+        safe_println!("{}", output::messages::removed(&id.to_string()));
     }
     exit::OK
 }
@@ -193,7 +193,7 @@ fn parse_sort(sort: &str, ascending: bool) -> Result<SortKey, String> {
         ("name", true) => Ok(SortKey::NameAsc),
         ("files", false) => Ok(SortKey::FilesDesc),
         ("files", true) => Ok(SortKey::FilesAsc),
-        _ => Err(format!("invalid sort key: {sort}")),
+        _ => Err(output::messages::invalid_sort_key(sort)),
     }
 }
 
@@ -215,7 +215,7 @@ fn list(command: &str, sort: Option<&str>, ascending: bool, ctx: &Context) -> i3
             WatchRow {
                 id: view.watch.id.to_string(),
                 path: view.watch.path.display().to_string(),
-                state: state_label(view.status.display),
+                state: output::messages::state_label(view.status.display),
                 stale: view.status.display == DisplayStatus::Stale,
                 missing: view.status.display == DisplayStatus::Missing,
                 allocated_size: totals.allocated_size,
@@ -242,13 +242,13 @@ fn list(command: &str, sort: Option<&str>, ascending: bool, ctx: &Context) -> i3
                     },
                     Err(dirscope_core::service::DeltaUnavailable::NoPrevious) => DeltaJson {
                         state: "unavailable",
-                        reason: Some("no previous snapshot"),
+                        reason: Some(output::messages::NO_PREVIOUS_SNAPSHOT),
                         allocated: None,
                         logical: None,
                     },
                     Err(dirscope_core::service::DeltaUnavailable::ConfigChanged) => DeltaJson {
                         state: "unavailable",
-                        reason: Some("config changed"),
+                        reason: Some(output::messages::CONFIG_CHANGED),
                         allocated: None,
                         logical: None,
                     },
@@ -290,19 +290,21 @@ fn list(command: &str, sort: Option<&str>, ascending: bool, ctx: &Context) -> i3
         safe_println!("{}", output::text::watch_table(&lines));
         if let Some(total) = &aggregate {
             safe_println!(
-                "TOTAL  {}  {}  files: {}  dirs: {}",
-                dirscope_core::service::format_size(
-                    total.allocated_size,
-                    prefs.units,
-                    prefs.precision
-                ),
-                dirscope_core::service::format_size(
-                    total.logical_size,
-                    prefs.units,
-                    prefs.precision
-                ),
-                total.total_files,
-                total.total_dirs
+                "{}",
+                output::messages::total(
+                    &dirscope_core::service::format_size(
+                        total.allocated_size,
+                        prefs.units,
+                        prefs.precision
+                    ),
+                    &dirscope_core::service::format_size(
+                        total.logical_size,
+                        prefs.units,
+                        prefs.precision
+                    ),
+                    total.total_files,
+                    total.total_dirs
+                )
             );
         }
     }
@@ -319,7 +321,7 @@ struct ScanResult {
     logical_size: u64,
     error_count: u32,
     duration_ms: u64,
-    /// 失败原因；成功扫描为 null。
+    /// Failure reason; null for a successful scan.
     reason: Option<String>,
 }
 
@@ -334,7 +336,7 @@ fn scan(paths: &[PathBuf], all: bool, ctx: &Context) -> i32 {
     if paths.is_empty() != all {
         emit_error(
             "scan",
-            "provide either paths or --all",
+            output::messages::PROVIDE_PATHS_OR_ALL,
             exit::USAGE,
             ctx.json,
         );
@@ -360,7 +362,7 @@ fn scan(paths: &[PathBuf], all: bool, ctx: &Context) -> i32 {
     if selected.is_empty() {
         emit_error(
             "scan",
-            "no matching watched directory",
+            output::messages::NO_MATCHING_WATCH,
             exit::USAGE,
             ctx.json,
         );
@@ -377,9 +379,8 @@ fn scan(paths: &[PathBuf], all: bool, ctx: &Context) -> i32 {
             crate::signal::exit_if_interrupted();
             if show_progress {
                 eprint!(
-                    "\rScanning {}... {} entries",
-                    watch.path.display(),
-                    snapshot.entries
+                    "{}",
+                    output::messages::scan_progress(&watch.path, snapshot.entries)
                 );
             }
         };
@@ -400,7 +401,7 @@ fn scan(paths: &[PathBuf], all: bool, ctx: &Context) -> i32 {
                 results.push(ScanResult {
                     id: watch.id.to_string(),
                     path: watch.path.display().to_string(),
-                    state: state_label(display),
+                    state: output::messages::state_label(display),
                     scope: "full".to_owned(),
                     allocated_size: summary.totals.allocated_size,
                     logical_size: summary.totals.logical_size,
@@ -441,15 +442,17 @@ fn scan(paths: &[PathBuf], all: bool, ctx: &Context) -> i32 {
             let reason = result
                 .reason
                 .as_ref()
-                .map(|text| format!("  reason: {text}"))
+                .map(|text| output::messages::scan_reason(text))
                 .unwrap_or_default();
             safe_println!(
-                "{}  {}  {}  errors: {}{}",
-                result.path,
-                result.state,
-                result.allocated_size,
-                result.error_count,
-                reason
+                "{}",
+                output::messages::scan_result(
+                    &result.path,
+                    &result.state,
+                    result.allocated_size,
+                    result.error_count,
+                    &reason
+                )
             );
         }
     }
@@ -495,7 +498,12 @@ fn report(path: Option<&std::path::Path>, depth: u32, ctx: &Context) -> i32 {
             match found {
                 Some(watch) => Some(watch.id),
                 None => {
-                    emit_error("report", "watch not found", exit::USAGE, ctx.json);
+                    emit_error(
+                        "report",
+                        output::messages::WATCH_NOT_FOUND,
+                        exit::USAGE,
+                        ctx.json,
+                    );
                     return exit::USAGE;
                 }
             }
@@ -548,13 +556,14 @@ fn report(path: Option<&std::path::Path>, depth: u32, ctx: &Context) -> i32 {
         output::json::print(&output::json::success("report", &data, Vec::new()));
     } else {
         let prefs = ctx.service.display_preferences();
-        // 文本报告经 BufWriter 逐行写出，不构造 ReportData、全量行列表和一个大字符串。
+        // Write the text report line by line through a BufWriter: no ReportData,
+        // full list of lines, or single large string.
         let stdout = std::io::stdout();
         let mut out = BufWriter::new(stdout.lock());
         for watch in &report.watches {
             let label = match &watch.snapshot {
                 Some(_) => watch.watch.path.display().to_string(),
-                None => format!("{} (not scanned)", watch.watch.path.display()),
+                None => output::messages::not_scanned(&watch.watch.path),
             };
             let allocated = watch
                 .snapshot
@@ -563,20 +572,24 @@ fn report(path: Option<&std::path::Path>, depth: u32, ctx: &Context) -> i32 {
                 .unwrap_or(0);
             let _ = writeln!(
                 out,
-                "{}  {}",
-                label,
-                dirscope_core::service::format_size(allocated, prefs.units, prefs.precision)
+                "{}",
+                output::messages::report_watch(
+                    &label,
+                    &dirscope_core::service::format_size(allocated, prefs.units, prefs.precision)
+                )
             );
             for dir in &watch.dirs {
                 let _ = writeln!(
                     out,
-                    "{}{}  {}",
-                    "  ".repeat(dir.depth as usize + 1),
-                    dir.path,
-                    dirscope_core::service::format_size(
-                        dir.totals.allocated_size,
-                        prefs.units,
-                        prefs.precision
+                    "{}",
+                    output::messages::report_dir(
+                        &"  ".repeat(dir.depth as usize + 1),
+                        &dir.path,
+                        &dirscope_core::service::format_size(
+                            dir.totals.allocated_size,
+                            prefs.units,
+                            prefs.precision
+                        )
                     )
                 );
             }
@@ -590,24 +603,12 @@ fn emit_error(command: &str, message: &str, code: i32, json: bool) {
     if json {
         output::json::print(&output::json::failure::<()>(
             command,
-            "error",
+            output::messages::ERROR_KIND,
             message.to_owned(),
             code,
             Vec::new(),
         ));
     } else {
         eprintln!("{message}");
-    }
-}
-
-fn state_label(status: DisplayStatus) -> String {
-    match status {
-        DisplayStatus::Queued => "queued".to_owned(),
-        DisplayStatus::Running => "scanning".to_owned(),
-        DisplayStatus::Missing => "missing".to_owned(),
-        DisplayStatus::NeverScanned => "never".to_owned(),
-        DisplayStatus::Stale => "stale".to_owned(),
-        DisplayStatus::Incomplete => "incomplete".to_owned(),
-        DisplayStatus::Complete => "ok".to_owned(),
     }
 }

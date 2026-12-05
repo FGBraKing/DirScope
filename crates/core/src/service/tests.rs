@@ -1,6 +1,6 @@
-//! 服务层用例测试。
+//! Service-layer use case tests.
 
-// 固定装置失败时直接 panic 能定位到具体用例，这里允许 unwrap/expect。
+// Letting fixture failures panic directly identifies the specific test case, so unwrap/expect are allowed here.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use std::path::{Path, PathBuf};
@@ -348,7 +348,7 @@ fn service_missing_watch_is_excluded_from_overview_totals() {
 
 #[test]
 fn service_root_read_failure_keeps_previous_snapshot() {
-    // 第一次读目录成功；第二次（根目录读取）注入权限错误，模拟事后失去读权限。
+    // The first directory read succeeds; the second (root read) injects a permission error to simulate losing read permission afterwards.
     let fs = MemFs::builder()
         .dir("/w")
         .file("/w/a.txt", 100)
@@ -482,7 +482,7 @@ fn service_enqueue_rejects_duplicate_scan() {
     let id = add(&app, "/w");
     app.enqueue_scan(&id, ScanScope::Full)
         .expect("first enqueue");
-    // 协调器在入队时就登记 id；hold 让扫描停在读取目录处，重复入队必须被拒绝。
+    // The coordinator registers the id at enqueue time; hold pauses the scan at the directory read, so a duplicate enqueue must be rejected.
     let second = app.enqueue_scan(&id, ScanScope::Full);
     assert!(
         matches!(second, Err(ServiceError::AlreadyScanning(_))),
@@ -715,7 +715,7 @@ fn service_exposes_display_preferences_from_config() {
     assert_eq!(prefs.color, super::ColorMode::Always);
 }
 
-/// 对刷新后的每一行断言 I-1 至 I-4。
+/// Assert I-1 through I-4 for every refreshed row.
 fn assert_snapshot_invariants(rows: &[crate::domain::DirRecord]) {
     use std::collections::HashMap;
 
@@ -829,7 +829,7 @@ fn service_subtree_refresh_keeps_snapshot_invariants() {
     let children = store.children(after.scan_id, 0).expect("root children");
     assert_eq!(children.len(), 2);
 
-    // 子树根失联：引擎返回 RootInaccessible，服务回退全量并如实报告范围。
+    // The subtree root is inaccessible: the engine returns RootInaccessible, and the service falls back to a full scan and reports the scope accurately.
     fs.remove_path(Path::new("/w/a"));
     let fallback = app
         .scan_blocking(&id, subtree, &mut |_| {})

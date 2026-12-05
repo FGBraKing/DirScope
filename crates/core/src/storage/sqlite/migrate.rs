@@ -1,15 +1,15 @@
-//! 数据库版本管理与迁移。
+//! Database version management and migrations.
 
 use rusqlite::{Connection, TransactionBehavior};
 
 use super::schema::{SCHEMA_SQL, SCHEMA_VERSION};
 use crate::storage::StorageError;
 
-/// 每个迁移脚本把数据库从下标对应的版本升到下一个版本。
-/// v1 由 [`SCHEMA_SQL`] 建立，所以这里从第二个版本开始留位。
+/// Each migration script upgrades the database from the version corresponding to its index to the next version.
+/// v1 is created by [`SCHEMA_SQL`], so slots here start from the second version.
 const MIGRATIONS: &[&str] = &[];
 
-/// 打开时执行迁移，返回迁移后的版本。
+/// Run migrations on open and return the post-migration version.
 pub(crate) fn migrate(connection: &mut Connection) -> Result<u32, StorageError> {
     let version: u32 = connection
         .pragma_query_value(None, "user_version", |row| row.get(0))

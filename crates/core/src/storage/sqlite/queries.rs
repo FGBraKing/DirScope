@@ -1,4 +1,4 @@
-//! SqliteStore 的 SQL 实现。所有语句参数化，不拼接用户输入。
+//! SQL implementation for `SqliteStore`. All statements are parameterized; user input is never concatenated.
 
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
@@ -28,7 +28,7 @@ pub(crate) fn commit_full_scan(
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let root = outcome.dirs.first().ok_or(StorageError::NotFound)?;
 
-    // 先查状态并删除最旧的快照，让释放出的页在本事务内就能被新快照复用。
+    // Query the status and delete the oldest snapshot first so the freed pages can be reused by the new snapshot within this transaction.
     let (current, previous): (Option<i64>, Option<i64>) = transaction
         .query_row(
             "SELECT current_scan_id, previous_scan_id FROM watch_state WHERE watch_id = ?1",
@@ -38,7 +38,7 @@ pub(crate) fn commit_full_scan(
         .optional()?
         .unwrap_or((None, None));
     if let Some(old) = previous {
-        // watch_state 仍引用最旧快照，先解除引用再删，否则外键拒绝删除。
+        // watch_state still references the oldest snapshot; clear the reference before deleting, or the foreign key will reject the deletion.
         transaction.execute(
             "UPDATE watch_state SET previous_scan_id = NULL WHERE watch_id = ?1",
             params![watch_id.as_str()],
@@ -104,7 +104,7 @@ pub(crate) fn apply_subtree_refresh(
         .optional()?;
     let (target_id, parent_id) = target.ok_or(StorageError::NotFound)?;
 
-    // 路径前缀删除：区间 [P/, P0) 覆盖 P 之下所有路径。
+    // Path-prefix deletion: the range [P/, P0) covers all paths under P.
     let descendant_lower = format!("{subtree_path}/");
     let descendant_upper = format!("{subtree_path}0");
     transaction.execute(
@@ -125,7 +125,7 @@ pub(crate) fn apply_subtree_refresh(
         .unwrap_or(0);
     insert_dirs_with_base(&transaction, scan_id, &outcome.dirs, base, parent_id)?;
 
-    // 沿祖先链重算合计，并给每个受影响的祖先加 TOTALS_PARTIAL。
+    // Recompute totals along the ancestor chain and add TOTALS_PARTIAL to each affected ancestor.
     if let Some(mut ancestor) = parent_id {
         loop {
             recompute_ancestor(&transaction, scan_id, ancestor)?;
@@ -203,10 +203,10 @@ pub(crate) fn apply_subtree_refresh(
     Ok(current_meta)
 }
 
-/// 替换子树范围内的错误明细，保留子树外的旧明细，返回新的错误总数。
+/// Replace error entries within a subtree, retain old entries outside it, and return the new total error count.
 ///
-/// `scan_errors` 没有子树列，按相对路径前缀判断归属；重编号后再写回，
-/// 避免与保留下来的 `seq` 主键冲突。
+/// `scan_errors` has no subtree column, so ownership is determined by the relative path prefix; renumber before writing back,
+/// to avoid conflicting with the retained `seq` primary keys.
 fn replace_subtree_errors(
     transaction: &Transaction<'_>,
     scan_id: i64,
@@ -355,8 +355,8 @@ fn insert_dirs(
     scan_id: i64,
     dirs: &[DirRecord],
 ) -> Result<(), StorageError> {
-    // 按 path 字典序插入，让 dir_stats_path 索引顺序写。深度优先遍历后发现顺序
-    // 不再接近字典序，百万目录的深树上随机写会明显拉低索引页填充率。
+    // Insert in path lexicographic order so the dir_stats_path index is written sequentially. After a depth-first traversal the discovery order
+    // is no longer close to lexicographic order; random writes on a deep tree with a million directories significantly reduce index page fill factor.
     let mut order: Vec<usize> = (0..dirs.len()).collect();
     order.sort_by_key(|&index| &dirs[index].path);
     let mut remap = vec![0_u64; dirs.len()];
@@ -373,7 +373,7 @@ fn insert_dirs(
             dir
         })
         .collect();
-    // base 是已分配的最大 dir_id；-1 让根从 0 开始，满足不变量 I-3。
+    // base is the largest allocated dir_id; -1 makes the root start at 0, satisfying invariant I-3.
     insert_dirs_with_base(transaction, scan_id, &sorted, -1, None)
 }
 
@@ -394,8 +394,8 @@ fn insert_dirs_with_base(
     )?;
     for (index, dir) in dirs.iter().enumerate() {
         let dir_id = base + index as i64 + 1;
-        // 结果集里的 parent_id 以 0 为基准，插入时必须统一加上偏移量；
-        // 根节点没有结果集父节点，改用快照里原有的父节点。
+        // The parent_id values in the result set are 0-based, so an offset must be added consistently on insert;
+        // the root has no result-set parent, so use the original parent from the snapshot.
         let parent = if index == 0 {
             root_parent.map(|parent| parent as i64)
         } else {

@@ -1,6 +1,6 @@
-//! DirScope 的终端界面层。
+//! DirScope's terminal UI layer.
 //!
-//! 只依赖 `dirscope-core` 的 `service` 与 `domain`，不访问文件系统与数据库。
+//! Depends only on `dirscope-core`'s `service` and `domain`; it does not access the filesystem or database.
 
 #![forbid(unsafe_code)]
 #![deny(clippy::expect_used)]
@@ -33,7 +33,7 @@ use ratatui::backend::CrosstermBackend;
 use crate::app::App;
 use crate::event::{UiEvent, spawn_input_thread, spawn_scan_bridge};
 
-/// 启动界面，进入备用屏幕与原始模式，退出时恢复终端。
+/// Starts the UI, enters the alternate screen and raw mode, and restores the terminal on exit.
 pub fn run(service: AppService, color: bool) -> Result<(), Box<dyn std::error::Error>> {
     let preferences = service.display_preferences();
     let theme = theme::Theme::new(&preferences, color);
@@ -69,7 +69,7 @@ pub fn run(service: AppService, color: bool) -> Result<(), Box<dyn std::error::E
     result
 }
 
-/// 界面启动的两个辅助线程。退出由标志位控制，不依赖通道关闭。
+/// The two helper threads started by the UI. Exit is controlled by flags, not channel closure.
 pub(crate) struct UiThreads {
     tx: Sender<UiEvent>,
     input: std::thread::JoinHandle<()>,
@@ -78,7 +78,7 @@ pub(crate) struct UiThreads {
 }
 
 impl UiThreads {
-    /// 置退出标志并等待两个线程返回。
+    /// Sets the exit flags and waits for both threads to return.
     pub(crate) fn stop(self) {
         self.stop.store(true, Ordering::SeqCst);
         let _ = self.tx.send(UiEvent::Tick);
@@ -87,8 +87,8 @@ impl UiThreads {
     }
 }
 
-/// 启动界面辅助线程，返回控制句柄与主线程要消费的事件通道。
-/// 不碰终端，可在测试中直接调用。
+/// Starts the UI helper threads and returns a control handle and the event channel consumed by the main thread.
+/// Does not touch the terminal, so it can be called directly in tests.
 pub(crate) fn spawn_ui_threads(service: &AppService) -> (UiThreads, Receiver<UiEvent>) {
     let (tx, rx) = mpsc::channel::<UiEvent>();
     let stop = Arc::new(AtomicBool::new(false));
@@ -118,7 +118,7 @@ where
             break;
         };
         app.handle(event);
-        // 合并积压事件，只重绘一次。
+        // Coalesces queued events into a single redraw.
         while let Ok(event) = rx.try_recv() {
             app.handle(event);
         }
@@ -134,16 +134,16 @@ where
     Ok(())
 }
 
-/// 阻断错误屏的按键结果。
+/// Key outcome for the blocking-error screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FatalAction {
-    /// 退出。
+    /// Quit.
     Quit,
-    /// 重置缓存后重试打开。
+    /// Resets the cache and retries opening.
     Recover,
 }
 
-/// 渲染阻断错误屏：说明、建议与按键提示。不构造 App，可由测试直接调用。
+/// Renders the blocking-error screen: description, advice, and key hints. Does not construct an App and can be called directly by tests.
 pub fn render_fatal_frame(frame: &mut ratatui::Frame<'_>, message: &str, recoverable: bool) {
     let hint = if recoverable {
         strings::FATAL_HINT
@@ -160,7 +160,7 @@ pub fn render_fatal_frame(frame: &mut ratatui::Frame<'_>, message: &str, recover
     frame.render_widget(ratatui::widgets::Paragraph::new(text), frame.area());
 }
 
-/// 阻断错误屏的按键映射；不可恢复时 `r` 不触发恢复。
+/// Key mapping for the blocking-error screen; when unrecoverable, `r` does not trigger recovery.
 pub fn fatal_action_for_key(
     key: crossterm::event::KeyEvent,
     recoverable: bool,
@@ -174,7 +174,7 @@ pub fn fatal_action_for_key(
     None
 }
 
-/// 渲染阻断错误屏并等待按键；这一屏只响应恢复与退出。
+/// Renders the blocking-error screen and waits for a key; this screen only responds to recovery and quit.
 pub fn run_fatal_screen(
     message: &str,
     recoverable: bool,
@@ -196,12 +196,12 @@ pub fn run_fatal_screen(
     Ok(action)
 }
 
-/// 供快照测试渲染一帧，不依赖真实终端。
+/// Renders one frame for snapshot tests without a real terminal.
 pub fn render_for_test(frame: &mut ratatui::Frame<'_>, app: &App) {
     render::render(frame, app);
 }
 
-/// 安装 panic hook，保证退出前恢复终端。
+/// Installs a panic hook to restore the terminal before exit.
 pub fn install_panic_hook() {
     let original = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
@@ -319,7 +319,7 @@ mod tests {
 
     #[test]
     fn ui_threads_stop_within_a_second_while_service_is_alive() {
-        // 服务持有扫描事件发送端：旧实现会卡在桥接线程的 recv() 上。
+        // The service holds the scan-event sender: the old implementation would block in the bridge thread's recv().
         let dir = tempfile::tempdir().expect("temp dir");
         let paths = AppPaths::new(
             dir.path().join("config.toml"),

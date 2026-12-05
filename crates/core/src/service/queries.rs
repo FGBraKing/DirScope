@@ -1,4 +1,4 @@
-//! AppService 的查询与维护用例。
+//! Query and maintenance use cases of `AppService`.
 
 use std::time::Duration;
 
@@ -12,7 +12,7 @@ use crate::accounting::overview::{
 use crate::domain::{DisplayStatus, EntryErrorKind, Watch, WatchId, WatchStatus, dir_flags};
 
 impl AppService {
-    /// 构造总览视图模型。
+    /// Build the overview view model.
     pub fn overview(&self, sort: SortKey) -> super::views::OverviewModel {
         let watches = self.watches();
         let snapshots: Vec<_> = watches
@@ -62,7 +62,7 @@ impl AppService {
         let summaries: Vec<WatchSummary<'_>> = watches
             .iter()
             .enumerate()
-            // 失联目录没有可用数据，不能把旧快照的数字带进合计。
+            // Missing watches have no usable data; their old snapshot numbers must not contribute to the aggregate.
             .filter(|(index, _)| views[*index].status.display != DisplayStatus::Missing)
             .map(|(index, watch)| WatchSummary {
                 watch,
@@ -88,7 +88,7 @@ impl AppService {
         }
     }
 
-    /// 读取目录浏览器视图。
+    /// Read the directory browser view.
     pub fn explorer(
         &self,
         id: &WatchId,
@@ -105,7 +105,7 @@ impl AppService {
             .ok_or_else(|| ServiceError::Message("no snapshot for watch".to_owned()))?;
         let mut resolved = path.to_owned();
         let mut found = self.inner_store_dir(current.scan_id, &resolved)?;
-        // 路径不在快照里时退到最近仍然存在的祖先。
+        // When the path is absent from the snapshot, fall back to the nearest ancestor that still exists.
         while found.is_none() {
             resolved = match resolved.rsplit_once('/') {
                 Some((parent, _)) => parent.to_owned(),
@@ -153,7 +153,7 @@ impl AppService {
         })
     }
 
-    /// 分页读取错误明细。
+    /// Read a page of error details.
     pub fn errors(&self, id: &WatchId, offset: u32, limit: u32) -> Result<ErrorPage, ServiceError> {
         let (current, _) = self
             .inner_store_snapshots(id)?
@@ -167,7 +167,7 @@ impl AppService {
         })
     }
 
-    /// 构造报告。
+    /// Build a report.
     pub fn report(&self, id: Option<&WatchId>, depth: u32) -> Result<Report, ServiceError> {
         let watches: Vec<Watch> = match id {
             Some(id) => vec![
@@ -199,13 +199,13 @@ impl AppService {
         })
     }
 
-    /// 对账：删除清单里已经不存在的监控目录的扫描数据。
+    /// Reconcile by deleting scan data for watched directories no longer present in the watchlist.
     pub fn reconcile(&self) -> Result<u64, ServiceError> {
         let ids: Vec<WatchId> = self.watches().into_iter().map(|w| w.id).collect();
         Ok(self.inner_store().delete_scans_not_in(&ids)?)
     }
 
-    /// 重置缓存。先取消并等到在途扫描结束，避免与提交交错。
+    /// Reset the cache. First cancel and wait for in-flight scans to finish to avoid interleaving with commits.
     pub fn reset_cache(&self) -> Result<(), ServiceError> {
         self.cancel_all();
         if !self.wait_for_scans_idle(Duration::from_secs(5)) {
@@ -239,7 +239,7 @@ impl WatchView {
     }
 }
 
-/// 按展示口径取一个目录的合计大小。
+/// Return a directory's total size using the display basis.
 fn basis_size(totals: crate::domain::DirTotals, basis: SizeBasis) -> u64 {
     match basis {
         SizeBasis::Allocated => totals.allocated_size,

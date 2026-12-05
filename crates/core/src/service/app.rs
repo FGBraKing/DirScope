@@ -1,4 +1,4 @@
-//! 应用服务的公开用例。
+//! Public use cases of the application service.
 
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
@@ -23,7 +23,7 @@ use crate::fs::{FsBackend, PathInfo};
 use crate::storage::Store;
 use crate::storage::sqlite::SqliteStore;
 
-/// 应用服务的轻量可克隆句柄。
+/// A lightweight, cloneable handle to the application service.
 #[derive(Clone)]
 pub struct AppService {
     inner: Arc<Inner>,
@@ -31,7 +31,7 @@ pub struct AppService {
 }
 
 impl AppService {
-    /// 打开配置、清单与存储，构造服务。
+    /// Open configuration, watchlist, and storage, then construct the service.
     pub fn open(
         paths: AppPaths,
         overrides: &RunOverrides,
@@ -41,12 +41,12 @@ impl AppService {
         ensure_data_dir(&paths.data_dir)?;
         let database = paths.data_dir.join("dirscope.db");
         let store = Arc::new(SqliteStore::open(&database)?);
-        // 清单加载成功时做启动对账。
+        // Reconcile scan data at startup when the watchlist loads successfully.
         let ids: Vec<WatchId> = watches.iter().map(|w| w.id.clone()).collect();
         let _ = store.delete_scans_not_in(&ids)?;
 
         let fs: Arc<dyn FsBackend> = Arc::new(RealFs);
-        // 清单文件只存用户路径；启动时重新计算规范路径，保证重复与重叠判断一致。
+        // The watchlist stores only user paths; recompute canonical paths at startup so duplicate and overlap checks stay consistent.
         let mut watches = watches;
         for watch in &mut watches {
             if let Ok(canonical) = fs.canonicalize(&watch.path) {
@@ -68,7 +68,7 @@ impl AppService {
         Ok((Self { inner, coordinator }, warnings))
     }
 
-    /// 为测试构造服务，注入替身依赖。
+    /// Construct a service for tests with substitute dependencies.
     #[cfg(any(test, feature = "test-util"))]
     pub fn with_dependencies(
         paths: AppPaths,
@@ -92,7 +92,7 @@ impl AppService {
         Self { inner, coordinator }
     }
 
-    /// 校验用户输入的路径，包括重复与重叠关系。
+    /// Validate a user-supplied path, including duplicate and overlap relationships.
     pub fn check_path(&self, input: &str) -> PathCheck {
         let existing: Vec<(WatchId, std::path::PathBuf)> = self
             .inner
@@ -105,13 +105,13 @@ impl AppService {
         check_input_path(self.inner.fs.as_ref(), input, &existing)
     }
 
-    /// 添加一个监控目录。
+    /// Add a watched directory.
     pub fn add_watch(&self, input: &str) -> Result<Watch, ServiceError> {
         let check = self.check_path(input);
         if !check.exists {
             return Err(WatchlistError::NotFound(check.normalized.display().to_string()).into());
         }
-        // 符号链接作为监控目录时允许添加，但检查它指向的目标是否是目录。
+        // Symlinks are allowed as watched directories, but verify that their target is a directory.
         let target_info = if check.is_symlink {
             check
                 .canonical
@@ -152,7 +152,7 @@ impl AppService {
         Ok(watch)
     }
 
-    /// 移除一个监控目录。
+    /// Remove a watched directory.
     pub fn remove_watch(&self, id: &WatchId, keep_data: bool) -> Result<(), ServiceError> {
         {
             let mut watches = self
@@ -173,7 +173,7 @@ impl AppService {
         Ok(())
     }
 
-    /// 列出全部监控目录，按添加顺序。
+    /// List all watched directories in the order they were added.
     pub fn watches(&self) -> Vec<Watch> {
         self.inner
             .watchlist
@@ -182,7 +182,7 @@ impl AppService {
             .clone()
     }
 
-    /// 读取一个监控目录的详情。
+    /// Read details for a watched directory.
     pub fn watch_details(&self, id: &WatchId) -> Result<WatchDetails, ServiceError> {
         let watches = self
             .inner
@@ -225,7 +225,7 @@ impl AppService {
                 data_from: self.inner.store.snapshots(&watch.id)?.map(|(c, _)| c),
             });
         }
-        // 用户路径可能是符号链接；契约只要求规范路径可读，扫描也走规范路径。
+        // The user path may be a symlink; the contract only requires the canonical path to be readable, and scans use the canonical path.
         let check_path = if watch.canonical_path.as_os_str().is_empty() {
             &watch.path
         } else {
@@ -281,7 +281,7 @@ impl AppService {
         })
     }
 
-    /// 入队一个扫描任务。
+    /// Enqueue a scan task.
     pub fn enqueue_scan(&self, id: &WatchId, scope: ScanScope) -> Result<(), ServiceError> {
         let exists = self
             .inner
@@ -296,7 +296,7 @@ impl AppService {
         self.coordinator.enqueue(id.clone(), scope)
     }
 
-    /// 入队所有监控目录的全量扫描，返回成功入队的 id。
+    /// Enqueue full scans for all watched directories and return the ids that were successfully enqueued.
     pub fn enqueue_all(&self) -> Vec<WatchId> {
         let ids: Vec<WatchId> = self
             .inner
@@ -315,27 +315,27 @@ impl AppService {
         queued
     }
 
-    /// 取消一个扫描任务。
+    /// Cancel a scan task.
     pub fn cancel(&self, id: &WatchId) -> bool {
         self.coordinator.cancel(id)
     }
 
-    /// 取消全部扫描任务。
+    /// Cancel all scan tasks.
     pub fn cancel_all(&self) {
         self.coordinator.cancel_all();
     }
 
-    /// 当前活跃或排队的扫描及其进度。
+    /// Currently active or queued scans and their progress.
     pub fn active_scans(&self) -> Vec<(WatchId, Option<ProgressSnapshot>)> {
         self.coordinator.active_scans()
     }
 
-    /// 订阅扫描事件。
+    /// Subscribe to scan events.
     pub fn subscribe(&self) -> std::sync::mpsc::Receiver<ScanEvent> {
         self.coordinator.subscribe()
     }
 
-    /// 在调用线程上同步执行扫描。
+    /// Run a scan synchronously on the calling thread.
     pub fn scan_blocking(
         &self,
         id: &WatchId,
@@ -348,12 +348,12 @@ impl AppService {
             .perform_scan(id, &scope, &cancel, &|snapshot| cell.borrow_mut()(snapshot))
     }
 
-    /// 等待队列与在途扫描结束，最多等 `timeout`。
+    /// Wait for queued and in-flight scans to finish, up to `timeout`.
     pub(super) fn wait_for_scans_idle(&self, timeout: Duration) -> bool {
         self.coordinator.wait_for_idle(timeout)
     }
 
-    /// 等待扫描线程结束，最多等 `timeout`。
+    /// Wait for the scan thread to finish, up to `timeout`.
     pub fn shutdown(&self, timeout: Duration) -> bool {
         self.inner
             .stopping
@@ -432,12 +432,12 @@ impl AppService {
 }
 
 impl AppService {
-    /// 当前生效的展示偏好，由启动时加载的配置派生。
+    /// The active display preferences, derived from the configuration loaded at startup.
     pub fn display_preferences(&self) -> DisplayPreferences {
         DisplayPreferences::from_config(&self.inner.config)
     }
 
-    /// 供界面显示使用的当前时间，由注入的 Clock 提供。
+    /// The current time for UI display, provided by the injected Clock.
     pub fn now_for_ui(&self) -> Timestamp {
         self.inner.clock.now()
     }

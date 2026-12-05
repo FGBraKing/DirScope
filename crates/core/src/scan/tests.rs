@@ -1,5 +1,5 @@
-//! 扫描引擎的组件测试。
-// 固定装置失败时直接 panic 能定位到具体用例，这里允许 unwrap/expect。
+//! Component tests for the scan engine.
+// Panicking directly when fixtures fail identifies the specific case, so unwrap/expect are allowed here.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use std::io;
@@ -220,7 +220,7 @@ fn scan_hidden_included_and_excluded() {
     let excluded = run(fs.clone(), "/w", ScanScope::Full, excluded_policy);
     assert_eq!(excluded.dirs[0].own.direct_files, 1);
 
-    // 默认策略与产品默认值一致：隐藏文件计入。
+    // The default policy matches the product default: hidden files are counted.
     let included = run(fs, "/w", ScanScope::Full, ScanPolicy::default());
     assert_eq!(included.dirs[0].own.direct_files, 2);
 }
@@ -443,7 +443,7 @@ fn scan_subtree_uses_relative_prefix() {
         .file("/w/a/b/f", 42)
         .file("/w/outside", 99)
         .build();
-    // 服务层传入的是监控根；子树前缀由 `scope.path` 提供。
+    // The service layer passes the monitored root; the subtree prefix is provided by `scope.path`.
     let outcome = run(
         fs,
         "/w",
@@ -538,7 +538,7 @@ fn scan_cancel_mid_dir() {
         .dir("/w")
         .dir("/w/a")
         .file("/w/a/f", 100)
-        .hold(1) // 第一次 read_dir（根目录）阻塞
+        .hold(1) // First read_dir (root directory) blocks
         .build();
     let observer = fs.clone();
     let token = CancelToken::new();
@@ -556,7 +556,7 @@ fn scan_cancel_mid_dir() {
         )
     });
 
-    // 用 held_count 对齐：确认工作线程已进入阻塞点。
+    // Use `held_count` to synchronize: confirm the worker has reached the blocking point.
     let deadline = Instant::now() + Duration::from_secs(2);
     while observer.held_count() == 0 && Instant::now() < deadline {
         thread::sleep(Duration::from_millis(1));
@@ -571,12 +571,12 @@ fn scan_cancel_mid_dir() {
     assert!(matches!(result, Err(ScanFatalError::Cancelled)));
 }
 
-/// 阶段计时探针，默认跳过。设置 `PROBE_TREE=<真实目录>` 后用 release 构建运行：
-/// `PROBE_TREE=<树> cargo test -p dirscope-core --release --lib probe_phase_timing -- --nocapture --test-threads=1`
+/// Phase timing probe, skipped by default. After setting `PROBE_TREE=<real-directory>`, run it with a release build:
+/// `PROBE_TREE=<tree> cargo test -p dirscope-core --release --lib probe_phase_timing -- --nocapture --test-threads=1`
 ///
-/// 把一次扫描拆成遍历、聚合、组装记录三段。聚合与组装单独重放一遍来计时，
-/// 遍历取差值。提交不在引擎里，用 `scripts/bench/perf.sh` 的整次 `scan` 减去这里的外层耗时。
-/// 第一次运行是预热，不计入结论。
+/// Split one scan into three phases: traversal, aggregation, and record assembly. Replay aggregation and record assembly separately for timing,
+/// and derive traversal by subtraction. Commits are outside the engine; subtract this outer duration from the full `scan` in `scripts/bench/perf.sh`.
+/// The first run is a warm-up and is excluded from conclusions.
 #[test]
 fn probe_phase_timing() {
     use std::time::Instant;
@@ -647,7 +647,7 @@ fn probe_phase_timing() {
         let build = build_started.elapsed();
         std::hint::black_box(&rebuilt);
 
-        // 内存构成（RV-39）：遍历刚结束时进程的常驻内存，与结果里记录、字符串各占多少对照。
+        // Memory composition (RV-39): resident memory of the process immediately after traversal, compared with the space used by records and strings in the result.
         let record_bytes =
             std::mem::size_of::<crate::domain::DirRecord>() * outcome.dirs.capacity();
         let string_bytes: usize = outcome
@@ -676,10 +676,10 @@ fn probe_phase_timing() {
     }
 }
 
-// ---- 并行遍历（实验，5-1）----
+// ---- Parallel traversal (experimental, 5-1) ----
 
-/// 一棵混合形态的树：宽窄不一的目录、嵌套、隐藏文件、被排除的条目、
-/// 无权访问的目录、硬链接、稀疏文件与符号链接。
+/// A tree with mixed shapes: directories of varying width, nesting, hidden files, excluded entries,
+/// inaccessible directories, hardlinks, sparse files, and symlinks.
 fn mixed_tree() -> MemFs {
     let mut builder = MemFs::builder().dir("/w");
     for group in 0..8u64 {
@@ -708,7 +708,7 @@ fn mixed_tree() -> MemFs {
     builder.build()
 }
 
-/// 去掉随线程调度变化的部分（节点顺序、编号），保留全部统计，便于比较两条遍历路径。
+/// Remove parts that vary with thread scheduling (node order and numbering) while keeping all statistics, to make the two traversal paths comparable.
 #[derive(Debug, PartialEq, Eq)]
 struct Normalized {
     dirs: Vec<(
@@ -778,7 +778,7 @@ fn parallel_walk_matches_serial_walk() {
     ));
     assert_eq!(serial.dirs.len(), 369, "8 × (40 + 5 + 1) + root");
 
-    // 多跑几轮：线程调度每次不同，结果必须每次都一样。
+    // Run several rounds: thread scheduling differs each time, so the result must be the same every time.
     for jobs in [2, 3, 8] {
         for _ in 0..5 {
             let fs = Arc::new(mixed_tree());
@@ -812,7 +812,7 @@ fn parallel_walk_keeps_parents_before_children() {
             &|_| {},
         )
         .expect("scan should finish");
-    // 第 0 个节点是根；每个节点的父节点下标都小于自己，聚合与落库依赖这一点。
+    // Node 0 is the root; every node's parent index is smaller than its own, which aggregation and persistence rely on.
     assert_eq!(outcome.dirs[0].path, "");
     for (index, record) in outcome.dirs.iter().enumerate() {
         if let Some(parent) = record.parent_id {
@@ -823,7 +823,7 @@ fn parallel_walk_keeps_parents_before_children() {
             );
         }
     }
-    // 子节点深度等于父节点深度加一。
+    // A child's depth equals its parent's depth plus one.
     for record in &outcome.dirs {
         if let Some(parent) = record.parent_id {
             assert_eq!(record.depth, outcome.dirs[parent as usize].depth + 1);
@@ -854,14 +854,14 @@ fn parallel_cancel_during_scan_returns_cancelled() {
     for dir in 0..64 {
         builder = builder.dir(&format!("/w/d{dir}"));
     }
-    // 第一次 read_dir（根目录）阻塞，其余目录由另外三个线程处理。
+    // The first `read_dir` (root directory) blocks; the other directories are handled by the other three threads.
     let fs = builder.hold(1).build();
     let observer = fs.clone();
     let token = CancelToken::new();
     let worker_token = token.clone();
 
-    // 用通道而不是 join：工作线程如果卡在"等待其他线程交还目录"上，
-    // join 会永远等下去，测试表现为挂起而不是失败。这里 5 秒内必须拿到结果。
+    // Use a channel instead of join: if a worker gets stuck "waiting for other threads to return directories",
+    // join would wait forever and the test would hang instead of failing. A result must arrive within 5 seconds here.
     let (sender, receiver) = std::sync::mpsc::channel();
     let handle = thread::spawn(move || {
         let engine = ScanEngine::new(Arc::new(fs), ScanPolicy::default()).with_jobs(4);

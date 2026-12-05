@@ -1,8 +1,8 @@
-//! 内存文件系统：测试替身，只在 `test-util` feature 下导出。
+//! In-memory filesystem: test double, exported only under the `test-util` feature.
 //!
-//! 目录树在构造时一次性确定，读取时按路径查找直接子项。
-//! 支持三类故障注入：`fail_after` 让第 n 次读目录失败，
-//! `remove_before_scan` 模拟扫描开始前目录消失，`hold` 让第 n 次读目录阻塞。
+//! The directory tree is fixed at construction; reads look up direct children by path.
+//! Supports three kinds of fault injection: `fail_after` makes the n-th directory read fail,
+//! `remove_before_scan` simulates a directory disappearing before the scan starts, and `hold` makes the n-th directory read block.
 
 use std::collections::{BTreeMap, HashMap};
 use std::io;
@@ -29,7 +29,7 @@ struct Node {
     denied: bool,
 }
 
-/// 一块可被测试放行的屏障。
+/// A barrier that tests can release.
 #[derive(Debug, Default)]
 struct Gate {
     released: Mutex<bool>,
@@ -63,31 +63,31 @@ struct Inner {
     active_holds: AtomicUsize,
 }
 
-/// 内存文件系统。通过 [`MemFs::builder`] 构造。
+/// In-memory filesystem. Construct with [`MemFs::builder`].
 #[derive(Clone, Debug)]
 pub struct MemFs {
     inner: Arc<Mutex<Inner>>,
 }
 
 impl MemFs {
-    /// 新建一个 builder。
+    /// Creates a new builder.
     pub fn builder() -> MemFsBuilder {
         MemFsBuilder::default()
     }
 
-    /// 放行 `hold` 注入的阻塞读取。
+    /// Releases a blocked read injected by `hold`.
     pub fn release(&self) {
         let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         inner.gate.release();
     }
 
-    /// 返回当前被 `hold` 阻塞的读取次数，供测试对齐时机。
+    /// Returns the number of reads currently blocked by `hold`, so tests can align timing.
     pub fn held_count(&self) -> usize {
         let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         inner.active_holds.load(Ordering::SeqCst)
     }
 
-    /// 测试时移除一个路径，模拟监控目录失联。
+    /// Removes a path during tests to simulate a watched directory becoming unavailable.
     pub fn remove_path(&self, path: &Path) {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         inner.nodes.remove(path);
@@ -137,8 +137,8 @@ impl FsBackend for MemFs {
         &self,
         dir: &Path,
     ) -> Result<Box<dyn Iterator<Item = Result<EntryStat, EntryError>> + Send>, EntryError> {
-        // 只有序号恰好等于 hold_at 的这一次读取会等待；其余调用不受影响。
-        // 屏障必须在锁外等待，否则会阻塞其他读取与 release。
+        // Only the read whose sequence number equals hold_at waits; other calls are unaffected.
+        // The barrier must be waited on outside the lock, or it would block other reads and release.
         let (should_wait, gate) = {
             let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             let call = inner.read_calls.fetch_add(1, Ordering::SeqCst) + 1;
@@ -225,7 +225,7 @@ impl FsBackend for MemFs {
     }
 }
 
-/// [`MemFs`] 的构造器。
+/// Builder for [`MemFs`].
 #[derive(Debug, Default)]
 pub struct MemFsBuilder {
     inner: Inner,
@@ -276,7 +276,7 @@ impl MemFsBuilder {
         }
     }
 
-    /// 添加一个常规文件，块数按 4096 字节向上取整。
+    /// Adds a regular file, with the block count rounded up to 4096-byte units.
     pub fn file(mut self, path: &str, size: u64) -> Self {
         let blocks = size.div_ceil(DEFAULT_BLOCK_SIZE) * (DEFAULT_BLOCK_SIZE / BLOCK_BYTES);
         let inode = self.next_inode();
@@ -296,7 +296,7 @@ impl MemFsBuilder {
         self
     }
 
-    /// 添加一个目录。
+    /// Adds a directory.
     pub fn dir(mut self, path: &str) -> Self {
         self.insert(
             path,
@@ -314,7 +314,7 @@ impl MemFsBuilder {
         self
     }
 
-    /// 添加一个符号链接，逻辑大小等于目标路径的长度。
+    /// Adds a symbolic link, with logical size equal to the length of the target path.
     pub fn symlink(mut self, path: &str, target: &str) -> Self {
         let inode = self.next_inode();
         self.insert(
@@ -333,7 +333,7 @@ impl MemFsBuilder {
         self
     }
 
-    /// 添加两个共享 inode 的文件，模拟硬链接。
+    /// Adds two files sharing an inode to simulate hard links.
     pub fn hardlink(mut self, a: &str, b: &str, size: u64) -> Self {
         let inode = self.next_inode();
         let blocks = size.div_ceil(DEFAULT_BLOCK_SIZE) * (DEFAULT_BLOCK_SIZE / BLOCK_BYTES);
@@ -355,7 +355,7 @@ impl MemFsBuilder {
         self
     }
 
-    /// 添加一个稀疏文件：`size` 是逻辑大小，`allocated_bytes` 是实际分配字节数。
+    /// Adds a sparse file: `size` is the logical size and `allocated_bytes` is the actual allocated byte count.
     pub fn sparse(mut self, path: &str, size: u64, allocated_bytes: u64) -> Self {
         let inode = self.next_inode();
         self.insert(
@@ -374,7 +374,7 @@ impl MemFsBuilder {
         self
     }
 
-    /// 添加一个读取时返回权限错误的目录。
+    /// Adds a directory that returns a permission error when read.
     pub fn denied(mut self, path: &str) -> Self {
         self.insert(
             path,
@@ -392,7 +392,7 @@ impl MemFsBuilder {
         self
     }
 
-    /// 添加一个位于不同设备上的目录。
+    /// Adds a directory on a different device.
     pub fn mount(mut self, path: &str, dev: DeviceId) -> Self {
         self.insert(
             path,
@@ -410,25 +410,25 @@ impl MemFsBuilder {
         self
     }
 
-    /// 让第 `n` 次读目录返回权限错误。
+    /// Makes the `n`-th directory read return a permission error.
     pub fn fail_after(mut self, n: u64) -> Self {
         self.inner.fail_after = Some(n);
         self
     }
 
-    /// 让指定路径在扫描开始前消失。
+    /// Makes a specified path disappear before the scan starts.
     pub fn remove_before_scan(mut self, path: &str) -> Self {
         self.inner.removed.push(Self::normalize(path));
         self
     }
 
-    /// 让第 `n` 次读目录阻塞，直到调用 [`MemFs::release`]。
+    /// Makes the `n`-th directory read block until [`MemFs::release`] is called.
     pub fn hold(mut self, n: u64) -> Self {
         self.inner.hold_at = Some(n);
         self
     }
 
-    /// 构造 [`MemFs`]。
+    /// Constructs [`MemFs`].
     pub fn build(mut self) -> MemFs {
         for path in self.inner.nodes.keys() {
             if let Some(parent) = path.parent() {

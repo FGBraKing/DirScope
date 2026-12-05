@@ -1,6 +1,6 @@
-//! DirScope 命令行入口。
+//! DirScope command-line entry point.
 
-/// 向标准输出写一行；下游提前关闭管道时静默退出，不触发 panic。
+/// Writes one line to stdout; exits silently if the downstream pipe closes early, without triggering a panic.
 macro_rules! safe_println {
     ($($arg:tt)*) => {{
         use std::io::Write as _;
@@ -100,7 +100,7 @@ enum Command {
 
 fn main() {
     let cli = Cli::parse();
-    // 界面模式由 crossterm 把 Ctrl-C 当按键处理；接管 SIGINT 会让它失去默认退出行为。
+    // In UI mode, crossterm handles Ctrl-C as a key press; taking over SIGINT would lose its default quit behavior.
     if cli.command.is_some() {
         signal::install();
     }
@@ -108,7 +108,7 @@ fn main() {
     std::process::exit(code);
 }
 
-/// 打开失败的原因：退出码、展示文案，以及是否提供缓存恢复入口。
+/// Reason for an open failure: exit code, display text, and whether a cache-recovery entry point is available.
 struct OpenFailure {
     code: i32,
     message: String,

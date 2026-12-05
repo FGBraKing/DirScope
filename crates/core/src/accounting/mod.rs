@@ -1,6 +1,6 @@
-//! 存储计量：纯逻辑，无 I/O、无全局状态。
+//! Storage accounting: pure logic with no I/O or global state.
 //!
-//! 输入是扫描期间的条目与目录节点，输出是统计、标记与视图模型可用的合计。
+//! Inputs are entries and directory nodes collected during scanning; outputs are statistics, markers, and totals ready for the view model.
 
 pub(crate) mod aggregate;
 pub(crate) mod classify;
