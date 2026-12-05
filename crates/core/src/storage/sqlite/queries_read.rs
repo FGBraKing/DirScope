@@ -3,7 +3,8 @@
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::domain::{
-    DirOwn, DirRecord, DirTotals, ErrorEntry, ScanState, SnapshotMeta, Timestamp, WatchId,
+    DirOwn, DirRecord, DirTotals, EntryErrorKind, ErrorEntry, ScanState, SnapshotMeta, Timestamp,
+    WatchId,
 };
 
 use super::super::{StorageError, WatchStatusRecord};
@@ -250,6 +251,20 @@ pub(crate) fn errors(
             kind: error_kind_from_str(&kind),
             message: row.get(2)?,
         })
+    })?;
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(StorageError::from)
+}
+
+pub(crate) fn error_counts(
+    connection: &Connection,
+    scan_id: i64,
+) -> Result<Vec<(EntryErrorKind, u32)>, StorageError> {
+    let mut statement = connection
+        .prepare("SELECT kind, COUNT(*) FROM scan_errors WHERE scan_id = ?1 GROUP BY kind")?;
+    let rows = statement.query_map(params![scan_id], |row| {
+        let kind: String = row.get(0)?;
+        Ok((error_kind_from_str(&kind), row.get(1)?))
     })?;
     rows.collect::<Result<Vec<_>, _>>()
         .map_err(StorageError::from)

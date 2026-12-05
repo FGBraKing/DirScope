@@ -399,6 +399,13 @@ impl AppService {
         Ok(self.inner.store.errors(scan_id, offset, limit)?)
     }
 
+    pub(super) fn inner_store_error_counts(
+        &self,
+        scan_id: i64,
+    ) -> Result<Vec<(crate::domain::EntryErrorKind, u32)>, ServiceError> {
+        Ok(self.inner.store.error_counts(scan_id)?)
+    }
+
     pub(super) fn inner_store_dirs_up_to_depth(
         &self,
         scan_id: i64,

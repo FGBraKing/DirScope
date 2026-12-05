@@ -162,14 +162,7 @@ impl AppService {
             .inner_store_snapshots(id)?
             .ok_or_else(|| ServiceError::Message("no snapshot for watch".to_owned()))?;
         let entries = self.inner_store_errors(current.scan_id, offset, limit)?;
-        let mut by_kind: Vec<(EntryErrorKind, u32)> = Vec::new();
-        for entry in &entries {
-            if let Some((_, count)) = by_kind.iter_mut().find(|(kind, _)| kind == &entry.kind) {
-                *count += 1;
-            } else {
-                by_kind.push((entry.kind, 1));
-            }
-        }
+        let by_kind: Vec<(EntryErrorKind, u32)> = self.inner_store_error_counts(current.scan_id)?;
         Ok(ErrorPage {
             entries,
             total: current.errors_total,

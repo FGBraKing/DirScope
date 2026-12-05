@@ -11,7 +11,9 @@ use super::app::AppService;
 use super::views::SortKey;
 use super::{AppPaths, FixedClock, ServiceError};
 use crate::config::app_config::AppConfig;
-use crate::domain::{ScanFatalError, ScanScope, ScanState, Timestamp, WatchId};
+use crate::domain::{
+    EntryErrorKind, ErrorListBuilder, ScanFatalError, ScanScope, ScanState, Timestamp, WatchId,
+};
 use crate::fs::mem::MemFs;
 use crate::storage::Store;
 use crate::storage::sqlite::SqliteStore;
@@ -215,6 +217,41 @@ fn service_failed_scan_records_attempt_at_injected_time() {
         Some(now),
         "failed attempt must use the injected clock"
     );
+}
+
+#[test]
+fn service_error_kind_counts_cover_the_whole_snapshot() {
+    let (app, store, _dir) =
+        service_with_store(MemFs::builder().dir("/w").build(), AppConfig::default());
+    let id = add(&app, "/w");
+    let mut builder = ErrorListBuilder::default();
+    for index in 0..25 {
+        let kind = if index < 15 {
+            EntryErrorKind::PermissionDenied
+        } else {
+            EntryErrorKind::Io
+        };
+        builder.push_at(&format!("/w/{index}"), kind, "denied");
+    }
+    let mut outcome = outcome_at(Timestamp::UNIX_EPOCH);
+    outcome.errors = builder.into_list();
+    store.commit_full_scan(&id, &outcome).expect("seed");
+
+    let page = app.errors(&id, 0, 10).expect("first page");
+    assert_eq!(page.entries.len(), 10);
+    assert_eq!(page.total, 25);
+    let counted: u32 = page.by_kind.iter().map(|(_, count)| *count).sum();
+    assert_eq!(
+        counted, 25,
+        "kind counts must cover the whole snapshot, not just this page"
+    );
+    let io = page
+        .by_kind
+        .iter()
+        .find(|(kind, _)| *kind == EntryErrorKind::Io)
+        .map(|(_, count)| *count)
+        .unwrap_or(0);
+    assert_eq!(io, 10, "a second-page-only category must be counted");
 }
 
 #[test]

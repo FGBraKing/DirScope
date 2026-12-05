@@ -7,7 +7,7 @@ pub(crate) mod sqlite;
 mod tests;
 
 use crate::domain::{
-    DirRecord, ErrorEntry, ScanOutcome, ScanState, SnapshotMeta, Timestamp, WatchId,
+    DirRecord, EntryErrorKind, ErrorEntry, ScanOutcome, ScanState, SnapshotMeta, Timestamp, WatchId,
 };
 
 /// `watch_state` 表一行的直接映射。
@@ -110,6 +110,9 @@ pub trait Store: Send + Sync {
         offset: u32,
         limit: u32,
     ) -> Result<Vec<ErrorEntry>, StorageError>;
+
+    /// 按类别统计整份快照的错误，不受分页影响。
+    fn error_counts(&self, scan_id: i64) -> Result<Vec<(EntryErrorKind, u32)>, StorageError>;
 
     /// 读取深度不超过 `max_depth` 的目录行。
     fn directories_up_to_depth(

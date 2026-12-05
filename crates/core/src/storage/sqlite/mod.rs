@@ -12,8 +12,8 @@ use std::sync::Mutex;
 use rusqlite::Connection;
 
 use super::{
-    DirRecord, ErrorEntry, ScanOutcome, ScanState, SnapshotMeta, StorageError, Store, Timestamp,
-    WatchId, WatchStatusRecord,
+    DirRecord, EntryErrorKind, ErrorEntry, ScanOutcome, ScanState, SnapshotMeta, StorageError,
+    Store, Timestamp, WatchId, WatchStatusRecord,
 };
 use crate::domain::Clock;
 
@@ -160,6 +160,11 @@ impl Store for SqliteStore {
     ) -> Result<Vec<ErrorEntry>, StorageError> {
         let read = self.read.lock().unwrap_or_else(|e| e.into_inner());
         queries_read::errors(&read, scan_id, offset, limit)
+    }
+
+    fn error_counts(&self, scan_id: i64) -> Result<Vec<(EntryErrorKind, u32)>, StorageError> {
+        let read = self.read.lock().unwrap_or_else(|e| e.into_inner());
+        queries_read::error_counts(&read, scan_id)
     }
 
     fn directories_up_to_depth(
