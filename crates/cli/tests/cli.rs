@@ -163,6 +163,29 @@ fn invalid_config_exits_two() {
 }
 
 #[test]
+#[cfg(unix)]
+fn scan_failure_reports_reason_and_real_state() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (dir, config, data) = setup();
+    let target = dir.path().join("locked");
+    std::fs::create_dir(&target).expect("target dir");
+    let added = run(&["add", target.to_str().expect("utf8")], &config, &data);
+    assert_eq!(added.status.code(), Some(0));
+
+    std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o000)).expect("lock");
+    let output = run(&["scan", "--all", "--json"], &config, &data);
+    std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755)).expect("unlock");
+
+    assert_eq!(output.status.code(), Some(3));
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout).expect("json");
+    let result = &json["data"]["results"][0];
+    assert_eq!(result["state"], "failed");
+    let reason = result["reason"].as_str().expect("failure reason");
+    assert!(!reason.is_empty());
+}
+
+#[test]
 fn recover_cache_does_not_touch_newer_schema() {
     let (_dir, config, data) = setup();
     let db = data.join("dirscope.db");

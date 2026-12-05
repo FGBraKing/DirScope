@@ -238,6 +238,8 @@ struct ScanResult {
     logical_size: u64,
     error_count: u32,
     duration_ms: u64,
+    /// 失败原因；成功扫描为 null。
+    reason: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -305,18 +307,22 @@ fn scan(paths: &[PathBuf], all: bool, ctx: &Context) -> i32 {
                 if show_progress {
                     eprintln!();
                 }
-                if summary.status == dirscope_core::domain::ScanState::Incomplete {
+                let display = if summary.status == dirscope_core::domain::ScanState::Incomplete {
                     incomplete += 1;
-                }
+                    dirscope_core::domain::DisplayStatus::Incomplete
+                } else {
+                    dirscope_core::domain::DisplayStatus::Complete
+                };
                 results.push(ScanResult {
                     id: watch.id.to_string(),
                     path: watch.path.display().to_string(),
-                    state: state_label(dirscope_core::domain::DisplayStatus::Complete),
+                    state: state_label(display),
                     scope: "full".to_owned(),
                     allocated_size: summary.totals.allocated_size,
                     logical_size: summary.totals.logical_size,
                     error_count: summary.errors_total,
                     duration_ms: summary.duration.as_millis() as u64,
+                    reason: None,
                 });
             }
             Err(error) => {
@@ -334,8 +340,8 @@ fn scan(paths: &[PathBuf], all: bool, ctx: &Context) -> i32 {
                     logical_size: 0,
                     error_count: 0,
                     duration_ms: 0,
+                    reason: Some(error.to_string()),
                 });
-                let _ = error;
             }
         }
     }
@@ -348,9 +354,14 @@ fn scan(paths: &[PathBuf], all: bool, ctx: &Context) -> i32 {
         output::json::print(&output::json::success("scan", &data, Vec::new()));
     } else {
         for result in &data.results {
+            let reason = result
+                .reason
+                .as_ref()
+                .map(|text| format!("  reason: {text}"))
+                .unwrap_or_default();
             println!(
-                "{}  {}  {}  errors: {}",
-                result.path, result.state, result.allocated_size, result.error_count
+                "{}  {}  {}  errors: {}{}",
+                result.path, result.state, result.allocated_size, result.error_count, reason
             );
         }
     }
