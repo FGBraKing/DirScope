@@ -85,6 +85,12 @@ impl MemFs {
         let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         inner.active_holds.load(Ordering::SeqCst)
     }
+
+    /// 测试时移除一个路径，模拟监控目录失联。
+    pub fn remove_path(&self, path: &Path) {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        inner.nodes.remove(path);
+    }
 }
 
 impl FsBackend for MemFs {

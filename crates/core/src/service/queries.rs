@@ -60,6 +60,8 @@ impl AppService {
         let summaries: Vec<WatchSummary<'_>> = watches
             .iter()
             .enumerate()
+            // 失联目录没有可用数据，不能把旧快照的数字带进合计。
+            .filter(|(index, _)| views[*index].status.display != DisplayStatus::Missing)
             .map(|(index, watch)| WatchSummary {
                 watch,
                 snapshot: snapshots[index].as_ref().map(|(c, _)| c),

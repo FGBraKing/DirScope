@@ -101,6 +101,42 @@ fn service_scan_blocking_commits_snapshot() {
 }
 
 #[test]
+fn service_missing_watch_is_excluded_from_overview_totals() {
+    let fs = MemFs::builder()
+        .dir("/a")
+        .file("/a/f", 100)
+        .dir("/b")
+        .file("/b/g", 200)
+        .build();
+    let (app, _dir) = service(fs.clone());
+    let a = add(&app, "/a");
+    let b = add(&app, "/b");
+    app.scan_blocking(&a, ScanScope::Full, &mut |_| {})
+        .expect("scan a");
+    app.scan_blocking(&b, ScanScope::Full, &mut |_| {})
+        .expect("scan b");
+    let before = app.overview(SortKey::default()).aggregate.totals;
+    assert_eq!(before.map(|t| t.logical_size), Some(300));
+
+    fs.remove_path(std::path::Path::new("/b"));
+    let after = app.overview(SortKey::default());
+    let missing = after
+        .watches
+        .iter()
+        .find(|view| view.watch.id == b)
+        .expect("watch b");
+    assert_eq!(
+        missing.status.display,
+        crate::domain::DisplayStatus::Missing
+    );
+    assert_eq!(
+        after.aggregate.totals.map(|t| t.logical_size),
+        Some(100),
+        "a missing watch must not contribute to the aggregate"
+    );
+}
+
+#[test]
 fn service_root_read_failure_keeps_previous_snapshot() {
     // 第一次读目录成功；第二次（根目录读取）注入权限错误，模拟事后失去读权限。
     let fs = MemFs::builder()
