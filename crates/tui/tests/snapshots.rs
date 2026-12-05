@@ -551,6 +551,68 @@ fn overview_shows_status_total_estimate_errors_and_overlap() {
 }
 
 #[test]
+fn missing_watch_keeps_last_snapshot_number_with_historical_label() {
+    let dir = tempfile::tempdir().expect("config dir");
+    let fs = MemFs::builder().dir("/w").file("/w/a.txt", 100).build();
+    let svc = service_with_fs(dir.path(), fs.clone(), "");
+    let id = svc.add_watch("/w").expect("add watch");
+    svc.scan_blocking(&id.id, ScanScope::Full, &mut |_| {})
+        .expect("scan");
+    fs.remove_path(std::path::Path::new("/w"));
+    let mut app = app(svc, (100, 24));
+    app.refresh_overview();
+    let mut term = terminal(100, 24);
+    let text = render_text(&mut term, &app);
+    assert!(text.contains(strings::MISSING), "{text}");
+    assert!(text.contains("last snapshot"), "{text}");
+    assert!(
+        text.contains("files: 1"),
+        "last snapshot number is kept: {text}"
+    );
+}
+
+#[test]
+fn explorer_marks_partial_refresh_totals() {
+    let (_dir, svc, _id, _finished) = scanned_service("");
+    let mut app = into_explorer(app(svc, (100, 24)));
+    if let Some(view) = app.explorer_cache.get_mut("") {
+        view.dir.flags |= dirscope_core::domain::dir_flags::TOTALS_PARTIAL;
+    } else {
+        panic!("root view missing");
+    }
+    let mut term = terminal(120, 24);
+    let text = render_text(&mut term, &app);
+    assert!(text.contains("includes partial refresh"), "{text}");
+}
+
+#[test]
+fn explorer_distinguishes_empty_and_inaccessible_children() {
+    let dir = tempfile::tempdir().expect("config dir");
+    let fs = MemFs::builder()
+        .dir("/w")
+        .dir("/w/empty")
+        .dir("/w/denied")
+        .file("/w/denied/f.txt", 10)
+        .build();
+    let svc = service_with_fs(dir.path(), fs, "");
+    let id = svc.add_watch("/w").expect("add watch");
+    svc.scan_blocking(&id.id, ScanScope::Full, &mut |_| {})
+        .expect("scan");
+    let mut app = into_explorer(app(svc, (100, 24)));
+    let view = app.explorer_cache.get_mut("").expect("root view");
+    for child in &mut view.children {
+        if child.record.name == "denied" {
+            child.record.flags |= dirscope_core::domain::dir_flags::INACCESSIBLE;
+            child.record.totals.subtree_errors = 1;
+        }
+    }
+    let mut term = terminal(120, 24);
+    let text = render_text(&mut term, &app);
+    assert!(text.contains("empty"), "{text}");
+    assert!(text.contains("no access"), "{text}");
+}
+
+#[test]
 fn long_paths_are_truncated_with_ellipsis() {
     let config = tempfile::tempdir().expect("config dir");
     let long_name = "x".repeat(90);

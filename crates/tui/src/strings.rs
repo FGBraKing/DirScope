@@ -53,6 +53,14 @@ pub const QUEUED: &str = "queued";
 pub const COMPLETE: &str = "complete";
 /// 路径不可访问提示。
 pub const MISSING: &str = "path unavailable";
+/// 失联目录行里数字的历史值提示。
+pub const LAST_SNAPSHOT: &str = "last snapshot";
+/// 合计含局部刷新数据的提示。
+pub const PARTIAL_HINT: &str = "includes partial refresh";
+/// 空目录提示。
+pub const EMPTY_DIR: &str = "empty";
+/// 无权访问的目录提示。
+pub const NO_ACCESS: &str = "no access";
 /// 陈旧提示。
 pub const STALE: &str = "stale";
 /// 不完整提示。

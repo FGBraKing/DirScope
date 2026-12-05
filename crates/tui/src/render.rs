@@ -138,6 +138,12 @@ fn render_overview(frame: &mut Frame<'_>, area: Rect, app: &App, prefs: DisplayP
                 } else {
                     ""
                 };
+                // 失联目录保留的是最后一份快照，避免把历史数字读成当前占用。
+                let historical = if view.status.display == DisplayStatus::Missing {
+                    strings::LAST_SNAPSHOT
+                } else {
+                    ""
+                };
                 let overlap = if view.covered_by.is_empty() {
                     ""
                 } else {
@@ -150,10 +156,11 @@ fn render_overview(frame: &mut Frame<'_>, area: Rect, app: &App, prefs: DisplayP
                 };
                 let line = fit(
                     &format!(
-                        "{:<name_width$}  {:>size_width$}{}  {}{}{}  {} {}  {} {}{}",
+                        "{:<name_width$}  {:>size_width$}{}{}  {}{}{}  {} {}  {} {}{}",
                         fit(&name, name_width),
                         size,
                         estimate,
+                        historical,
                         status_label(view.status.display),
                         warning,
                         overlap,
@@ -226,20 +233,21 @@ fn render_explorer(frame: &mut Frame<'_>, area: Rect, app: &App, prefs: DisplayP
         .style(app.theme.style(Role::Title)),
         head1,
     );
-    let estimate = if view.dir.totals.total_files > 0
-        && view.dir.flags & dirscope_core::domain::dir_flags::TOTALS_PARTIAL != 0
-    {
+    let partial = view.dir.flags & dirscope_core::domain::dir_flags::TOTALS_PARTIAL != 0;
+    let estimate = if view.dir.totals.total_files > 0 && partial {
         strings::ESTIMATED
     } else {
         ""
     };
+    let partial_hint = if partial { strings::PARTIAL_HINT } else { "" };
     frame.render_widget(
         Paragraph::new(fit(
             &format!(
-                "{} {}{}  {} {}",
+                "{} {}{}{}  {} {}",
                 strings::LABEL_TOTAL,
                 format_size(view.dir.totals.allocated_size, prefs),
                 estimate,
+                partial_hint,
                 strings::LABEL_LOGICAL,
                 format_size(view.dir.totals.logical_size, prefs)
             ),
@@ -297,11 +305,20 @@ fn render_explorer(frame: &mut Frame<'_>, area: Rect, app: &App, prefs: DisplayP
                 } else {
                     ""
                 };
-                let warning = if child.record.flags & dirscope_core::domain::dir_flags::INACCESSIBLE
-                    != 0
-                    || child.record.totals.subtree_errors > 0
-                {
+                let inaccessible =
+                    child.record.flags & dirscope_core::domain::dir_flags::INACCESSIBLE != 0;
+                let warning = if inaccessible || child.record.totals.subtree_errors > 0 {
                     strings::WARNING
+                } else {
+                    ""
+                };
+                // FR-E-08：空目录与无权访问分开显示，二者不再共用同一个错误计数。
+                let kind = if inaccessible {
+                    strings::NO_ACCESS
+                } else if child.record.totals.total_files == 0
+                    && child.record.totals.total_dirs == 1
+                {
+                    strings::EMPTY_DIR
                 } else {
                     ""
                 };
@@ -316,12 +333,13 @@ fn render_explorer(frame: &mut Frame<'_>, area: Rect, app: &App, prefs: DisplayP
                 };
                 let line = fit(
                     &format!(
-                        "{:<name_width$}  {:>size_width$}{}  {} {}{}{}",
+                        "{:<name_width$}  {:>size_width$}{}  {} {}{} {}{}",
                         fit(&child.record.name, name_width),
                         format_size(child.record.totals.allocated_size, prefs),
                         estimate,
                         strings::LABEL_FILES,
                         child.record.totals.total_files,
+                        kind,
                         warning,
                         errors,
                     ),
