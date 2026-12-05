@@ -185,10 +185,10 @@ pub fn run_fatal_screen(
     let mut terminal = Terminal::new(CrosstermBackend::new(output))?;
     let action = loop {
         terminal.draw(|frame| render_fatal_frame(frame, message, recoverable))?;
-        if let crossterm::event::Event::Key(key) = crossterm::event::read()? {
-            if let Some(action) = fatal_action_for_key(key, recoverable) {
-                break action;
-            }
+        if let crossterm::event::Event::Key(key) = crossterm::event::read()?
+            && let Some(action) = fatal_action_for_key(key, recoverable)
+        {
+            break action;
         }
     };
     disable_raw_mode()?;
