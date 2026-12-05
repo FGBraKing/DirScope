@@ -142,6 +142,43 @@ fn service_scan_blocking_commits_snapshot() {
 }
 
 #[test]
+fn service_file_lock_rejects_a_second_scan() {
+    let fs = MemFs::builder().dir("/w").file("/w/a", 1).hold(1).build();
+    let (app, dir) = service(fs.clone());
+    let id = add(&app, "/w");
+
+    let first_app = app.clone();
+    let first_id = id.clone();
+    let first = std::thread::spawn(move || {
+        first_app.scan_blocking(&first_id, ScanScope::Full, &mut |_| {})
+    });
+    for _ in 0..100 {
+        if fs.held_count() > 0 {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(fs.held_count(), 1, "first scan must hold the lock");
+
+    let second = app.scan_blocking(&id, ScanScope::Full, &mut |_| {});
+    assert!(
+        matches!(second, Err(ServiceError::AlreadyScanning(_))),
+        "second scan must be rejected, got {second:?}"
+    );
+    assert!(
+        dir.path()
+            .join("locks")
+            .join(format!("{}.lock", id))
+            .exists()
+    );
+
+    fs.release();
+    first.join().expect("first thread").expect("first scan");
+    app.scan_blocking(&id, ScanScope::Full, &mut |_| {})
+        .expect("lock must be released after the scan");
+}
+
+#[test]
 fn service_stale_status_uses_configured_threshold() {
     let now = Timestamp::from_nanoseconds(1_800_000_000_000_000_000).expect("timestamp");
     let older = Timestamp::from_nanoseconds(now.as_nanoseconds() - 31 * 60 * 1_000_000_000)

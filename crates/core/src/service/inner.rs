@@ -76,6 +76,21 @@ impl Inner {
         cancel: &CancelTokenHandle,
         emit: &dyn Fn(ProgressSnapshot),
     ) -> Result<CommitSummary, ServiceError> {
+        // 每个监控目录一个文件锁：界面与命令行共用这个入口，跨进程也互斥。
+        let lock_path = self
+            .paths
+            .data_dir
+            .join("locks")
+            .join(format!("{}.lock", watch_id.as_str()));
+        if let Some(parent) = lock_path.parent() {
+            std::fs::create_dir_all(parent).map_err(crate::storage::StorageError::from)?;
+        }
+        let lock_file =
+            std::fs::File::create(&lock_path).map_err(crate::storage::StorageError::from)?;
+        lock_file
+            .try_lock()
+            .map_err(|_| ServiceError::AlreadyScanning(watch_id.clone()))?;
+
         let started = Instant::now();
         let started_at = self.clock.now();
         let policy = self.policy_for(watch_id)?;
