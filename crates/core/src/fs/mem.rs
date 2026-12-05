@@ -4,7 +4,7 @@
 //! 支持三类故障注入：`fail_after` 让第 n 次读目录失败，
 //! `remove_before_scan` 模拟扫描开始前目录消失，`hold` 让第 n 次读目录阻塞。
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -54,6 +54,7 @@ impl Gate {
 #[derive(Debug, Default)]
 struct Inner {
     nodes: BTreeMap<PathBuf, Node>,
+    children: HashMap<PathBuf, Vec<PathBuf>>,
     read_calls: AtomicU64,
     fail_after: Option<u64>,
     removed: Vec<PathBuf>,
@@ -90,6 +91,11 @@ impl MemFs {
     pub fn remove_path(&self, path: &Path) {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         inner.nodes.remove(path);
+        if let Some(parent) = path.parent()
+            && let Some(children) = inner.children.get_mut(parent)
+        {
+            children.retain(|candidate| candidate != path);
+        }
     }
 }
 
@@ -177,11 +183,13 @@ impl FsBackend for MemFs {
                 format!("permission denied: {}", dir.display()),
             )),
             Some(_) => {
-                let children: Vec<EntryStat> = inner
-                    .nodes
-                    .values()
-                    .filter(|candidate| candidate.path.parent() == Some(dir))
-                    .map(|candidate| EntryStat {
+                let paths = inner.children.get(dir).cloned().unwrap_or_default();
+                let mut children = Vec::with_capacity(paths.len());
+                for path in paths {
+                    let Some(candidate) = inner.nodes.get(&path) else {
+                        continue;
+                    };
+                    children.push(EntryStat {
                         name: candidate
                             .path
                             .file_name()
@@ -193,8 +201,8 @@ impl FsBackend for MemFs {
                         nlink: candidate.nlink,
                         inode: candidate.inode,
                         dev: candidate.dev,
-                    })
-                    .collect();
+                    });
+                }
                 Ok(Box::new(children.into_iter().map(Ok)))
             }
         }
@@ -421,7 +429,16 @@ impl MemFsBuilder {
     }
 
     /// 构造 [`MemFs`]。
-    pub fn build(self) -> MemFs {
+    pub fn build(mut self) -> MemFs {
+        for path in self.inner.nodes.keys() {
+            if let Some(parent) = path.parent() {
+                self.inner
+                    .children
+                    .entry(parent.to_path_buf())
+                    .or_default()
+                    .push(path.clone());
+            }
+        }
         MemFs {
             inner: Arc::new(Mutex::new(self.inner)),
         }

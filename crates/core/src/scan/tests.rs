@@ -213,14 +213,15 @@ fn scan_hidden_included_and_excluded() {
         .file("/w/visible", 20)
         .build();
 
-    let excluded = run(fs.clone(), "/w", ScanScope::Full, ScanPolicy::default());
-    assert_eq!(excluded.dirs[0].own.direct_files, 1);
-
-    let policy = ScanPolicy {
-        include_hidden: true,
+    let excluded_policy = ScanPolicy {
+        include_hidden: false,
         ..ScanPolicy::default()
     };
-    let included = run(fs, "/w", ScanScope::Full, policy);
+    let excluded = run(fs.clone(), "/w", ScanScope::Full, excluded_policy);
+    assert_eq!(excluded.dirs[0].own.direct_files, 1);
+
+    // 默认策略与产品默认值一致：隐藏文件计入。
+    let included = run(fs, "/w", ScanScope::Full, ScanPolicy::default());
     assert_eq!(included.dirs[0].own.direct_files, 2);
 }
 

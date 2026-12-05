@@ -40,7 +40,7 @@ impl Default for ScanPolicy {
     fn default() -> Self {
         Self {
             jobs: 1,
-            include_hidden: false,
+            include_hidden: true,
             same_filesystem: true,
             dedupe_hardlinks: true,
             count_dir_overhead: false,
