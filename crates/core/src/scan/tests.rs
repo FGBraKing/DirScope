@@ -647,6 +647,26 @@ fn probe_phase_timing() {
         let build = build_started.elapsed();
         std::hint::black_box(&rebuilt);
 
+        // 内存构成（RV-39）：遍历刚结束时进程的常驻内存，与结果里记录、字符串各占多少对照。
+        let record_bytes =
+            std::mem::size_of::<crate::domain::DirRecord>() * outcome.dirs.capacity();
+        let string_bytes: usize = outcome
+            .dirs
+            .iter()
+            .map(|record| record.name.capacity() + record.path.capacity())
+            .sum();
+        let rss_kib = std::process::Command::new("ps")
+            .args(["-o", "rss=", "-p", &std::process::id().to_string()])
+            .output()
+            .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned())
+            .unwrap_or_default();
+        println!(
+            "  memory after walk: rss={}KiB records={}KiB strings={}KiB (record size {} bytes)",
+            rss_kib,
+            record_bytes / 1024,
+            string_bytes / 1024,
+            std::mem::size_of::<crate::domain::DirRecord>()
+        );
         let walk = total.saturating_sub(aggregate + build);
         println!(
             "run {run}: dirs={} entries={} total={total:?} walk≈{walk:?} aggregate={aggregate:?} build≈{build:?}",
