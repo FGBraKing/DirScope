@@ -355,8 +355,26 @@ fn insert_dirs(
     scan_id: i64,
     dirs: &[DirRecord],
 ) -> Result<(), StorageError> {
+    // 按 path 字典序插入，让 dir_stats_path 索引顺序写。深度优先遍历后发现顺序
+    // 不再接近字典序，百万目录的深树上随机写会明显拉低索引页填充率。
+    let mut order: Vec<usize> = (0..dirs.len()).collect();
+    order.sort_by_key(|&index| &dirs[index].path);
+    let mut remap = vec![0_u64; dirs.len()];
+    for (new, &old) in order.iter().enumerate() {
+        remap[old] = new as u64;
+    }
+    let sorted: Vec<DirRecord> = order
+        .iter()
+        .map(|&old| {
+            let mut dir = dirs[old].clone();
+            if let Some(parent) = dir.parent_id {
+                dir.parent_id = Some(remap[parent as usize]);
+            }
+            dir
+        })
+        .collect();
     // base 是已分配的最大 dir_id；-1 让根从 0 开始，满足不变量 I-3。
-    insert_dirs_with_base(transaction, scan_id, dirs, -1, None)
+    insert_dirs_with_base(transaction, scan_id, &sorted, -1, None)
 }
 
 fn insert_dirs_with_base(

@@ -167,6 +167,97 @@ fn storage_commit_keeps_database_at_two_snapshots() {
     );
 }
 
+fn deep_tree_outcome(dfs: bool) -> ScanOutcome {
+    struct Raw {
+        path: String,
+        parent: Option<usize>,
+        depth: u32,
+    }
+    let mut raws = vec![Raw {
+        path: String::new(),
+        parent: None,
+        depth: 0,
+    }];
+    let mut frontier = vec![0_usize];
+    for depth in 1..=7 {
+        let mut next = Vec::new();
+        for &parent in &frontier {
+            for index in 0..4 {
+                let path = if raws[parent].path.is_empty() {
+                    format!("d{index}")
+                } else {
+                    format!("{}/d{index}", raws[parent].path)
+                };
+                next.push(raws.len());
+                raws.push(Raw {
+                    path,
+                    parent: Some(parent),
+                    depth,
+                });
+            }
+        }
+        frontier = next;
+    }
+
+    fn walk(raws: &[Raw], index: usize, out: &mut Vec<usize>) {
+        out.push(index);
+        for child in 0..raws.len() {
+            if raws[child].parent == Some(index) {
+                walk(raws, child, out);
+            }
+        }
+    }
+    let mut order = Vec::new();
+    if dfs {
+        walk(&raws, 0, &mut order);
+    } else {
+        order.extend(0..raws.len());
+    }
+    let mut remap = vec![0_u64; raws.len()];
+    for (new, &old) in order.iter().enumerate() {
+        remap[old] = new as u64;
+    }
+
+    let template = outcome(1, ScanState::Complete);
+    let root = template.dirs[0].clone();
+    let mut dirs = Vec::new();
+    for (new, &old) in order.iter().enumerate() {
+        let raw = &raws[old];
+        let mut dir = root.clone();
+        dir.dir_id = new as u64;
+        dir.parent_id = raw.parent.map(|parent| remap[parent]);
+        dir.path = raw.path.clone();
+        dir.name = raw.path.rsplit('/').next().unwrap_or("").to_owned();
+        dir.depth = raw.depth;
+        dirs.push(dir);
+    }
+    ScanOutcome { dirs, ..template }
+}
+
+#[test]
+fn storage_deep_tree_size_is_independent_of_traversal_order() {
+    fn measure(snapshot: &ScanOutcome) -> u64 {
+        let dir = tempfile::tempdir().unwrap();
+        let store = store(&dir);
+        store.commit_full_scan(&WatchId::new(), snapshot).unwrap();
+        let connection = rusqlite::Connection::open(dir.path().join("dirscope.db")).unwrap();
+        connection
+            .execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+            .unwrap();
+        drop(connection);
+        std::fs::metadata(dir.path().join("dirscope.db"))
+            .unwrap()
+            .len()
+    }
+    let breadth_first = measure(&deep_tree_outcome(false));
+    let depth_first = measure(&deep_tree_outcome(true));
+    eprintln!("deep tree sizes: bfs={breadth_first}, dfs={depth_first}");
+    assert!(
+        depth_first <= breadth_first * 11 / 10,
+        "depth-first insertion must not bloat the database: bfs={breadth_first}, dfs={depth_first}"
+    );
+}
+
 #[test]
 fn storage_record_attempt() {
     let dir = tempfile::tempdir().unwrap();
