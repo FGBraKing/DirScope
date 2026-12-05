@@ -489,12 +489,15 @@ impl App {
         let Some((watch, path)) = self.explorer.clone() else {
             return;
         };
-        let scope = if path.is_empty() {
-            dirscope_core::domain::ScanScope::Full
-        } else {
-            dirscope_core::domain::ScanScope::Subtree { path }
-        };
-        let _ = self.service.enqueue_scan(&watch, scope);
+        let _ = self
+            .service
+            .enqueue_scan(&watch, Self::refresh_scope(&path));
+    }
+
+    /// 5-0a 止血：子树刷新会写坏快照，浏览器里的 `r` 暂时一律走全量扫描。
+    /// 根治见 plans/2026-12-05-remediation-plan.md 的 5-0d。
+    fn refresh_scope(_path: &str) -> dirscope_core::domain::ScanScope {
+        dirscope_core::domain::ScanScope::Full
     }
 
     fn reload_explorer(&mut self) {
@@ -537,3 +540,15 @@ impl App {
 }
 
 use crossterm::event::KeyCode;
+
+#[cfg(test)]
+mod tests {
+    use super::App;
+    use dirscope_core::domain::ScanScope;
+
+    #[test]
+    fn explorer_refresh_is_full_scan_until_subtree_refresh_is_fixed() {
+        assert_eq!(App::refresh_scope(""), ScanScope::Full);
+        assert_eq!(App::refresh_scope("a/x"), ScanScope::Full);
+    }
+}
