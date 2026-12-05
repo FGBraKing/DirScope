@@ -160,6 +160,20 @@ pub fn render_fatal_frame(frame: &mut ratatui::Frame<'_>, message: &str, recover
     frame.render_widget(ratatui::widgets::Paragraph::new(text), frame.area());
 }
 
+/// 阻断错误屏的按键映射；不可恢复时 `r` 不触发恢复。
+pub fn fatal_action_for_key(
+    key: crossterm::event::KeyEvent,
+    recoverable: bool,
+) -> Option<FatalAction> {
+    if key.code == crossterm::event::KeyCode::Char('r') && recoverable {
+        return Some(FatalAction::Recover);
+    }
+    if keys::is_quit(&key) || key.code == crossterm::event::KeyCode::Esc {
+        return Some(FatalAction::Quit);
+    }
+    None
+}
+
 /// 渲染阻断错误屏并等待按键；这一屏只响应恢复与退出。
 pub fn run_fatal_screen(
     message: &str,
@@ -172,11 +186,8 @@ pub fn run_fatal_screen(
     let action = loop {
         terminal.draw(|frame| render_fatal_frame(frame, message, recoverable))?;
         if let crossterm::event::Event::Key(key) = crossterm::event::read()? {
-            if key.code == crossterm::event::KeyCode::Char('r') && recoverable {
-                break FatalAction::Recover;
-            }
-            if keys::is_quit(&key) || key.code == crossterm::event::KeyCode::Esc {
-                break FatalAction::Quit;
+            if let Some(action) = fatal_action_for_key(key, recoverable) {
+                break action;
             }
         }
     };
@@ -248,6 +259,61 @@ mod tests {
         assert!(
             !text.contains("r reset cache"),
             "hint must be hidden: {text}"
+        );
+    }
+
+    #[test]
+    fn fatal_screen_shows_each_startup_failure_category() {
+        use ratatui::backend::TestBackend;
+        for (message, recoverable) in [
+            ("invalid config: bad key", false),
+            ("watchlist is unreadable", false),
+            ("database is corrupt", true),
+            ("database schema is too new", false),
+        ] {
+            let mut terminal = Terminal::new(TestBackend::new(120, 12)).expect("terminal");
+            terminal
+                .draw(|frame| render_fatal_frame(frame, message, recoverable))
+                .expect("draw");
+            let text: String = terminal
+                .backend()
+                .buffer()
+                .content()
+                .iter()
+                .map(|cell| cell.symbol())
+                .collect();
+            assert!(text.contains(message), "missing failure detail: {text}");
+            assert!(
+                text.contains(strings::FATAL_ADVICE),
+                "missing advice: {text}"
+            );
+            assert_eq!(
+                text.contains("r reset cache"),
+                recoverable,
+                "recovery hint must follow recoverable: {text}"
+            );
+        }
+    }
+
+    #[test]
+    fn fatal_key_recovers_only_when_allowed() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        let r = KeyEvent::new(KeyCode::Char('r'), KeyModifiers::empty());
+        assert_eq!(fatal_action_for_key(r, true), Some(FatalAction::Recover));
+        assert_eq!(fatal_action_for_key(r, false), None);
+        let quit = KeyEvent::new(KeyCode::Char('q'), KeyModifiers::empty());
+        assert_eq!(fatal_action_for_key(quit, true), Some(FatalAction::Quit));
+        let other = KeyEvent::new(KeyCode::Char('x'), KeyModifiers::empty());
+        assert_eq!(fatal_action_for_key(other, true), None);
+    }
+
+    #[test]
+    fn panic_hook_installs_and_preserves_unwinding() {
+        install_panic_hook();
+        let result = std::panic::catch_unwind(|| panic!("hook test"));
+        assert!(
+            result.is_err(),
+            "panic must still unwind after hook installation"
         );
     }
 

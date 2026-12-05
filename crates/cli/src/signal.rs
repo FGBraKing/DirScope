@@ -6,8 +6,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 static INTERRUPTED: AtomicBool = AtomicBool::new(false);
 
-extern "C" fn on_sigint(_: i32) {
+/// 置中断标志；信号处理器只做这一次原子写。
+pub(crate) fn flag_interrupted() {
     INTERRUPTED.store(true, Ordering::SeqCst);
+}
+
+extern "C" fn on_sigint(_: i32) {
+    flag_interrupted();
 }
 
 unsafe extern "C" {
@@ -34,5 +39,26 @@ pub fn exit_if_interrupted() {
     if interrupted() {
         tracing::warn!("interrupted by SIGINT");
         std::process::exit(crate::exit::INTERRUPTED);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sigint_flag_is_set_and_read() {
+        // 标志是进程级的，这里只验证置位后对安全点可见，不假设初始状态。
+        flag_interrupted();
+        assert!(
+            interrupted(),
+            "handler must set the flag visible to the safe point"
+        );
+        INTERRUPTED.store(false, Ordering::SeqCst);
+    }
+
+    #[test]
+    fn interrupted_exit_code_is_130() {
+        assert_eq!(crate::exit::INTERRUPTED, 130);
     }
 }
