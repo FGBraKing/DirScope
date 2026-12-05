@@ -10,5 +10,6 @@
 | 2026-12-05-concurrency-semicold-b.txt | 13.8 | 半冷 B 组，并行先读 |
 | 2026-12-05-deep-trees.txt | 13.6、13.7 | deep1m 的扫描、`list`、库体积、`du`；遍历顺序的对照（手工运行） |
 | 2026-12-05-serial-baseline.txt | 13.2、13.3、13.5、13.9 | 串行实现的基线（`perf.sh`）、库体积与 `list`、`report` 的内存、阶段计时、内存构成（后三项为手工运行） |
+| 2026-12-05-default-jobs-baseline.txt | 14 | 默认线程数与串行的七形态基线，每棵树预热一次后交替测 3 轮（`perf.sh`，`JOBS` 开关） |
 
 文件里的 `maxrss` 是进程峰值常驻内存，`real` 是真实时间（秒）。

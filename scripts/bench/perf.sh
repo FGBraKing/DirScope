@@ -5,6 +5,7 @@
 # 每棵树一个独立的工作目录（配置、清单、数据库都在里面），互不串扰。
 # 先做一次不计入的预热，再与 du 交替测 RUNS 轮（默认 3），报告各轮与中位数。
 # 二进制默认取仓库的 target/release/dirscope，DIRSCOPE=<绝对路径> 可覆盖。
+# 默认不传 --jobs，用配置解析出的线程数；JOBS=<数字> 可固定线程数（串行对照用 JOBS=1）。
 
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
@@ -12,6 +13,14 @@ TREES=${1:?tree root required}
 WORK=${2:?work directory required}
 shift 2
 [ $# -gt 0 ] || set -- wide100k tree1m dirs200k hl50k
+
+scan_args=(scan --all)
+[ -z "${JOBS:-}" ] || scan_args+=(--jobs "$JOBS")
+
+# 条目数可预先算好，避免 `find | wc -l` 在几十万条目的树上长时间占用沙箱文件通道。
+entry_count() {
+  if [ -n "${ENTRIES:-}" ]; then echo "$ENTRIES"; else find "$1" | wc -l | tr -d ' '; fi
+}
 
 file_size() {
   stat -f %z "$1" 2>/dev/null || stat -c %s "$1"
@@ -29,13 +38,13 @@ for tree in "$@"; do
   out=$home/out
   mkdir -p "$out"
   {
-    echo "=== $tree ==="
-    echo "entries: $(find "$root" | wc -l | tr -d ' ')"
-    bench_measure "warmup           " "$out/warmup.txt" "$BIN" --config "$home/config.toml" --data-dir "$home/data" scan --all
+    echo "=== $tree (jobs=${JOBS:-default}) ==="
+    echo "entries: $(entry_count "$root")"
+    bench_measure "warmup           " "$out/warmup.txt" "$BIN" --config "$home/config.toml" --data-dir "$home/data" "${scan_args[@]}"
     scans=""
     dus=""
     for i in $(seq 1 "$RUNS"); do
-      bench_measure "scan#$i           " "$out/scan-$i.txt" "$BIN" --config "$home/config.toml" --data-dir "$home/data" scan --all
+      bench_measure "scan#$i           " "$out/scan-$i.txt" "$BIN" --config "$home/config.toml" --data-dir "$home/data" "${scan_args[@]}"
       scans="$scans $MEASURED"
       bench_measure "du#$i             " "$out/du-$i.txt" "$DU" -sk "$root"
       dus="$dus $MEASURED"
