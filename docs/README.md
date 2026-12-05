@@ -67,4 +67,4 @@
 
 ## 状态
 
-Phase 1 与 Phase 2 已完成并确认。Phase 3 的草案已写完，等待评审：architecture.md、design/、decision/0005 至 0011。评审通过之后进入 Phase 4，按 development/ 的规范执行。
+Phase 1 至 Phase 4 已完成并确认（Phase 4 于 2026-12-05 通过 MVP 评审）。当前在 Phase 5 的 5-0 稳定化阶段：5-0a 至 5-0d 已关闭，5-0e 测试与文档对齐中，5-0f 的 Linux 门禁已通过、真实目录验收留到 5-3。执行状态见 [plans/2026-12-05-remediation-plan.md](./plans/2026-12-05-remediation-plan.md) 第 4.8 节。
