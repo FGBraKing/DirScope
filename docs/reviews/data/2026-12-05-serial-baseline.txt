@@ -1,0 +1,55 @@
+### perf.sh, serial implementation on dev (87bf23c), RUNS=3
+=== dirs200k ===
+entries: 401001
+warmup            real=5.71s maxrss=103MiB
+scan#1            real=6.32s maxrss=105MiB
+du#1              real=5.20s maxrss=1MiB
+scan#2            real=5.84s maxrss=110MiB
+du#2              real=5.35s maxrss=1MiB
+scan#3            real=6.04s maxrss=110MiB
+du#3              real=5.42s maxrss=1MiB
+median scan 6.04s   median du 5.35s   ratio 1.13
+db 53MiB
+list              real=0.22s maxrss=7MiB
+report --depth 1  real=0.10s maxrss=7MiB
+report (full)     real=0.10s maxrss=7MiB
+=== deep262k ===
+entries: 393215
+warmup            real=7.76s maxrss=191MiB
+scan#1            real=8.13s maxrss=194MiB
+du#1              real=7.48s maxrss=1MiB
+scan#2            real=8.05s maxrss=200MiB
+du#2              real=8.40s maxrss=1MiB
+scan#3            real=9.20s maxrss=199MiB
+du#3              real=7.87s maxrss=1MiB
+median scan 8.13s   median du 7.87s   ratio 1.03
+db 91MiB
+list              real=0.34s maxrss=7MiB
+report --depth 1  real=0.14s maxrss=7MiB
+report (full)     real=0.15s maxrss=7MiB
+
+### dirs200k: library size over five scans, list and report (manual run, b1ad2d3)
+scan#1   7.65 real 0.67 user 5.59 sys  108036096 maximum resident set size  db=26537984 bytes
+scan#2   6.84 real 0.71 user 5.93 sys  110493696 maximum resident set size  db=53886976 bytes
+scan#3   6.94 real 0.93 user 5.90 sys  115474432 maximum resident set size  db=54751232 bytes
+scan#4   6.93 real 0.93 user 5.89 sys  115458048 maximum resident set size  db=54751232 bytes
+scan#5   7.01 real 0.94 user 5.92 sys  115507200 maximum resident set size  db=54751232 bytes
+list     0.10 real 0.07 user 0.01 sys  7700480 maximum resident set size
+report --depth 1  0.11 real 0.08 user 0.02 sys  7979008 maximum resident set size
+report (no depth) 0.25 real 0.08 user 0.04 sys  7946240 maximum resident set size
+report --depth 1 --json  0.11 real 0.09 user 0.02 sys  8290304 maximum resident set size
+
+### phase timing and memory composition (probe_phase_timing, 1ebcb9a / 87bf23c)
+mix100k, PROBE_RUNS=3 (run 0 is the warmup)
+run 1: total=168.394166ms walk≈168.383666ms aggregate=3.625µs build≈6.875µs
+run 2: total=162.097708ms walk≈162.087292ms aggregate=3.75µs build≈6.666µs
+run 3: total=165.924708ms walk≈165.913875ms aggregate=3.75µs build≈7.083µs
+dirs200k
+run 1: total=6.520405792s walk≈6.515506917s aggregate=1.34825ms build≈3.550625ms
+run 2: total=6.544785208s walk≈6.539799166ms aggregate=1.319667ms build≈3.666375ms
+run 3: total=6.179856084s walk≈6.174771584ms aggregate=1.389417ms build≈3.695083ms
+deep262k
+run 1: total=8.88235025s walk≈8.875848459s aggregate=1.854958ms build≈4.646833ms
+run 2: total=8.022472542s walk≈8.016123249ms aggregate=1.784584ms build≈4.564709ms
+run 3: total=8.113282625s walk≈8.1066495s aggregate=1.970833ms build≈4.662292ms
+memory after walk (dirs200k, three runs): rss=131968/133536/133536KiB records=40828KiB strings=3916KiB (DirRecord 208 bytes)

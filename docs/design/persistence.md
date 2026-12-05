@@ -104,7 +104,7 @@ CREATE TABLE watch_state (
 - **直属部分单独存列**，而不是只存合计。子树刷新后重算祖先时，需要"自身直属值加子目录合计之和"，有了这两组列，一条 `UPDATE` 就能完成（不变量 I-1 的直接体现）。
 - **时间**是固定格式的 RFC 3339 UTC 文本（9 位小数），字典序等于时间序。
 - **`path` 存相对路径**，并且建索引。子树刷新要按路径前缀删除，浏览时要按路径定位。
-- **`meta`** 只有一行有意义：`schema_version`。
+- **`meta`** 在 schema v1 里没有读写方；版本判断用 SQLite 的 `user_version` 而非这张表，建表是为后续扩展留位（见 [ADR-0007](../decision/0007-persistence-engine.md)）。
 
 ## 3. 存储接口
 
@@ -204,12 +204,12 @@ COMMIT
 | 操作 | 内容 |
 |---|---|
 | `delete_watch_data` | 一个事务里删除该监控目录的全部 `scans` 与 `watch_state`，明细级联删除 |
-| `delete_scans_not_in` | 启动对账：删除清单里已经没有的监控目录的扫描数据，返回删除的份数 |
+| `delete_scans_not_in` | 启动对账：删除清单里已经没有的监控目录的扫描数据，返回删除的监控目录数（不是扫描份数） |
 | `reset` | 清空全部业务表，然后 `VACUUM` |
 
 ## 5. 保留策略
 
-每个监控目录最多两份：当前快照与上一份快照。清理发生在提交新快照的同一个事务里（4.1 的最后一步）。将来扩展到更多份时，只需要改 `commit_full_scan` 里的清理逻辑。
+每个监控目录最多两份：当前快照与上一份快照。清理发生在提交新快照的同一个事务里，且**先解除 `watch_state.previous_scan_id` 引用并删除最旧快照，再插入新快照**：反过来做会让释放的页来不及复用，库文件涨到三份快照的页数。将来扩展到更多份时，只需要改 `commit_full_scan` 里的清理逻辑。
 
 ## 6. 模块划分
 
@@ -220,7 +220,7 @@ COMMIT
 | `sqlite/schema.rs` | 建表语句 |
 | `sqlite/migrate.rs` | 版本管理与迁移 |
 | `sqlite/queries.rs` | 写操作的 SQL：提交、子树刷新、祖先重算 |
-| `sqlite/queries_read.rs` | 读操作的 SQL：快照、状态、目录行、错误明细 |
+| `sqlite/queries_read.rs` | 读操作的 SQL：快照、状态、目录行、错误明细、按类别统计整份快照的错误数 |
 | `sqlite/queries_maintenance.rs` | 维护操作的 SQL：尝试记录、删除、对账、重置 |
 
 ## 7. 迁移

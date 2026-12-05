@@ -1,29 +1,40 @@
-//! 界面事件与输入线程。
+//! UI events and input threads.
 
-use std::sync::mpsc::{Receiver, Sender};
-use std::time::Duration;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
+use std::time::{Duration, Instant};
 
 use dirscope_core::service::ScanEvent;
 
-/// 界面事件。主线程是唯一消费者。
+/// UI events. The main thread is the only consumer.
 pub enum UiEvent {
-    /// 按键。
+    /// Key press.
     Key(crossterm::event::KeyEvent),
-    /// 粘贴文本。
+    /// Pasted text.
     Paste(String),
-    /// 终端尺寸变化。
+    /// Terminal resize.
     Resize(u16, u16),
-    /// 每秒一次的时钟事件。
+    /// Clock event emitted once per second.
     Tick,
-    /// 扫描事件。
+    /// Scan event.
     Scan(ScanEvent),
 }
 
-/// 启动输入线程，把按键、粘贴与尺寸变化送进通道；空闲时每秒发一次 Tick。
-pub fn spawn_input_thread(tx: Sender<UiEvent>) -> std::thread::JoinHandle<()> {
+/// Spawns the input thread, sending key presses, pastes, and resizes to the channel; emits a Tick every second while idle.
+///
+/// Exits within 200 ms at the latest after `stop` is set, without relying on channel closure.
+pub fn spawn_input_thread(
+    tx: Sender<UiEvent>,
+    stop: Arc<AtomicBool>,
+) -> std::thread::JoinHandle<()> {
     std::thread::spawn(move || {
+        let mut last_tick = Instant::now();
         loop {
-            match crossterm::event::poll(Duration::from_secs(1)) {
+            if stop.load(Ordering::SeqCst) {
+                break;
+            }
+            match crossterm::event::poll(Duration::from_millis(200)) {
                 Ok(true) => match crossterm::event::read() {
                     Ok(crossterm::event::Event::Key(key)) => {
                         if tx.send(UiEvent::Key(key)).is_err() {
@@ -44,9 +55,12 @@ pub fn spawn_input_thread(tx: Sender<UiEvent>) -> std::thread::JoinHandle<()> {
                     Err(_) => break,
                 },
                 Ok(false) => {
-                    if tx.send(UiEvent::Tick).is_err() {
+                    if last_tick.elapsed() >= Duration::from_secs(1)
+                        && tx.send(UiEvent::Tick).is_err()
+                    {
                         break;
                     }
+                    last_tick = Instant::now();
                 }
                 Err(_) => break,
             }
@@ -54,16 +68,58 @@ pub fn spawn_input_thread(tx: Sender<UiEvent>) -> std::thread::JoinHandle<()> {
     })
 }
 
-/// 把扫描事件桥接到界面事件通道。
+/// Bridges scan events to the UI event channel.
+///
+/// Exits immediately once `stop` is set. It cannot wait for `rx` to close: the sender is held by the service,
+/// which releases it only after the UI thread exits.
 pub fn spawn_scan_bridge(
     rx: Receiver<ScanEvent>,
     tx: Sender<UiEvent>,
+    stop: Arc<AtomicBool>,
 ) -> std::thread::JoinHandle<()> {
     std::thread::spawn(move || {
-        while let Ok(event) = rx.recv() {
-            if tx.send(UiEvent::Scan(event)).is_err() {
+        loop {
+            if stop.load(Ordering::SeqCst) {
                 break;
+            }
+            match rx.recv_timeout(Duration::from_millis(100)) {
+                Ok(event) => {
+                    if tx.send(UiEvent::Scan(event)).is_err() {
+                        break;
+                    }
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => break,
             }
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::expect_used, clippy::unwrap_used)]
+
+    use super::*;
+    use std::sync::mpsc;
+    use std::thread;
+
+    #[test]
+    fn scan_bridge_stops_within_a_second_while_sender_is_held() {
+        // Holds the scan-event sender to simulate a live service; an implementation waiting for channel closure would hang here.
+        let (_held_tx, scan_rx) = mpsc::channel::<ScanEvent>();
+        let (ui_tx, _ui_rx) = mpsc::channel::<UiEvent>();
+        let stop = Arc::new(AtomicBool::new(false));
+        let handle = spawn_scan_bridge(scan_rx, ui_tx, Arc::clone(&stop));
+        thread::sleep(Duration::from_millis(50));
+        stop.store(true, Ordering::SeqCst);
+
+        let (done_tx, done_rx) = mpsc::channel::<()>();
+        thread::spawn(move || {
+            let _ = handle.join();
+            let _ = done_tx.send(());
+        });
+        done_rx
+            .recv_timeout(Duration::from_secs(1))
+            .expect("scan bridge must stop within 1s");
+    }
 }

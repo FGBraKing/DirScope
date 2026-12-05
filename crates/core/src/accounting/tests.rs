@@ -1,5 +1,5 @@
-//! 存储计量的单元测试与随机树属性测试。
-// 固定装置失败时直接 panic 能定位到具体用例，这里允许 unwrap/expect。
+//! Unit tests and randomized-tree property tests for storage accounting.
+// Panicking on fixture failures pinpoints the exact test case, so unwrap/expect is allowed here.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use std::path::PathBuf;
@@ -109,7 +109,7 @@ fn aggregate_identity_on_hand_built_tree() {
     }
 }
 
-/// 固定种子线性同余法，生成一棵随机树。
+/// Generate a random tree with a fixed-seed linear congruential generator.
 struct Rand(u64);
 
 impl Rand {
@@ -142,17 +142,17 @@ fn build_random_tree(seed: u64) -> Vec<DirNode> {
             excluded: rand.below(2),
             errors_here: rand.below(2) as u32,
         };
-        // direct_dirs 稍后按实际子节点数修正。
+        // direct_dirs is corrected later based on the actual number of child nodes.
         let mut child = node(Some(parent), own);
         nodes[parent as usize].own.direct_dirs += 1;
-        // 聚合算法不依赖 direct_dirs 与子节点数一致，但参考实现要一致。
+        // The aggregation algorithm does not rely on direct_dirs matching the child count, but the reference implementation does.
         child.own.direct_dirs = 0;
         nodes.push(child);
     }
     nodes
 }
 
-/// 朴素递归参考实现：按子节点逐层累加。
+/// Naive recursive reference implementation: accumulate level by level through child nodes.
 fn naive_totals(nodes: &[DirNode]) -> Vec<DirTotals> {
     let mut result = vec![DirTotals::default(); nodes.len()];
     for index in (0..nodes.len()).rev() {

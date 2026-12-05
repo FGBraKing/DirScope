@@ -7,11 +7,10 @@ edition.workspace = true
 crossterm = "0.29"
 dirscope-core = { path = "../core" }
 ratatui = "0.30"
-serde = { version = "1", features = ["derive"] }
-tracing = "0.1"
 unicode-width = "0.2"
 
 [dev-dependencies]
+dirscope-core = { path = "../core", features = ["test-util"] }
 tempfile = "3"
 
 [lints]

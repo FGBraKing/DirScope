@@ -12,7 +12,7 @@
 | 全部测试 | `cargo test --workspace` |
 | 只测 core | `cargo test -p dirscope-core` |
 | 更新界面快照 | `UPDATE_SNAPSHOTS=1 cargo test -p dirscope-tui` |
-| 基准 | `cargo bench -p dirscope-core --bench scan` |
+| 基准 | 仓库没有 `benches/`，按 [基准报告](../reviews/2026-12-05-benchmark.md) 第 12 章用 `/usr/bin/time` 加进程内探针；脚本已在 `scripts/bench/` |
 | 核对依赖 | `cargo tree --workspace --depth 1` |
 | 文档校验 | `node scripts/check-docs.mjs` |
 | 发布构建 | `cargo build --release` |
@@ -32,7 +32,7 @@
 
 - **clippy 的警告就是错误**：命令里带 `-D warnings`，不接受"暂时先留着"。
 - **快照评审**：更新快照的提交，评审时必须逐个看差异。快照变了意味着用户可见的界面变了。
-- **性能回归**：基准的结果记录在 Phase 5 的报告里。并发默认值（`DEFAULT_JOBS`）的任何变更都需要一篇决策记录。
+- **性能回归**：基准的结果记录在 Phase 5 的报告里。并发默认值（`DEFAULT_JOBS`）的任何变更都需要一篇决策记录，现行依据是 [ADR-0015](../decision/0015-bounded-concurrency.md)。
 - **覆盖率**：不设硬性的百分比。两条规则代替它：spec.md 第 9 章的场景清单必须全部有测试；修每个缺陷之前先写一个能复现它的失败测试。
 - **真实文件系统的测试**默认包含在 `cargo test` 里。它们跑在临时目录里，秒级完成。以 root 运行时权限相关的用例会跳过并说明原因。
 - **基准**不进常规检查，按需手动运行。
@@ -51,3 +51,5 @@
 ## 5. 持续集成
 
 MVP 阶段不强制。如果引入，建议在 macOS 与 Linux 两个平台的最新版上跑格式检查、lint、全部测试三项，与第 2 节"步骤完成"的内容一致。
+
+Linux 门禁按 [oq.md](../oq.md) 的 OQ-11：用 `ssh <linux-host>` 远程的 Ubuntu，把仓库复制到临时目录后跑检查，不修改系统环境、不跑高负载压测，结束后清理临时目录。

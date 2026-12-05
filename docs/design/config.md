@@ -29,6 +29,7 @@
 优先级与规则：
 
 - 配置文件的位置：命令行 `--config <file>` 优先，它所在的目录同时作为配置目录（清单文件也在这里）。
+- 只给出 `--data-dir` 而没有 `--config` 时，配置目录取数据目录：`config.toml`（不存在则用默认值）与 `watchlist.toml` 都在这里。这样 `--data-dir` 单独就能把一次运行完全隔离，不读写平台默认的配置目录（NFR-D-02）。
 - 数据目录：命令行 `--data-dir`，其次是配置里的 `storage.data_dir`，最后是平台默认值。
 - `config.toml` 不存在时使用默认值，不自动创建。`watchlist.toml` 不存在时视同空清单。
 - 数据目录不存在时创建，连同 `locks/` 与 `logs/`。
@@ -78,7 +79,7 @@ pub struct StorageConfig { pub data_dir: Option<PathBuf> }
 
 | 键 | 规则 | 违反时 |
 |---|---|---|
-| `scan.jobs` | 非负整数 | 错误 |
+| `scan.jobs` | 0 至 64 的整数，0 表示内置默认值（ADR-0015） | 错误 |
 | `scan.follow_symlinks` | 只接受 `false` | 错误，并说明 MVP 不支持跟随 |
 | `scan.same_filesystem`、`scan.include_hidden`、`scan.dedupe_hardlinks` | 布尔 | 错误 |
 | `exclude.patterns` | 每一项是合法的 glob | 错误，报出是哪一项 |
@@ -135,8 +136,10 @@ pub struct WatchFile {
 
 | 场景 | 界面 | 命令行 |
 |---|---|---|
-| `config.toml` 损坏 | 用默认值启动，进入只读的错误提示界面：不扫描、不写清单与数据库 | 报错，退出码 2 |
+| `config.toml` 损坏 | 进入阻断错误屏，说明原因并给退出入口；不构造 `App`，不扫描 | 报错，退出码 2 |
 | `watchlist.toml` 损坏 | 同上 | 同上 |
+
+阻断错误屏见 design/tui.md 第 11 章；RV-33 之后数据库损坏时可提供缓存恢复入口。
 
 ## 6. 原子写入
 

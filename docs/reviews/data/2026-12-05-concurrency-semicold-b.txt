@@ -1,0 +1,30 @@
+=== mix100k (101001 entries), 1 rounds, warmup=skipped ===
+round 1 jobs=8  real=0.26s maxrss=6MiB
+   jobs=4  real=0.06s maxrss=6MiB
+   jobs=1  real=0.17s maxrss=6MiB
+   
+--- medians ---
+jobs=8 median=0.26s speedup=0.65x time=153% of serial
+jobs=4 median=0.06s speedup=2.83x time=35% of serial
+jobs=1 median=0.17s speedup=1.00x time=100% of serial
+gate: 8 threads need speedup >= 1.30x (time <= 77% of serial)
+=== dirs200k (401001 entries), 1 rounds, warmup=skipped ===
+round 1 jobs=8  real=2.53s maxrss=103MiB
+   jobs=4  real=2.51s maxrss=105MiB
+   jobs=1  real=6.70s maxrss=110MiB
+   
+--- medians ---
+jobs=8 median=2.53s speedup=2.65x time=38% of serial
+jobs=4 median=2.51s speedup=2.67x time=37% of serial
+jobs=1 median=6.70s speedup=1.00x time=100% of serial
+gate: 8 threads need speedup >= 1.30x (time <= 77% of serial)
+=== deep262k (393215 entries), 1 rounds, warmup=skipped ===
+round 1 jobs=8  real=4.62s maxrss=193MiB
+   jobs=4  real=3.21s maxrss=194MiB
+   jobs=1  real=8.54s maxrss=200MiB
+   
+--- medians ---
+jobs=8 median=4.62s speedup=1.85x time=54% of serial
+jobs=4 median=3.21s speedup=2.66x time=38% of serial
+jobs=1 median=8.54s speedup=1.00x time=100% of serial
+gate: 8 threads need speedup >= 1.30x (time <= 77% of serial)

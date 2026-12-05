@@ -1,4 +1,4 @@
-//! 用户输入路径的规范化与校验。
+//! Normalization and validation of user-supplied paths.
 
 use std::env;
 use std::path::{Component, Path, PathBuf};
@@ -6,31 +6,31 @@ use std::path::{Component, Path, PathBuf};
 use crate::domain::WatchId;
 use crate::fs::{FsBackend, PathInfo};
 
-/// 路径校验结果。
+/// Path validation result.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PathCheck {
-    /// 规范化之后用于展示的绝对路径。
+    /// Absolute path for display after normalization.
     pub normalized: PathBuf,
-    /// 路径是否存在。
+    /// Whether the path exists.
     pub exists: bool,
-    /// 是否是目录。
+    /// Whether it is a directory.
     pub is_dir: bool,
-    /// 是否可读。
+    /// Whether it is readable.
     pub readable: bool,
-    /// 是否是符号链接。
+    /// Whether it is a symbolic link.
     pub is_symlink: bool,
-    /// 规范路径，仅当存在时可得。
+    /// Canonical path, available only when the path exists.
     pub canonical: Option<PathBuf>,
-    /// 与现有监控目录路径相同。
+    /// Same path as an existing watch directory.
     pub duplicate_of: Option<WatchId>,
-    /// 被哪些现有监控目录包含。
+    /// Existing watch directories that contain this path.
     pub covered_by: Vec<WatchId>,
-    /// 包含哪些现有监控目录。
+    /// Existing watch directories contained by this path.
     pub covers: Vec<WatchId>,
 }
 
-/// 只做字符串层面的规范化：展开 `~`，相对路径转绝对路径，清理 `.`、`..` 与重复分隔符。
-/// 不访问文件系统。
+/// Perform string-level normalization only: expand `~`, convert relative paths to absolute paths, and clean up `.`, `..`, and duplicate separators.
+/// Does not access the file system.
 pub fn normalize(input: &str) -> PathBuf {
     let expanded = expand_tilde(input);
     let path = PathBuf::from(&expanded);
@@ -74,7 +74,7 @@ fn clean_path(path: &Path) -> PathBuf {
     result
 }
 
-/// 判断 `outer` 的路径段是否是 `inner` 的前缀，即包含关系。
+/// Check whether the path segments of `outer` are a prefix of those of `inner`, indicating containment.
 fn contains_path(outer: &Path, inner: &Path) -> bool {
     let outer_parts: Vec<_> = outer.components().collect();
     let inner_parts: Vec<_> = inner.components().collect();
@@ -85,19 +85,29 @@ fn contains_path(outer: &Path, inner: &Path) -> bool {
             .all(|(a, b)| a == b)
 }
 
-/// 通过 `FsBackend` 校验路径，并与现有监控目录比较重复与重叠关系。
+/// Validate a path through `FsBackend` and compare it with existing watch directories for duplicates and overlap.
 pub fn check_path(
     backend: &dyn FsBackend,
     input: &str,
     existing: &[(WatchId, PathBuf)],
 ) -> PathCheck {
     let normalized = normalize(input);
-    let info: PathInfo = backend.stat_path(&normalized).unwrap_or(PathInfo {
-        exists: false,
-        is_dir: false,
-        readable: false,
-        is_symlink: false,
-    });
+    let info: PathInfo = match backend.stat_path(&normalized) {
+        Ok(info) => info,
+        // Insufficient permissions mean the path exists but its metadata cannot be read; do not treat it as "does not exist".
+        Err(error) if error.kind == crate::domain::EntryErrorKind::PermissionDenied => PathInfo {
+            exists: true,
+            is_dir: false,
+            readable: false,
+            is_symlink: false,
+        },
+        Err(_) => PathInfo {
+            exists: false,
+            is_dir: false,
+            readable: false,
+            is_symlink: false,
+        },
+    };
     let canonical = if info.exists {
         backend.canonicalize(&normalized).ok()
     } else {

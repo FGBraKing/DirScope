@@ -3,15 +3,19 @@
 DirScope 是一个离线运行的目录存储占用查看器：监控若干目录，扫描它们的存储占用，
 在终端里查看总览与目录浏览器。它对被监控目录**只读**：不会删除、移动或修改任何用户文件。
 
-## 安装
+## 从源码安装
 
-需要 Rust 1.100.1（见 `rust-toolchain.toml`）与 Apple clang（macOS）或 GCC（Linux）。
+运行要求：Rust 1.100.1（见 `rust-toolchain.toml`）、C 编译器（macOS 上是 Xcode 命令行工具的 Apple clang，Linux 上是 GCC）、至少 80×24 的终端。程序离线运行，不需要账户或网络。macOS 与 Linux 都能构建；Linux 目前只做过自动化验证，没有性能基准与真实终端手测。
 
 ```bash
+git clone https://github.com/FGBraKing/DirScope.git
+cd DirScope
+git checkout v0.1.0
 cargo build --release
+./target/release/dirscope --help
 ```
 
-可执行文件在 `target/release/dirscope`。
+可执行文件在 `target/release/dirscope`；也可以把该目录加入 `PATH`，或执行 `cargo install --path .`。仓库内的 `Cargo.lock` 已提交，构建使用锁定的依赖版本。
 
 ## 快速开始
 
@@ -34,7 +38,7 @@ dirscope
 - macOS：`~/Library/Application Support/dirscope/`
 - Linux：`$XDG_CONFIG_HOME/dirscope` 或 `~/.config/dirscope`；数据在 `$XDG_DATA_HOME/dirscope`
 
-可以用 `--config <file>` 与 `--data-dir <dir>` 覆盖。
+可以用 `--config <file>` 与 `--data-dir <dir>` 覆盖。只传 `--data-dir <dir>` 时，清单与配置也放在该目录下（`watchlist.toml`、可选的 `config.toml`），适合把一次运行完全隔离出来，例如做基准或试用。
 
 ## CLI 用法
 
@@ -47,7 +51,9 @@ dirscope
 | `dirscope status` | 显示状态（与 `list` 相同） |
 | `dirscope report [<path>] [--depth N]` | 生成按深度截断的目录报告 |
 
-全局选项：`--config`、`--data-dir`、`--json`、`--no-color`、`--quiet`、`--verbose`。
+全局选项：`--config`、`--data-dir`、`--json`、`--no-color`、`--quiet`、`--verbose`、`--recover-cache`。
+
+`--verbose` 把文件日志开到 DEBUG 级（默认 INFO），日志写在数据目录的 `logs/dirscope.log`。`--recover-cache` 在数据库损坏时把旧文件改名保存到数据目录，再重建缓存；TUI 启动时遇到同类错误会出现恢复入口。被 Ctrl-C 中断时进程以退出码 130 结束。
 
 JSON 输出使用统一信封：`schema_version`、`command`、`ok`、`data` 或 `error`、`warnings`。
 大小同时给字节数与 `_human` 后缀的格式化字符串。进度与告警走标准错误，标准输出只有结果。
@@ -81,7 +87,7 @@ JSON 输出使用统一信封：`schema_version`、`command`、`ok`、`data` 或
 
 ```toml
 [scan]
-jobs = 0                    # 0 用内置默认值，1 为串行
+jobs = 0                    # 0 表示默认：4 与 CPU 核心数的较小者；1 为串行
 include_hidden = true
 same_filesystem = true
 
@@ -115,6 +121,10 @@ color = "auto"              # auto / always / never
 - macOS 隐私保护（TCC）会让受保护目录返回权限错误；需要在系统设置里授权。
 - macOS 上 `st_dev` 分不清系统卷与数据卷，不建议监控 `/` 与 `/System`。
 - 病态挂载（NFS 硬挂载、失联网络盘）上的取消可能不生效；界面仍可操作，等待上限 2 秒。
+- Linux 是"能构建、自动化测试通过"的支持级别：没有做过性能基准，也没有在真实终端里手测（验证机是单核）。
+- 目录数上百万的树，扫描时进程峰值内存可能到几百 MiB；该读数含干净映射页，不是纯堆占用，见[基准报告](docs/reviews/2026-12-05-benchmark.md)第 15 章。
+- Linux 的验证记录：格式检查、lint、全部测试通过（2026-12-05）。
+- 浏览器中按 `r` 刷新当前目录的子树；按 `R` 刷新全部。
 - 子树刷新后受影响的合计是估算值，直到下一次全量扫描。
 - MVP 不跟随符号链接（根目录本身除外）、不做定时刷新、不保存完整历史。
 

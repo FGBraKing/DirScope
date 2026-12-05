@@ -1,4 +1,6 @@
-//! AppService 的查询与维护用例。
+//! Query and maintenance use cases of `AppService`.
+
+use std::time::Duration;
 
 use super::app::AppService;
 use super::views::{ChildRow, DirViewModel, ErrorPage, Report, SortKey, WatchReport, WatchView};
@@ -10,7 +12,7 @@ use crate::accounting::overview::{
 use crate::domain::{DisplayStatus, EntryErrorKind, Watch, WatchId, WatchStatus, dir_flags};
 
 impl AppService {
-    /// 构造总览视图模型。
+    /// Build the overview view model.
     pub fn overview(&self, sort: SortKey) -> super::views::OverviewModel {
         let watches = self.watches();
         let snapshots: Vec<_> = watches
@@ -60,6 +62,8 @@ impl AppService {
         let summaries: Vec<WatchSummary<'_>> = watches
             .iter()
             .enumerate()
+            // Missing watches have no usable data; their old snapshot numbers must not contribute to the aggregate.
+            .filter(|(index, _)| views[*index].status.display != DisplayStatus::Missing)
             .map(|(index, watch)| WatchSummary {
                 watch,
                 snapshot: snapshots[index].as_ref().map(|(c, _)| c),
@@ -84,7 +88,7 @@ impl AppService {
         }
     }
 
-    /// 读取目录浏览器视图。
+    /// Read the directory browser view.
     pub fn explorer(
         &self,
         id: &WatchId,
@@ -101,7 +105,7 @@ impl AppService {
             .ok_or_else(|| ServiceError::Message("no snapshot for watch".to_owned()))?;
         let mut resolved = path.to_owned();
         let mut found = self.inner_store_dir(current.scan_id, &resolved)?;
-        // 路径不在快照里时退到最近仍然存在的祖先。
+        // When the path is absent from the snapshot, fall back to the nearest ancestor that still exists.
         while found.is_none() {
             resolved = match resolved.rsplit_once('/') {
                 Some((parent, _)) => parent.to_owned(),
@@ -112,16 +116,15 @@ impl AppService {
                 return Err(ServiceError::Message("no root in snapshot".to_owned()));
             }
         }
-        let dir = match found {
-            Some(dir) => dir,
-            None => unreachable!("loop exits only with Some"),
-        };
+        let dir = found.ok_or_else(|| ServiceError::Message("no root in snapshot".to_owned()))?;
+        let basis = self.display_preferences().size_basis;
+        let dir_size = basis_size(dir.totals, basis);
         let child_records = self.inner_store_children(current.scan_id, dir.dir_id)?;
         let mut children: Vec<ChildRow> = child_records
             .into_iter()
             .map(|record| {
-                let percent = (dir.totals.logical_size > 0)
-                    .then(|| record.totals.logical_size as f32 / dir.totals.logical_size as f32);
+                let percent = (dir_size > 0)
+                    .then(|| basis_size(record.totals, basis) as f32 / dir_size as f32);
                 ChildRow {
                     estimated: record.flags & dir_flags::TOTALS_PARTIAL != 0,
                     record,
@@ -131,14 +134,13 @@ impl AppService {
             .collect();
         sort_children(&mut children, sort);
         let child_dirs: Vec<_> = children.iter().map(|c| c.record.clone()).collect();
-        let own = own_bytes(&dir, &child_dirs, SizeBasis::Logical);
-        let own_percent =
-            (dir.totals.logical_size > 0).then(|| own as f32 / dir.totals.logical_size as f32);
-        let stale = self
-            .inner_now()
-            .as_nanoseconds()
-            .saturating_sub(current.finished_at.as_nanoseconds())
-            > 86_400_000_000_000;
+        let own = own_bytes(&dir, &child_dirs, basis);
+        let own_percent = (dir_size > 0).then(|| own as f32 / dir_size as f32);
+        let stale = super::is_stale(
+            self.inner_now(),
+            current.finished_at,
+            super::stale_threshold(self.inner_config()),
+        );
         Ok(DirViewModel {
             watch,
             path: resolved,
@@ -151,20 +153,13 @@ impl AppService {
         })
     }
 
-    /// 分页读取错误明细。
+    /// Read a page of error details.
     pub fn errors(&self, id: &WatchId, offset: u32, limit: u32) -> Result<ErrorPage, ServiceError> {
         let (current, _) = self
             .inner_store_snapshots(id)?
             .ok_or_else(|| ServiceError::Message("no snapshot for watch".to_owned()))?;
         let entries = self.inner_store_errors(current.scan_id, offset, limit)?;
-        let mut by_kind: Vec<(EntryErrorKind, u32)> = Vec::new();
-        for entry in &entries {
-            if let Some((_, count)) = by_kind.iter_mut().find(|(kind, _)| kind == &entry.kind) {
-                *count += 1;
-            } else {
-                by_kind.push((entry.kind, 1));
-            }
-        }
+        let by_kind: Vec<(EntryErrorKind, u32)> = self.inner_store_error_counts(current.scan_id)?;
         Ok(ErrorPage {
             entries,
             total: current.errors_total,
@@ -172,7 +167,7 @@ impl AppService {
         })
     }
 
-    /// 构造报告。
+    /// Build a report.
     pub fn report(&self, id: Option<&WatchId>, depth: u32) -> Result<Report, ServiceError> {
         let watches: Vec<Watch> = match id {
             Some(id) => vec![
@@ -204,15 +199,20 @@ impl AppService {
         })
     }
 
-    /// 对账：删除清单里已经不存在的监控目录的扫描数据。
+    /// Reconcile by deleting scan data for watched directories no longer present in the watchlist.
     pub fn reconcile(&self) -> Result<u64, ServiceError> {
         let ids: Vec<WatchId> = self.watches().into_iter().map(|w| w.id).collect();
         Ok(self.inner_store().delete_scans_not_in(&ids)?)
     }
 
-    /// 重置缓存。
+    /// Reset the cache. First cancel and wait for in-flight scans to finish to avoid interleaving with commits.
     pub fn reset_cache(&self) -> Result<(), ServiceError> {
         self.cancel_all();
+        if !self.wait_for_scans_idle(Duration::from_secs(5)) {
+            return Err(ServiceError::Message(
+                "scan still running after reset timeout".to_owned(),
+            ));
+        }
         Ok(self.inner_store().reset()?)
     }
 }
@@ -236,6 +236,14 @@ impl WatchView {
 
     fn file_count(&self) -> u64 {
         self.totals.map(|t| t.total_files).unwrap_or(0)
+    }
+}
+
+/// Return a directory's total size using the display basis.
+fn basis_size(totals: crate::domain::DirTotals, basis: SizeBasis) -> u64 {
+    match basis {
+        SizeBasis::Allocated => totals.allocated_size,
+        SizeBasis::Logical => totals.logical_size,
     }
 }
 

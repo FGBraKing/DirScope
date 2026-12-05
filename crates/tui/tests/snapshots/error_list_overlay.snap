@@ -1,0 +1,25 @@
+DirScope  watches: 0  total: never scanned  files: 0  dirs: 0  errors: 0  overlaps: 0
+No watched directories. Press 'a' to add one.
+          ┌──────────────────────────────────────────────────────────────────────────────┐
+          │Scan errors                                                                   │
+          │No scan errors recorded.                                                      │
+          │PgUp/PgDn pages  Esc close                                                    │
+          │                                                                              │
+          │                                                                              │
+          │                                                                              │
+          │                                                                              │
+          │                                                                              │
+          │                                                                              │
+          │                                                                              │
+          │                                                                              │
+          │                                                                              │
+          │                                                                              │
+          │                                                                              │
+          │                                                                              │
+          │                                                                              │
+          │                                                                              │
+          │                                                                              │
+          └──────────────────────────────────────────────────────────────────────────────┘
+
+? help  q quit  c cancel
+-- styles --

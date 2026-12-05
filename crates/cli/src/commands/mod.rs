@@ -1,6 +1,6 @@
-//! 六个非交互子命令的实现。
+//! Implementations of the six non-interactive subcommands.
 
-use std::io::IsTerminal;
+use std::io::{BufWriter, IsTerminal, Write as _};
 use std::path::PathBuf;
 
 use dirscope_core::domain::{DisplayStatus, ScanScope};
@@ -11,24 +11,24 @@ use crate::Command;
 use crate::exit;
 use crate::output;
 
-/// 命令执行的公共上下文。
+/// Context shared by all subcommands.
 pub struct Context {
-    /// 应用服务。
+    /// Application service.
     pub service: AppService,
-    /// 是否输出 JSON。
+    /// Whether to emit JSON.
     pub json: bool,
-    /// 是否抑制告警与进度。
+    /// Whether to suppress warnings and progress output.
     pub quiet: bool,
 }
 
-/// 分派一个子命令。
+/// Dispatch one subcommand.
 pub fn dispatch(command: &Command, ctx: &Context) -> i32 {
     match command {
         Command::Add { paths } => add(paths, ctx),
         Command::Remove { path, keep_data } => remove(path, *keep_data, ctx),
-        Command::List { sort, ascending } => list(sort.as_deref(), *ascending, ctx),
+        Command::List { sort, ascending } => list("list", sort.as_deref(), *ascending, ctx),
         Command::Scan { paths, all, .. } => scan(paths, *all, ctx),
-        Command::Status => list(None, false, ctx),
+        Command::Status => list("status", None, false, ctx),
         Command::Report { path, depth } => report(path.as_deref(), *depth, ctx),
     }
 }
@@ -77,13 +77,19 @@ fn add(paths: &[PathBuf], ctx: &Context) -> i32 {
         output::json::print(&output::json::success("add", &data, Vec::new()));
     } else {
         for item in &data.added {
-            println!("added  {}  {}", item.id, item.path);
+            safe_println!("{}", output::messages::added(&item.id, &item.path));
         }
         for item in &data.failed {
-            eprintln!("failed  {}  {}", item.path, item.reason);
+            eprintln!("{}", output::messages::failed(&item.path, &item.reason));
         }
     }
-    if partial { exit::PARTIAL } else { exit::OK }
+    if data.added.is_empty() && !data.failed.is_empty() {
+        exit::USAGE
+    } else if partial {
+        exit::PARTIAL
+    } else {
+        exit::OK
+    }
 }
 
 #[derive(Serialize)]
@@ -107,7 +113,7 @@ fn remove(path: &std::path::Path, keep_data: bool, ctx: &Context) -> i32 {
         .filter(|w| w.canonical_path == normalized || w.path.as_path() == path)
         .collect();
     let Some(watch) = matches.first() else {
-        let message = format!("watch not found: {input}");
+        let message = output::messages::watch_not_found(&input);
         emit_error("remove", &message, exit::USAGE, ctx.json);
         return exit::USAGE;
     };
@@ -128,9 +134,20 @@ fn remove(path: &std::path::Path, keep_data: bool, ctx: &Context) -> i32 {
     if ctx.json {
         output::json::print(&output::json::success("remove", &data, Vec::new()));
     } else {
-        println!("removed  {}", id);
+        safe_println!("{}", output::messages::removed(&id.to_string()));
     }
     exit::OK
+}
+
+#[derive(Serialize)]
+struct DeltaJson {
+    state: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reason: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    allocated: Option<i128>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    logical: Option<i128>,
 }
 
 #[derive(Serialize)]
@@ -147,32 +164,49 @@ struct WatchRow {
     total_files: u64,
     total_dirs: u64,
     scanned_at: Option<String>,
+    delta: DeltaJson,
+    overlap: Vec<String>,
     estimated: bool,
     error_count: u32,
 }
 
 #[derive(Serialize)]
-struct ListData {
-    watches: Vec<WatchRow>,
+struct AggregateJson {
+    allocated_size: u64,
+    logical_size: u64,
+    total_files: u64,
+    total_dirs: u64,
+    estimated: bool,
 }
 
-fn list(sort: Option<&str>, ascending: bool, ctx: &Context) -> i32 {
-    let sort_key = match sort.unwrap_or("size") {
-        "name" => SortKey::NameAsc,
-        "files" => SortKey::FilesDesc,
-        _ => SortKey::SizeDesc,
-    };
-    let sort_key = if ascending {
-        match sort_key {
-            SortKey::SizeDesc => SortKey::SizeAsc,
-            SortKey::NameAsc => SortKey::NameDesc,
-            SortKey::FilesDesc => SortKey::FilesAsc,
-            other => other,
+#[derive(Serialize)]
+struct ListData {
+    watches: Vec<WatchRow>,
+    aggregate: Option<AggregateJson>,
+}
+
+fn parse_sort(sort: &str, ascending: bool) -> Result<SortKey, String> {
+    match (sort, ascending) {
+        ("size", false) => Ok(SortKey::SizeDesc),
+        ("size", true) => Ok(SortKey::SizeAsc),
+        ("name", false) => Ok(SortKey::NameAsc),
+        ("name", true) => Ok(SortKey::NameAsc),
+        ("files", false) => Ok(SortKey::FilesDesc),
+        ("files", true) => Ok(SortKey::FilesAsc),
+        _ => Err(output::messages::invalid_sort_key(sort)),
+    }
+}
+
+fn list(command: &str, sort: Option<&str>, ascending: bool, ctx: &Context) -> i32 {
+    let sort_key = match parse_sort(sort.unwrap_or("size"), ascending) {
+        Ok(key) => key,
+        Err(message) => {
+            emit_error(command, &message, exit::USAGE, ctx.json);
+            return exit::USAGE;
         }
-    } else {
-        sort_key
     };
     let model = ctx.service.overview(sort_key);
+    let prefs = ctx.service.display_preferences();
     let rows: Vec<WatchRow> = model
         .watches
         .iter()
@@ -181,33 +215,64 @@ fn list(sort: Option<&str>, ascending: bool, ctx: &Context) -> i32 {
             WatchRow {
                 id: view.watch.id.to_string(),
                 path: view.watch.path.display().to_string(),
-                state: state_label(view.status.display),
+                state: output::messages::state_label(view.status.display),
                 stale: view.status.display == DisplayStatus::Stale,
                 missing: view.status.display == DisplayStatus::Missing,
                 allocated_size: totals.allocated_size,
                 allocated_size_human: dirscope_core::service::format_size(
                     totals.allocated_size,
-                    dirscope_core::service::Units::Binary,
-                    1,
+                    prefs.units,
+                    prefs.precision,
                 ),
                 logical_size: totals.logical_size,
                 logical_size_human: dirscope_core::service::format_size(
                     totals.logical_size,
-                    dirscope_core::service::Units::Binary,
-                    1,
+                    prefs.units,
+                    prefs.precision,
                 ),
                 total_files: totals.total_files,
                 total_dirs: totals.total_dirs,
                 scanned_at: view.scanned_at.map(|t| t.to_string()),
+                delta: match view.delta {
+                    Ok(delta) => DeltaJson {
+                        state: "ok",
+                        reason: None,
+                        allocated: Some(delta.allocated),
+                        logical: Some(delta.logical),
+                    },
+                    Err(dirscope_core::service::DeltaUnavailable::NoPrevious) => DeltaJson {
+                        state: "unavailable",
+                        reason: Some(output::messages::NO_PREVIOUS_SNAPSHOT),
+                        allocated: None,
+                        logical: None,
+                    },
+                    Err(dirscope_core::service::DeltaUnavailable::ConfigChanged) => DeltaJson {
+                        state: "unavailable",
+                        reason: Some(output::messages::CONFIG_CHANGED),
+                        allocated: None,
+                        logical: None,
+                    },
+                },
+                overlap: view.covered_by.iter().map(|id| id.to_string()).collect(),
                 estimated: view.estimated.estimated,
                 error_count: view.errors_total,
             }
         })
         .collect();
+    let aggregate = model.aggregate.totals.map(|totals| AggregateJson {
+        allocated_size: totals.allocated_size,
+        logical_size: totals.logical_size,
+        total_files: totals.total_files,
+        total_dirs: totals.total_dirs,
+        estimated: model.aggregate.estimated.estimated,
+    });
     if ctx.json {
         output::json::print(&output::json::success(
-            "list",
-            &ListData { watches: rows },
+            command,
+            &ListData {
+                watches: rows,
+                aggregate,
+            },
             Vec::new(),
         ));
     } else {
@@ -222,7 +287,26 @@ fn list(sort: Option<&str>, ascending: bool, ctx: &Context) -> i32 {
                 )
             })
             .collect();
-        println!("{}", output::text::watch_table(&lines));
+        safe_println!("{}", output::text::watch_table(&lines));
+        if let Some(total) = &aggregate {
+            safe_println!(
+                "{}",
+                output::messages::total(
+                    &dirscope_core::service::format_size(
+                        total.allocated_size,
+                        prefs.units,
+                        prefs.precision
+                    ),
+                    &dirscope_core::service::format_size(
+                        total.logical_size,
+                        prefs.units,
+                        prefs.precision
+                    ),
+                    total.total_files,
+                    total.total_dirs
+                )
+            );
+        }
     }
     exit::OK
 }
@@ -237,6 +321,8 @@ struct ScanResult {
     logical_size: u64,
     error_count: u32,
     duration_ms: u64,
+    /// Failure reason; null for a successful scan.
+    reason: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -250,7 +336,7 @@ fn scan(paths: &[PathBuf], all: bool, ctx: &Context) -> i32 {
     if paths.is_empty() != all {
         emit_error(
             "scan",
-            "provide either paths or --all",
+            output::messages::PROVIDE_PATHS_OR_ALL,
             exit::USAGE,
             ctx.json,
         );
@@ -260,13 +346,15 @@ fn scan(paths: &[PathBuf], all: bool, ctx: &Context) -> i32 {
     let selected: Vec<_> = if all {
         watches
     } else {
+        let normalized: Vec<_> = paths
+            .iter()
+            .map(|path| dirscope_core::service::normalize_for_cli(&path.to_string_lossy()))
+            .collect();
         watches
             .into_iter()
             .filter(|watch| {
-                paths.iter().any(|path| {
-                    watch.path == *path
-                        || watch.canonical_path == *path
-                        || path.to_string_lossy() == watch.path.display().to_string()
+                normalized.iter().any(|path| {
+                    path == &watch.canonical_path || path.as_path() == watch.path.as_path()
                 })
             })
             .collect()
@@ -274,7 +362,7 @@ fn scan(paths: &[PathBuf], all: bool, ctx: &Context) -> i32 {
     if selected.is_empty() {
         emit_error(
             "scan",
-            "no matching watched directory",
+            output::messages::NO_MATCHING_WATCH,
             exit::USAGE,
             ctx.json,
         );
@@ -288,11 +376,11 @@ fn scan(paths: &[PathBuf], all: bool, ctx: &Context) -> i32 {
         let mut last_progress = 0_u64;
         let mut progress_cb = |snapshot: dirscope_core::domain::ProgressSnapshot| {
             last_progress = snapshot.entries;
+            crate::signal::exit_if_interrupted();
             if show_progress {
                 eprint!(
-                    "\rScanning {}... {} entries",
-                    watch.path.display(),
-                    snapshot.entries
+                    "{}",
+                    output::messages::scan_progress(&watch.path, snapshot.entries)
                 );
             }
         };
@@ -304,18 +392,22 @@ fn scan(paths: &[PathBuf], all: bool, ctx: &Context) -> i32 {
                 if show_progress {
                     eprintln!();
                 }
-                if summary.status == dirscope_core::domain::ScanState::Incomplete {
+                let display = if summary.status == dirscope_core::domain::ScanState::Incomplete {
                     incomplete += 1;
-                }
+                    dirscope_core::domain::DisplayStatus::Incomplete
+                } else {
+                    dirscope_core::domain::DisplayStatus::Complete
+                };
                 results.push(ScanResult {
                     id: watch.id.to_string(),
                     path: watch.path.display().to_string(),
-                    state: state_label(dirscope_core::domain::DisplayStatus::Complete),
+                    state: output::messages::state_label(display),
                     scope: "full".to_owned(),
                     allocated_size: summary.totals.allocated_size,
                     logical_size: summary.totals.logical_size,
                     error_count: summary.errors_total,
                     duration_ms: summary.duration.as_millis() as u64,
+                    reason: None,
                 });
             }
             Err(error) => {
@@ -333,8 +425,8 @@ fn scan(paths: &[PathBuf], all: bool, ctx: &Context) -> i32 {
                     logical_size: 0,
                     error_count: 0,
                     duration_ms: 0,
+                    reason: Some(error.to_string()),
                 });
-                let _ = error;
             }
         }
     }
@@ -347,9 +439,20 @@ fn scan(paths: &[PathBuf], all: bool, ctx: &Context) -> i32 {
         output::json::print(&output::json::success("scan", &data, Vec::new()));
     } else {
         for result in &data.results {
-            println!(
-                "{}  {}  {}  errors: {}",
-                result.path, result.state, result.allocated_size, result.error_count
+            let reason = result
+                .reason
+                .as_ref()
+                .map(|text| output::messages::scan_reason(text))
+                .unwrap_or_default();
+            safe_println!(
+                "{}",
+                output::messages::scan_result(
+                    &result.path,
+                    &result.state,
+                    result.allocated_size,
+                    result.error_count,
+                    &reason
+                )
             );
         }
     }
@@ -363,6 +466,7 @@ fn scan(paths: &[PathBuf], all: bool, ctx: &Context) -> i32 {
 #[derive(Serialize)]
 struct ReportWatch {
     path: String,
+    scanned: bool,
     allocated_size: u64,
     logical_size: u64,
     children: Vec<ReportChild>,
@@ -394,7 +498,12 @@ fn report(path: Option<&std::path::Path>, depth: u32, ctx: &Context) -> i32 {
             match found {
                 Some(watch) => Some(watch.id),
                 None => {
-                    emit_error("report", "watch not found", exit::USAGE, ctx.json);
+                    emit_error(
+                        "report",
+                        output::messages::WATCH_NOT_FOUND,
+                        exit::USAGE,
+                        ctx.json,
+                    );
                     return exit::USAGE;
                 }
             }
@@ -412,61 +521,80 @@ fn report(path: Option<&std::path::Path>, depth: u32, ctx: &Context) -> i32 {
             return exit::code_for(&error);
         }
     };
-    let watches = report
-        .watches
-        .iter()
-        .map(|watch| ReportWatch {
-            path: watch.watch.path.display().to_string(),
-            allocated_size: watch
+    if ctx.json {
+        let watches = report
+            .watches
+            .iter()
+            .map(|watch| ReportWatch {
+                path: watch.watch.path.display().to_string(),
+                scanned: watch.snapshot.is_some(),
+                allocated_size: watch
+                    .snapshot
+                    .as_ref()
+                    .map(|s| s.totals.allocated_size)
+                    .unwrap_or(0),
+                logical_size: watch
+                    .snapshot
+                    .as_ref()
+                    .map(|s| s.totals.logical_size)
+                    .unwrap_or(0),
+                children: watch
+                    .dirs
+                    .iter()
+                    .map(|dir| ReportChild {
+                        path: dir.path.clone(),
+                        depth: dir.depth,
+                        allocated_size: dir.totals.allocated_size,
+                    })
+                    .collect(),
+            })
+            .collect();
+        let data = ReportData {
+            generated_at: report.generated_at.to_string(),
+            watches,
+        };
+        output::json::print(&output::json::success("report", &data, Vec::new()));
+    } else {
+        let prefs = ctx.service.display_preferences();
+        // Write the text report line by line through a BufWriter: no ReportData,
+        // full list of lines, or single large string.
+        let stdout = std::io::stdout();
+        let mut out = BufWriter::new(stdout.lock());
+        for watch in &report.watches {
+            let label = match &watch.snapshot {
+                Some(_) => watch.watch.path.display().to_string(),
+                None => output::messages::not_scanned(&watch.watch.path),
+            };
+            let allocated = watch
                 .snapshot
                 .as_ref()
                 .map(|s| s.totals.allocated_size)
-                .unwrap_or(0),
-            logical_size: watch
-                .snapshot
-                .as_ref()
-                .map(|s| s.totals.logical_size)
-                .unwrap_or(0),
-            children: watch
-                .dirs
-                .iter()
-                .map(|dir| ReportChild {
-                    path: dir.path.clone(),
-                    depth: dir.depth,
-                    allocated_size: dir.totals.allocated_size,
-                })
-                .collect(),
-        })
-        .collect();
-    let data = ReportData {
-        generated_at: report.generated_at.to_string(),
-        watches,
-    };
-    if ctx.json {
-        output::json::print(&output::json::success("report", &data, Vec::new()));
-    } else {
-        let lines: Vec<(u32, String, String)> = data
-            .watches
-            .iter()
-            .flat_map(|watch| {
-                watch
-                    .children
-                    .iter()
-                    .map(|child| {
-                        (
-                            child.depth,
-                            child.path.clone(),
-                            dirscope_core::service::format_size(
-                                child.allocated_size,
-                                dirscope_core::service::Units::Binary,
-                                1,
-                            ),
+                .unwrap_or(0);
+            let _ = writeln!(
+                out,
+                "{}",
+                output::messages::report_watch(
+                    &label,
+                    &dirscope_core::service::format_size(allocated, prefs.units, prefs.precision)
+                )
+            );
+            for dir in &watch.dirs {
+                let _ = writeln!(
+                    out,
+                    "{}",
+                    output::messages::report_dir(
+                        &"  ".repeat(dir.depth as usize + 1),
+                        &dir.path,
+                        &dirscope_core::service::format_size(
+                            dir.totals.allocated_size,
+                            prefs.units,
+                            prefs.precision
                         )
-                    })
-                    .collect::<Vec<_>>()
-            })
-            .collect();
-        println!("{}", output::text::report_tree(&lines));
+                    )
+                );
+            }
+        }
+        let _ = out.flush();
     }
     exit::OK
 }
@@ -475,24 +603,12 @@ fn emit_error(command: &str, message: &str, code: i32, json: bool) {
     if json {
         output::json::print(&output::json::failure::<()>(
             command,
-            "error",
+            output::messages::ERROR_KIND,
             message.to_owned(),
             code,
             Vec::new(),
         ));
     } else {
         eprintln!("{message}");
-    }
-}
-
-fn state_label(status: DisplayStatus) -> String {
-    match status {
-        DisplayStatus::Queued => "queued".to_owned(),
-        DisplayStatus::Running => "scanning".to_owned(),
-        DisplayStatus::Missing => "missing".to_owned(),
-        DisplayStatus::NeverScanned => "never".to_owned(),
-        DisplayStatus::Stale => "stale".to_owned(),
-        DisplayStatus::Incomplete => "incomplete".to_owned(),
-        DisplayStatus::Complete => "ok".to_owned(),
     }
 }

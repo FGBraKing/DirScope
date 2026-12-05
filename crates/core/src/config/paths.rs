@@ -1,4 +1,4 @@
-//! 配置目录与数据目录的定位。
+//! Locating the configuration directory and data directory.
 
 use std::env;
 use std::fs;
@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use super::ConfigError;
 
-/// 平台默认的配置目录。
+/// Platform default configuration directory.
 pub fn default_config_dir() -> Result<PathBuf, ConfigError> {
     let home = env::var_os("HOME").ok_or(ConfigError::HomeNotFound)?;
     let home = PathBuf::from(home);
@@ -26,7 +26,7 @@ pub fn default_config_dir() -> Result<PathBuf, ConfigError> {
     }
 }
 
-/// 平台默认的数据目录。macOS 上与配置目录相同。
+/// Platform default data directory. On macOS it is the same as the configuration directory.
 pub fn default_data_dir() -> Result<PathBuf, ConfigError> {
     #[cfg(target_os = "macos")]
     {
@@ -45,22 +45,22 @@ pub fn default_data_dir() -> Result<PathBuf, ConfigError> {
     }
 }
 
-/// resolve 后的目录位置。
+/// Directory locations after resolution.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ResolvedPaths {
-    /// 配置文件所在目录。
+    /// Directory containing the configuration file.
     pub config_dir: PathBuf,
-    /// `config.toml` 的路径。
+    /// Path to `config.toml`.
     pub config_file: PathBuf,
-    /// `watchlist.toml` 的路径。
+    /// Path to `watchlist.toml`.
     pub watchlist_file: PathBuf,
-    /// 数据目录。
+    /// Data directory.
     pub data_dir: PathBuf,
 }
 
-/// 解析目录位置。
+/// Resolve directory locations.
 ///
-/// `config_file` 优先，它所在目录同时作为配置目录；`data_dir_cli` 优先于配置里的值。
+/// `config_file` takes priority, and its parent directory is also used as the configuration directory; `data_dir_cli` takes priority over the value in the configuration.
 pub fn resolve_paths(
     config_file: Option<&Path>,
     data_dir_cli: Option<&Path>,
@@ -78,9 +78,17 @@ pub fn resolve_paths(
             (dir.clone(), dir.join("config.toml"))
         }
     };
+    // Relative data directories are resolved against the configuration file, so the same configuration points to the same data even when the working directory changes.
+    let resolve_data_dir = |path: &std::path::Path| {
+        if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            config_dir.join(path)
+        }
+    };
     let data_dir = match (data_dir_cli, configured_data_dir) {
-        (Some(path), _) => path.to_path_buf(),
-        (None, Some(path)) => path.to_path_buf(),
+        (Some(path), _) => resolve_data_dir(path),
+        (None, Some(path)) => resolve_data_dir(path),
         (None, None) => default_data_dir()?,
     };
     Ok(ResolvedPaths {
@@ -91,7 +99,7 @@ pub fn resolve_paths(
     })
 }
 
-/// 确保数据目录存在，并创建 `locks/` 与 `logs/`。
+/// Ensure the data directory exists and create `locks/` and `logs/`.
 pub fn ensure_data_dir(data_dir: &Path) -> Result<(), ConfigError> {
     fs::create_dir_all(data_dir.join("locks"))?;
     fs::create_dir_all(data_dir.join("logs"))?;

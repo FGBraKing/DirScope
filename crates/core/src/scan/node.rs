@@ -1,22 +1,22 @@
-//! 扫描期间的目录节点。节点按创建顺序存放，父节点总在子节点之前。
+//! Directory nodes during a scan. Nodes are stored in creation order, so a parent always precedes its children.
 
 use crate::domain::{DirOwn, DirTotals};
 
-/// 扫描期间一个目录的直属统计与父子关系。
+/// Direct statistics and parent-child relationships of a directory during a scan.
 #[derive(Clone, Debug, Default)]
 pub struct DirNode {
-    /// 父节点在节点数组中的下标，根是 `None`。
+    /// Index of the parent node in the node array; `None` for the root.
     pub parent: Option<u32>,
-    /// 目录名。
+    /// Directory name.
     pub name: String,
-    /// 相对监控目录根的路径，用 `/` 分隔，根是空字符串。
+    /// Path relative to the monitored directory root, separated by `/`; the root is the empty string.
     pub path: String,
-    /// 相对监控目录根的深度，根是 0。
+    /// Depth relative to the monitored directory root; the root is 0.
     pub depth: u32,
-    /// 直属统计。
+    /// Direct statistics.
     pub own: DirOwn,
-    /// 合计统计。4-2 先用直属值填充，4-3 替换为自底向上聚合。
+    /// Totals. 4-2 fills these with direct values; 4-3 replaces them with bottom-up aggregation.
     pub totals: DirTotals,
-    /// 标记位。
+    /// Flag bits.
     pub flags: u8,
 }

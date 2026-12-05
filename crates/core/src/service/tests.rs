@@ -1,40 +1,84 @@
-//! 服务层用例测试。
+//! Service-layer use case tests.
 
-// 固定装置失败时直接 panic 能定位到具体用例，这里允许 unwrap/expect。
+// Letting fixture failures panic directly identifies the specific test case, so unwrap/expect are allowed here.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::app::AppService;
 use super::views::SortKey;
 use super::{AppPaths, FixedClock, ServiceError};
 use crate::config::app_config::AppConfig;
-use crate::domain::{ScanScope, ScanState, Timestamp, WatchId};
+use crate::domain::{
+    EntryErrorKind, ErrorListBuilder, ScanFatalError, ScanScope, ScanState, Timestamp, WatchId,
+};
 use crate::fs::mem::MemFs;
 use crate::storage::Store;
 use crate::storage::sqlite::SqliteStore;
 
-fn service(fs: MemFs) -> (AppService, tempfile::TempDir) {
+fn service_with_store(
+    fs: MemFs,
+    config: AppConfig,
+) -> (AppService, Arc<dyn Store>, tempfile::TempDir) {
     let dir = tempfile::tempdir().expect("temp dir");
     let paths = AppPaths::new(
         dir.path().join("config.toml"),
         dir.path().join("watchlist.toml"),
         dir.path().to_path_buf(),
     );
-    let store = Arc::new(SqliteStore::open(&dir.path().join("dirscope.db")).expect("store"));
+    let store: Arc<dyn Store> =
+        Arc::new(SqliteStore::open(&dir.path().join("dirscope.db")).expect("store"));
     let clock = Arc::new(FixedClock::new(
         Timestamp::from_nanoseconds(1_800_000_000_000_000_000).unwrap(),
     ));
     let app = AppService::with_dependencies(
         paths,
-        AppConfig::default(),
+        config,
         Vec::new(),
-        store,
+        Arc::clone(&store),
         Arc::new(fs),
         clock,
     );
+    (app, store, dir)
+}
+
+fn service(fs: MemFs) -> (AppService, tempfile::TempDir) {
+    let (app, _store, dir) = service_with_store(fs, AppConfig::default());
     (app, dir)
+}
+
+fn outcome_at(finished_at: Timestamp) -> crate::domain::ScanOutcome {
+    crate::domain::ScanOutcome {
+        scope: ScanScope::Full,
+        status: ScanState::Complete,
+        started_at: finished_at,
+        finished_at,
+        dirs: vec![crate::domain::DirRecord {
+            dir_id: 0,
+            parent_id: None,
+            name: String::new(),
+            depth: 0,
+            path: String::new(),
+            own: crate::domain::DirOwn::default(),
+            totals: crate::domain::DirTotals {
+                logical_size: 100,
+                allocated_size: 100,
+                total_files: 1,
+                total_dirs: 1,
+                subtree_errors: 0,
+            },
+            flags: 0,
+            scanned_at: finished_at,
+        }],
+        errors: crate::domain::ErrorList::default(),
+        vanished: 0,
+        hardlink_skipped: 0,
+        hardlink_skipped_bytes: 0,
+        allocated_is_estimate: false,
+        config_digest: "d".to_owned(),
+    }
 }
 
 fn add(app: &AppService, path: &str) -> WatchId {
@@ -101,6 +145,256 @@ fn service_scan_blocking_commits_snapshot() {
 }
 
 #[test]
+fn service_file_lock_rejects_a_second_scan() {
+    let fs = MemFs::builder().dir("/w").file("/w/a", 1).hold(1).build();
+    let (app, dir) = service(fs.clone());
+    let id = add(&app, "/w");
+
+    let first_app = app.clone();
+    let first_id = id.clone();
+    let first = std::thread::spawn(move || {
+        first_app.scan_blocking(&first_id, ScanScope::Full, &mut |_| {})
+    });
+    for _ in 0..100 {
+        if fs.held_count() > 0 {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(fs.held_count(), 1, "first scan must hold the lock");
+
+    let second = app.scan_blocking(&id, ScanScope::Full, &mut |_| {});
+    assert!(
+        matches!(second, Err(ServiceError::AlreadyScanning(_))),
+        "second scan must be rejected, got {second:?}"
+    );
+    assert!(
+        dir.path()
+            .join("locks")
+            .join(format!("{}.lock", id))
+            .exists()
+    );
+
+    fs.release();
+    first.join().expect("first thread").expect("first scan");
+    app.scan_blocking(&id, ScanScope::Full, &mut |_| {})
+        .expect("lock must be released after the scan");
+}
+
+#[test]
+fn service_scan_uses_injected_clock_for_finished_at() {
+    let now = Timestamp::from_nanoseconds(1_800_000_000_000_000_000).expect("timestamp");
+    let fs = MemFs::builder().dir("/w").file("/w/a", 100).build();
+    let (app, store, _dir) = service_with_store(fs, AppConfig::default());
+    let id = add(&app, "/w");
+    app.scan_blocking(&id, ScanScope::Full, &mut |_| {})
+        .expect("scan");
+    let (current, _) = store.snapshots(&id).expect("snapshots").expect("snapshot");
+    assert_eq!(current.started_at, now);
+    assert_eq!(
+        current.finished_at, now,
+        "scan completion must use the injected clock"
+    );
+}
+
+#[test]
+fn service_failed_scan_records_attempt_at_injected_time() {
+    let now = Timestamp::from_nanoseconds(1_800_000_000_000_000_000).expect("timestamp");
+    let fs = MemFs::builder()
+        .dir("/w")
+        .file("/w/a.txt", 100)
+        .fail_after(2)
+        .build();
+    let (app, store, _dir) = service_with_store(fs, AppConfig::default());
+    let id = add(&app, "/w");
+    app.scan_blocking(&id, ScanScope::Full, &mut |_| {})
+        .expect("first scan");
+    let second = app.scan_blocking(&id, ScanScope::Full, &mut |_| {});
+    assert!(second.is_err(), "second scan must fail");
+    let status = store.watch_status(&id).expect("watch status");
+    assert_eq!(
+        status.last_attempt_at,
+        Some(now),
+        "failed attempt must use the injected clock"
+    );
+}
+
+#[test]
+fn service_error_kind_counts_cover_the_whole_snapshot() {
+    let (app, store, _dir) =
+        service_with_store(MemFs::builder().dir("/w").build(), AppConfig::default());
+    let id = add(&app, "/w");
+    let mut builder = ErrorListBuilder::default();
+    for index in 0..25 {
+        let kind = if index < 15 {
+            EntryErrorKind::PermissionDenied
+        } else {
+            EntryErrorKind::Io
+        };
+        builder.push_at(&format!("/w/{index}"), kind, "denied");
+    }
+    let mut outcome = outcome_at(Timestamp::UNIX_EPOCH);
+    outcome.errors = builder.into_list();
+    store.commit_full_scan(&id, &outcome).expect("seed");
+
+    let page = app.errors(&id, 0, 10).expect("first page");
+    assert_eq!(page.entries.len(), 10);
+    assert_eq!(page.total, 25);
+    let counted: u32 = page.by_kind.iter().map(|(_, count)| *count).sum();
+    assert_eq!(
+        counted, 25,
+        "kind counts must cover the whole snapshot, not just this page"
+    );
+    let io = page
+        .by_kind
+        .iter()
+        .find(|(kind, _)| *kind == EntryErrorKind::Io)
+        .map(|(_, count)| *count)
+        .unwrap_or(0);
+    assert_eq!(io, 10, "a second-page-only category must be counted");
+}
+
+#[test]
+fn service_stale_status_uses_configured_threshold() {
+    let now = Timestamp::from_nanoseconds(1_800_000_000_000_000_000).expect("timestamp");
+    let older = Timestamp::from_nanoseconds(now.as_nanoseconds() - 31 * 60 * 1_000_000_000)
+        .expect("older timestamp");
+    let mut config = AppConfig::default();
+    config.display.stale_after = "30m".to_owned();
+    let fs = MemFs::builder().dir("/w").file("/w/a", 100).build();
+    let (app, store, _dir) = service_with_store(fs, config);
+    let id = add(&app, "/w");
+    store
+        .commit_full_scan(&id, &outcome_at(older))
+        .expect("seed");
+
+    let status = app.watch_details(&id).expect("details").status.display;
+    assert_eq!(status, crate::domain::DisplayStatus::Stale);
+}
+
+#[test]
+fn service_symlink_root_status_is_not_missing() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let real = dir.path().join("real");
+    std::fs::create_dir(&real).expect("real dir");
+    std::fs::write(real.join("a.txt"), b"data").expect("file");
+    let link = dir.path().join("link");
+    std::os::unix::fs::symlink(&real, &link).expect("symlink");
+
+    let paths = AppPaths::new(
+        dir.path().join("config.toml"),
+        dir.path().join("watchlist.toml"),
+        dir.path().to_path_buf(),
+    );
+    let store = Arc::new(SqliteStore::open(&dir.path().join("link.db")).expect("store"));
+    let app = AppService::with_dependencies(
+        paths,
+        AppConfig::default(),
+        Vec::new(),
+        store,
+        Arc::new(crate::fs::real::RealFs),
+        Arc::new(FixedClock::new(Timestamp::UNIX_EPOCH)),
+    );
+    let id = app
+        .add_watch(link.to_str().expect("utf8 path"))
+        .expect("add symlink watch")
+        .id;
+    app.scan_blocking(&id, ScanScope::Full, &mut |_| {})
+        .expect("scan");
+
+    let status = app.watch_details(&id).expect("details").status.display;
+    assert_ne!(
+        status,
+        crate::domain::DisplayStatus::Missing,
+        "a symlink root must be checked through its canonical path"
+    );
+}
+
+#[test]
+fn service_missing_watch_is_excluded_from_overview_totals() {
+    let fs = MemFs::builder()
+        .dir("/a")
+        .file("/a/f", 100)
+        .dir("/b")
+        .file("/b/g", 200)
+        .build();
+    let (app, _dir) = service(fs.clone());
+    let a = add(&app, "/a");
+    let b = add(&app, "/b");
+    app.scan_blocking(&a, ScanScope::Full, &mut |_| {})
+        .expect("scan a");
+    app.scan_blocking(&b, ScanScope::Full, &mut |_| {})
+        .expect("scan b");
+    let before = app.overview(SortKey::default()).aggregate.totals;
+    assert_eq!(before.map(|t| t.logical_size), Some(300));
+
+    fs.remove_path(std::path::Path::new("/b"));
+    let after = app.overview(SortKey::default());
+    let missing = after
+        .watches
+        .iter()
+        .find(|view| view.watch.id == b)
+        .expect("watch b");
+    assert_eq!(
+        missing.status.display,
+        crate::domain::DisplayStatus::Missing
+    );
+    assert_eq!(
+        after.aggregate.totals.map(|t| t.logical_size),
+        Some(100),
+        "a missing watch must not contribute to the aggregate"
+    );
+}
+
+#[test]
+fn service_root_read_failure_keeps_previous_snapshot() {
+    // The first directory read succeeds; the second (root read) injects a permission error to simulate losing read permission afterwards.
+    let fs = MemFs::builder()
+        .dir("/w")
+        .file("/w/a.txt", 100)
+        .fail_after(2)
+        .build();
+    let (app, _dir) = service(fs);
+    let id = add(&app, "/w");
+    app.scan_blocking(&id, ScanScope::Full, &mut |_| {})
+        .expect("first scan");
+    let before = app.overview(SortKey::default()).watches[0].totals;
+    assert!(before.is_some());
+
+    let second = app.scan_blocking(&id, ScanScope::Full, &mut |_| {});
+    assert!(
+        matches!(
+            second,
+            Err(ServiceError::Scan(ScanFatalError::RootInaccessible(_)))
+        ),
+        "root read failure must be fatal, got {second:?}"
+    );
+    let after = app.overview(SortKey::default()).watches[0].totals;
+    assert_eq!(
+        after, before,
+        "a failed scan must not overwrite the snapshot"
+    );
+}
+
+#[test]
+fn service_scan_persists_config_digest() {
+    let fs = MemFs::builder().dir("/w").file("/w/a", 100).build();
+    let (app, _dir) = service(fs);
+    let id = add(&app, "/w");
+    app.scan_blocking(&id, ScanScope::Full, &mut |_| {})
+        .expect("scan");
+
+    let details = app.watch_details(&id).expect("details");
+    let digest = details.current.expect("current snapshot").config_digest;
+    assert_eq!(
+        digest.len(),
+        16,
+        "effective config digest must be persisted"
+    );
+    assert!(!digest.chars().all(|c| c == '0'));
+}
+
+#[test]
 fn service_explorer_reads_snapshot_without_scanning() {
     let fs = MemFs::builder()
         .dir("/w")
@@ -148,6 +442,30 @@ fn service_errors_and_report() {
 }
 
 #[test]
+fn service_running_scan_without_progress_is_running() {
+    let fs = MemFs::builder().dir("/w").file("/w/a", 1).hold(1).build();
+    let (app, _dir) = service(fs.clone());
+    let id = add(&app, "/w");
+    app.enqueue_scan(&id, ScanScope::Full).expect("enqueue");
+    for _ in 0..100 {
+        if fs.held_count() > 0 {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(fs.held_count(), 1, "scan must be executing");
+
+    let status = app.watch_details(&id).expect("details").status.display;
+    assert_eq!(
+        status,
+        crate::domain::DisplayStatus::Running,
+        "executing without a progress snapshot must not appear queued"
+    );
+    fs.release();
+    app.shutdown(std::time::Duration::from_secs(1));
+}
+
+#[test]
 fn service_enqueue_and_cancel() {
     let fs = MemFs::builder().dir("/w").file("/w/a", 1).build();
     let (app, _dir) = service(fs);
@@ -159,23 +477,51 @@ fn service_enqueue_and_cancel() {
 
 #[test]
 fn service_enqueue_rejects_duplicate_scan() {
-    let fs = MemFs::builder().dir("/w").file("/w/a", 1).build();
-    let (app, _dir) = service(fs);
+    let fs = MemFs::builder().dir("/w").file("/w/a", 1).hold(1).build();
+    let (app, _dir) = service(fs.clone());
     let id = add(&app, "/w");
-    // 用 hold 让第一次扫描保持活跃。
-    let app_clone = app.clone();
-    let id_clone = id.clone();
-    let done = std::thread::spawn(move || {
-        app_clone
-            .enqueue_scan(&id_clone, ScanScope::Full)
-            .expect("first enqueue");
-    });
-    done.join().expect("enqueue thread");
-    std::thread::sleep(std::time::Duration::from_millis(50));
-    // 队列可能已被消费，这里只断言不 panic；重复入队的冲突由协调器检查。
-    let _ = app.enqueue_scan(&id, ScanScope::Full);
-    app.cancel(&id);
+    app.enqueue_scan(&id, ScanScope::Full)
+        .expect("first enqueue");
+    // The coordinator registers the id at enqueue time; hold pauses the scan at the directory read, so a duplicate enqueue must be rejected.
+    let second = app.enqueue_scan(&id, ScanScope::Full);
+    assert!(
+        matches!(second, Err(ServiceError::AlreadyScanning(_))),
+        "second enqueue must be rejected, got {second:?}"
+    );
+    fs.release();
     app.shutdown(std::time::Duration::from_millis(100));
+}
+
+#[test]
+fn service_reset_waits_for_in_flight_scan() {
+    let fs = MemFs::builder().dir("/w").file("/w/a", 1).hold(1).build();
+    let (app, _dir) = service(fs.clone());
+    let id = add(&app, "/w");
+    app.enqueue_scan(&id, ScanScope::Full).expect("enqueue");
+    for _ in 0..100 {
+        if fs.held_count() > 0 {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(fs.held_count(), 1, "scan must be in flight");
+
+    let reset_app = app.clone();
+    let done = Arc::new(AtomicBool::new(false));
+    let done_for_thread = Arc::clone(&done);
+    let resetter = std::thread::spawn(move || {
+        reset_app.reset_cache().expect("reset");
+        done_for_thread.store(true, Ordering::SeqCst);
+    });
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    assert!(
+        !done.load(Ordering::SeqCst),
+        "reset must wait for the in-flight scan"
+    );
+
+    fs.release();
+    resetter.join().expect("reset thread");
+    assert!(done.load(Ordering::SeqCst));
 }
 
 #[test]
@@ -226,4 +572,369 @@ fn service_reconcile_and_reset() {
         .expect("seed again");
     app.reset_cache().expect("reset");
     assert!(store.snapshots(&ghost).expect("snapshots").is_none());
+}
+
+#[test]
+fn app_paths_resolve_reads_configured_data_dir_and_cli_overrides_it() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let config = dir.path().join("config.toml");
+    let configured = dir.path().join("data-from-config");
+    std::fs::write(
+        &config,
+        format!("[storage]\ndata_dir = {:?}\n", configured.to_string_lossy()),
+    )
+    .expect("write config");
+
+    let overrides = super::RunOverrides {
+        config: Some(config.clone()),
+        ..super::RunOverrides::default()
+    };
+    let paths = super::AppPaths::resolve(&overrides).expect("resolve");
+    assert_eq!(paths.config_file, config);
+    assert_eq!(paths.data_dir, configured);
+    assert_eq!(paths.watchlist_file, dir.path().join("watchlist.toml"));
+
+    let cli_dir = dir.path().join("data-from-cli");
+    let overrides = super::RunOverrides {
+        config: Some(config),
+        data_dir: Some(cli_dir.clone()),
+        ..super::RunOverrides::default()
+    };
+    let paths = super::AppPaths::resolve(&overrides).expect("resolve with override");
+    assert_eq!(paths.data_dir, cli_dir);
+}
+
+fn explorer_dir(
+    dir_id: u64,
+    parent_id: Option<u64>,
+    name: &str,
+    path: &str,
+    logical: u64,
+    allocated: u64,
+    at: Timestamp,
+) -> crate::domain::DirRecord {
+    crate::domain::DirRecord {
+        dir_id,
+        parent_id,
+        name: name.to_owned(),
+        depth: if parent_id.is_some() { 1 } else { 0 },
+        path: path.to_owned(),
+        own: crate::domain::DirOwn::default(),
+        totals: crate::domain::DirTotals {
+            logical_size: logical,
+            allocated_size: allocated,
+            total_files: 1,
+            total_dirs: if parent_id.is_some() { 1 } else { 2 },
+            subtree_errors: 0,
+        },
+        flags: 0,
+        scanned_at: at,
+    }
+}
+
+#[test]
+fn service_explorer_percent_follows_configured_size_basis() {
+    let now = Timestamp::from_nanoseconds(1_800_000_000_000_000_000).expect("timestamp");
+    let mut config = AppConfig::default();
+    config.display.size_basis = "allocated".to_owned();
+    let fs = MemFs::builder().dir("/w").dir("/w/a").build();
+    let (app, store, _dir) = service_with_store(fs, config);
+    let id = add(&app, "/w");
+    let outcome = crate::domain::ScanOutcome {
+        scope: ScanScope::Full,
+        status: ScanState::Complete,
+        started_at: now,
+        finished_at: now,
+        dirs: vec![
+            explorer_dir(0, None, "", "", 1000, 200, now),
+            explorer_dir(1, Some(0), "a", "a", 900, 100, now),
+        ],
+        errors: crate::domain::ErrorList::default(),
+        vanished: 0,
+        hardlink_skipped: 0,
+        hardlink_skipped_bytes: 0,
+        allocated_is_estimate: false,
+        config_digest: "d".to_owned(),
+    };
+    store.commit_full_scan(&id, &outcome).expect("seed");
+
+    let view = app.explorer(&id, "", SortKey::default()).expect("explorer");
+    assert_eq!(view.children.len(), 1);
+    assert_eq!(view.children[0].percent, Some(0.5));
+    assert_eq!(view.own_bytes, 100);
+    assert_eq!(view.own_percent, Some(0.5));
+}
+
+#[test]
+fn service_explorer_percent_uses_logical_basis_when_configured() {
+    let now = Timestamp::from_nanoseconds(1_800_000_000_000_000_000).expect("timestamp");
+    let mut config = AppConfig::default();
+    config.display.size_basis = "logical".to_owned();
+    let fs = MemFs::builder().dir("/w").dir("/w/a").build();
+    let (app, store, _dir) = service_with_store(fs, config);
+    let id = add(&app, "/w");
+    let outcome = crate::domain::ScanOutcome {
+        scope: ScanScope::Full,
+        status: ScanState::Complete,
+        started_at: now,
+        finished_at: now,
+        dirs: vec![
+            explorer_dir(0, None, "", "", 1000, 200, now),
+            explorer_dir(1, Some(0), "a", "a", 900, 100, now),
+        ],
+        errors: crate::domain::ErrorList::default(),
+        vanished: 0,
+        hardlink_skipped: 0,
+        hardlink_skipped_bytes: 0,
+        allocated_is_estimate: false,
+        config_digest: "d".to_owned(),
+    };
+    store.commit_full_scan(&id, &outcome).expect("seed");
+
+    let view = app.explorer(&id, "", SortKey::default()).expect("explorer");
+    assert_eq!(view.children[0].percent, Some(0.9));
+    assert_eq!(view.own_bytes, 100);
+    assert_eq!(view.own_percent, Some(0.1));
+}
+
+#[test]
+fn service_exposes_display_preferences_from_config() {
+    let mut config = AppConfig::default();
+    config.display.units = "decimal".to_owned();
+    config.display.precision = 0;
+    config.display.relative_time = false;
+    config.display.stale_after = "30m".to_owned();
+    config.display.color = "always".to_owned();
+    let fs = MemFs::builder().dir("/w").build();
+    let (app, _store, _dir) = service_with_store(fs, config);
+    let prefs = app.display_preferences();
+    assert_eq!(prefs.units, crate::config::format::Units::Decimal);
+    assert_eq!(prefs.precision, 0);
+    assert!(!prefs.relative_time);
+    assert_eq!(prefs.stale_after, std::time::Duration::from_secs(30 * 60));
+    assert_eq!(prefs.color, super::ColorMode::Always);
+}
+
+/// Assert I-1 through I-4 for every refreshed row.
+fn assert_snapshot_invariants(rows: &[crate::domain::DirRecord]) {
+    use std::collections::HashMap;
+
+    let mut by_id = HashMap::new();
+    for row in rows {
+        assert!(
+            by_id.insert(row.dir_id, row).is_none(),
+            "I-3: duplicate dir_id {}",
+            row.dir_id
+        );
+    }
+    assert!(by_id.contains_key(&0), "I-3: root dir_id must be 0");
+    assert_eq!(
+        by_id.get(&0).expect("root").path,
+        "",
+        "I-4: root path is empty"
+    );
+
+    for row in rows {
+        match row.parent_id {
+            Some(parent_id) => {
+                let parent = by_id
+                    .get(&parent_id)
+                    .unwrap_or_else(|| panic!("missing parent {parent_id}"));
+                assert!(
+                    parent_id < row.dir_id,
+                    "I-2: parent {parent_id} must precede child {}",
+                    row.dir_id
+                );
+                let expected_path = if parent.path.is_empty() {
+                    row.name.clone()
+                } else {
+                    format!("{}/{}", parent.path, row.name)
+                };
+                assert_eq!(row.path, expected_path, "I-4: bad path for {}", row.dir_id);
+            }
+            None => assert_eq!(row.dir_id, 0, "only the root may be parentless"),
+        }
+
+        let children: u64 = rows
+            .iter()
+            .filter(|candidate| candidate.parent_id == Some(row.dir_id))
+            .map(|candidate| candidate.totals.total_dirs)
+            .sum();
+        assert_eq!(
+            row.totals.total_dirs,
+            1 + children,
+            "I-1: bad total_dirs for path {}",
+            row.path
+        );
+    }
+}
+
+#[test]
+fn service_subtree_refresh_keeps_snapshot_invariants() {
+    let fs = MemFs::builder()
+        .dir("/w")
+        .dir("/w/a")
+        .file("/w/a/f2", 100)
+        .dir("/w/a/x")
+        .file("/w/a/x/f", 200)
+        .dir("/w/b")
+        .file("/w/b/g", 300)
+        .build();
+    let (app, store, _dir) = service_with_store(fs.clone(), AppConfig::default());
+    let id = add(&app, "/w");
+
+    let full = app
+        .scan_blocking(&id, ScanScope::Full, &mut |_| {})
+        .expect("full scan");
+    assert_eq!(full.totals.logical_size, 600);
+    assert_eq!(full.totals.total_files, 3);
+    assert_eq!(full.totals.total_dirs, 4);
+    let (before, _) = store.snapshots(&id).expect("snapshots").expect("current");
+
+    let subtree = ScanScope::Subtree {
+        path: "a".to_owned(),
+    };
+    let refreshed = app
+        .scan_blocking(&id, subtree.clone(), &mut |_| {})
+        .expect("subtree refresh");
+    assert_eq!(refreshed.scope, subtree);
+    assert_eq!(refreshed.status, ScanState::Complete);
+
+    let (after, _) = store.snapshots(&id).expect("snapshots").expect("current");
+    assert_eq!(
+        after.scan_id, before.scan_id,
+        "refresh must reuse the snapshot"
+    );
+    assert_eq!(
+        after.totals, before.totals,
+        "subtree refresh must not grow the root totals"
+    );
+    assert_eq!(after.partial_refresh_count, 1);
+
+    let rows = store
+        .directories_up_to_depth(after.scan_id, u32::MAX)
+        .expect("all dirs");
+    assert_snapshot_invariants(&rows);
+    assert_eq!(rows.iter().filter(|row| row.path == "a").count(), 1);
+    let nested = rows
+        .iter()
+        .find(|row| row.path == "a/x")
+        .expect("a/x directory");
+    assert_eq!(nested.own.direct_files, 1, "a/x keeps its file");
+    assert!(
+        !rows.iter().any(|row| row.path == "a/x/f"),
+        "files are not dirs"
+    );
+    assert_eq!(rows.iter().filter(|row| row.path == "b").count(), 1);
+    let children = store.children(after.scan_id, 0).expect("root children");
+    assert_eq!(children.len(), 2);
+
+    // The subtree root is inaccessible: the engine returns RootInaccessible, and the service falls back to a full scan and reports the scope accurately.
+    fs.remove_path(Path::new("/w/a"));
+    let fallback = app
+        .scan_blocking(&id, subtree, &mut |_| {})
+        .expect("fallback full scan");
+    assert_eq!(
+        fallback.scope,
+        ScanScope::Full,
+        "inaccessible subtree root must fall back to Full"
+    );
+    assert_eq!(fallback.totals.logical_size, 300);
+
+    let (after_fallback, _) = store.snapshots(&id).expect("snapshots").expect("current");
+    assert_eq!(after_fallback.totals.logical_size, 300);
+    assert_eq!(after_fallback.totals.total_files, 1);
+    assert_eq!(after_fallback.totals.total_dirs, 2);
+    let rows = store
+        .directories_up_to_depth(after_fallback.scan_id, u32::MAX)
+        .expect("all dirs after fallback");
+    assert!(
+        !rows
+            .iter()
+            .any(|row| row.path == "a" || row.path.starts_with("a/")),
+        "the vanished subtree must disappear from the snapshot"
+    );
+    assert_snapshot_invariants(&rows);
+}
+
+#[test]
+fn service_subtree_refresh_records_incomplete_status_and_errors() {
+    let fs = MemFs::builder()
+        .dir("/w")
+        .dir("/w/a")
+        .denied("/w/a/secret")
+        .dir("/w/b")
+        .file("/w/b/g", 200)
+        .build();
+    let (app, store, _dir) = service_with_store(fs, AppConfig::default());
+    let id = add(&app, "/w");
+    app.scan_blocking(&id, ScanScope::Full, &mut |_| {})
+        .expect("full scan");
+
+    let refreshed = app
+        .scan_blocking(
+            &id,
+            ScanScope::Subtree {
+                path: "a".to_owned(),
+            },
+            &mut |_| {},
+        )
+        .expect("subtree refresh");
+    assert_eq!(refreshed.status, ScanState::Incomplete);
+    assert!(refreshed.errors_total > 0);
+
+    let (current, _) = store.snapshots(&id).expect("snapshots").expect("current");
+    assert_eq!(current.status, ScanState::Incomplete);
+    assert!(current.errors_total > 0);
+    let page = app.errors(&id, 0, 10).expect("errors");
+    assert_eq!(page.total, current.errors_total);
+    assert!(
+        page.entries
+            .iter()
+            .any(|entry| entry.path == "a/secret" && entry.message.contains("permission denied")),
+        "error details must be readable: {page:?}"
+    );
+}
+
+#[test]
+fn service_subtree_refresh_falls_back_when_path_not_in_snapshot() {
+    let fs = MemFs::builder()
+        .dir("/w")
+        .dir("/w/kept")
+        .file("/w/kept/f", 50)
+        .dir("/w/late")
+        .file("/w/late/g", 70)
+        .build();
+    let mut config = AppConfig::default();
+    config.exclude.patterns = vec!["late".to_owned()];
+    let (app, store, _dir) = service_with_store(fs, config);
+    let id = add(&app, "/w");
+
+    app.scan_blocking(&id, ScanScope::Full, &mut |_| {})
+        .expect("full scan");
+    let (before, _) = store.snapshots(&id).expect("snapshots").expect("current");
+    assert_eq!(before.totals.logical_size, 50);
+    assert!(
+        store
+            .dir(before.scan_id, "late")
+            .expect("late dir")
+            .is_none()
+    );
+
+    let summary = app
+        .scan_blocking(
+            &id,
+            ScanScope::Subtree {
+                path: "late".to_owned(),
+            },
+            &mut |_| {},
+        )
+        .expect("fallback full scan");
+    assert_eq!(
+        summary.scope,
+        ScanScope::Full,
+        "a path outside the snapshot must trigger a full fallback"
+    );
+    let (after, _) = store.snapshots(&id).expect("snapshots").expect("current");
+    assert_eq!(after.totals.logical_size, 50);
 }

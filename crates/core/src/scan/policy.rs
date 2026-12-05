@@ -1,24 +1,24 @@
-//! 生效扫描配置。全局配置与每目录覆盖配置的合并在 4-5 实现。
+//! Effective scan configuration. Merging global configuration with per-directory overrides is implemented in 4-5.
 
 use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
 
-/// 一次扫描生效的配置。
+/// Configuration in effect for one scan.
 pub struct ScanPolicy {
-    /// 工作线程数，至少为 1。4-2 只实现串行，大于 1 时按 1 处理。
+    /// Worker thread count, at least 1. 1 means serial; see [`default_jobs`] for the default.
     pub jobs: usize,
-    /// 是否包含隐藏条目。
+    /// Whether to include hidden entries.
     pub include_hidden: bool,
-    /// 是否不跨文件系统。
+    /// Whether to stay within one filesystem.
     pub same_filesystem: bool,
-    /// 是否对硬链接去重。
+    /// Whether to deduplicate hardlinks.
     pub dedupe_hardlinks: bool,
-    /// 是否把目录自身 inode 的块计入直属占用。
+    /// Whether to count blocks of a directory's own inode in its direct usage.
     pub count_dir_overhead: bool,
-    /// 排除规则。
+    /// Exclusion rules.
     pub exclude: GlobSet,
-    /// 原始排除规则字符串，按输入顺序保存，用于配置摘要。
+    /// Original exclusion rule strings, kept in input order for the configuration digest.
     pub exclude_patterns: Vec<String>,
-    /// 排除规则是否大小写敏感。
+    /// Whether exclusion rules are case-sensitive.
     pub case_sensitive_exclude: bool,
 }
 
@@ -36,11 +36,37 @@ impl std::fmt::Debug for ScanPolicy {
     }
 }
 
+/// Built-in default worker thread count. Benchmark report section 13.4: with 4 threads, all three tree shapes are at least as fast as 8 threads,
+/// and 8 threads also use efficiency cores without additional benefit.
+pub const DEFAULT_JOBS: usize = 4;
+
+/// Maximum thread count allowed in the configuration and CLI. Larger values provide no benefit and only consume more memory and file descriptors.
+pub const MAX_JOBS: usize = 64;
+
+/// Built-in default: no more than the number of logical cores. On a single-core machine this is 1, the same as serial execution.
+pub fn default_jobs() -> usize {
+    std::thread::available_parallelism()
+        .map(|cores| cores.get())
+        .unwrap_or(1)
+        .clamp(1, DEFAULT_JOBS)
+}
+
+/// Determine the effective thread count. The CLI takes precedence over the config file; when both are 0 (unspecified), use the built-in default.
+pub fn resolve_jobs(cli: usize, configured: usize) -> usize {
+    if cli != 0 {
+        cli
+    } else if configured != 0 {
+        configured
+    } else {
+        default_jobs()
+    }
+}
+
 impl Default for ScanPolicy {
     fn default() -> Self {
         Self {
             jobs: 1,
-            include_hidden: false,
+            include_hidden: true,
             same_filesystem: true,
             dedupe_hardlinks: true,
             count_dir_overhead: false,
@@ -51,13 +77,19 @@ impl Default for ScanPolicy {
     }
 }
 
-/// 从字符串规则构建 `GlobSet`，返回第一个非法规则。
+/// Build a `GlobSet` from string patterns, returning the first invalid pattern.
 pub(crate) fn build_exclude(patterns: &[String], case_sensitive: bool) -> Result<GlobSet, String> {
     let mut builder = GlobSetBuilder::new();
     for pattern in patterns {
-        let glob = GlobBuilder::new(pattern)
+        // Decision (RV-16): a pattern without a slash matches same-named entries at any level, and `*` may cross separators.
+        let effective = if pattern.contains('/') {
+            pattern.clone()
+        } else {
+            format!("**/{pattern}")
+        };
+        let glob = GlobBuilder::new(&effective)
             .case_insensitive(!case_sensitive)
-            .literal_separator(true)
+            .literal_separator(false)
             .build()
             .map_err(|e| format!("invalid exclude pattern {pattern:?}: {e}"))?;
         builder.add(glob);

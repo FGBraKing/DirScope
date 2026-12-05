@@ -1,46 +1,46 @@
-//! 条目错误分类、错误列表与扫描的致命错误。
+//! Entry error classification, error lists, and fatal scan errors.
 
 use std::collections::BTreeMap;
 
-/// 条目级错误的类别。
+/// Categories of entry-level errors.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum EntryErrorKind {
-    /// 权限不足。
+    /// Permission denied.
     PermissionDenied,
-    /// 一般 I/O 错误。
+    /// General I/O error.
     Io,
-    /// 资源耗尽，例如句柄不足。
+    /// Resource exhaustion, such as too few file handles.
     ResourceExhausted,
-    /// 其他错误。
+    /// Other errors.
     Other,
 }
 
-/// 一条条目级错误。
+/// A single entry-level error.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ErrorEntry {
-    /// 出错条目的路径。
+    /// Path of the entry that caused the error.
     pub path: String,
-    /// 错误类别。
+    /// Error category.
     pub kind: EntryErrorKind,
-    /// 错误说明。
+    /// Error description.
     pub message: String,
 }
 
-/// 每次扫描最多保存的错误明细条数。
+/// Maximum number of stored error details per scan.
 pub const MAX_STORED_ERRORS: usize = 1000;
 
-/// 一次扫描的错误汇总。明细最多保存 [`MAX_STORED_ERRORS`] 条，超出后只累加计数。
+/// Summary of errors for one scan. Stores at most [`MAX_STORED_ERRORS`] details; beyond that, only counts are accumulated.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ErrorList {
-    /// 错误明细。
+    /// Error details.
     pub entries: Vec<ErrorEntry>,
-    /// 错误总数，含未保存明细的部分。
+    /// Total number of errors, including those without stored details.
     pub total: u32,
-    /// 按类别统计的错误数。
+    /// Error counts by category.
     pub by_kind: BTreeMap<EntryErrorKind, u32>,
 }
 
-/// 构建 [`ErrorList`]：明细最多保存 `MAX_STORED_ERRORS` 条，超出后只累加计数。
+/// Builds an [`ErrorList`]: stores at most `MAX_STORED_ERRORS` details; beyond that, only counts are accumulated.
 #[derive(Debug, Default)]
 pub struct ErrorListBuilder {
     entries: Vec<ErrorEntry>,
@@ -49,7 +49,7 @@ pub struct ErrorListBuilder {
 }
 
 impl ErrorListBuilder {
-    /// 记录一条错误。
+    /// Records an error.
     pub fn push(&mut self, kind: EntryErrorKind, message: &str) {
         self.total = self.total.saturating_add(1);
         *self.by_kind.entry(kind).or_insert(0) += 1;
@@ -62,7 +62,7 @@ impl ErrorListBuilder {
         }
     }
 
-    /// 记录一条带路径的错误。
+    /// Records an error with a path.
     pub fn push_at(&mut self, path: &str, kind: EntryErrorKind, message: &str) {
         self.total = self.total.saturating_add(1);
         *self.by_kind.entry(kind).or_insert(0) += 1;
@@ -75,12 +75,25 @@ impl ErrorListBuilder {
         }
     }
 
-    /// 错误总数。
+    /// Total number of errors.
     pub fn total(&self) -> u32 {
         self.total
     }
 
-    /// 组装为 `ErrorList`。
+    /// Merges another builder's result. The detail limit still applies: details that do not fit are counted only in the total and per-category counts.
+    pub fn merge(&mut self, other: Self) {
+        self.total = self.total.saturating_add(other.total);
+        for (kind, count) in other.by_kind {
+            *self.by_kind.entry(kind).or_insert(0) += count;
+        }
+        for entry in other.entries {
+            if self.entries.len() < MAX_STORED_ERRORS {
+                self.entries.push(entry);
+            }
+        }
+    }
+
+    /// Builds an `ErrorList`.
     pub fn into_list(self) -> ErrorList {
         ErrorList {
             entries: self.entries,
@@ -90,16 +103,16 @@ impl ErrorListBuilder {
     }
 }
 
-/// 中止一次扫描的致命错误。这类错误不提交，旧快照保持不变。
+/// Fatal error that aborts a scan. Such errors are not committed; the old snapshot remains unchanged.
 #[derive(Debug, thiserror::Error)]
 pub enum ScanFatalError {
-    /// 根目录不存在、不是目录或不可读。
+    /// The root directory does not exist, is not a directory, or is not readable.
     #[error("root directory is not accessible: {0}")]
     RootInaccessible(String),
-    /// 扫描被取消。
+    /// The scan was cancelled.
     #[error("scan cancelled")]
     Cancelled,
-    /// 扫描内部错误。
+    /// Internal scan error.
     #[error("internal error: {0}")]
     Internal(String),
 }

@@ -4,7 +4,7 @@
 |---|---|
 | 对应需求 | NFR-T-01、NFR-T-02 |
 | 关联规格 | spec.md 第 9 章（要测哪些场景是这里的硬性输入） |
-| 位置 | 各 crate 的 `tests/` 与 `benches/` |
+| 位置 | 各模块内的 `#[cfg(test)] mod tests`、各 crate 的 `tests/`；基准在 5-2 引入 |
 
 ## 1. 分层
 
@@ -13,11 +13,11 @@
 | 单元测试 | 纯逻辑：计量、配置解析、路径规范化、格式化 | 各模块内的测试 | 内置测试框架 |
 | 组件测试 | 扫描引擎的遍历、取消、错误、排除、并发终止 | `crates/core/src/scan/tests.rs` | 内存文件系统 `MemFs` |
 | 集成测试 | 平台相关行为：符号链接、硬链接、稀疏文件、权限 | `crates/core/src/fs/tests.rs` | 临时目录 |
-| 持久化测试 | 事务、保留策略、子树刷新、恢复 | `crates/core/tests/storage_*.rs` | 临时目录里的 SQLite |
-| 服务层测试 | 用例的端到端 | `crates/core/tests/service_*.rs` | `MemFs` 加内存 SQLite |
-| 界面快照 | 各视图与弹层的渲染结果 | `crates/tui/tests/snapshots/` | `TestBackend` |
-| 命令行端到端 | 真实二进制的命令、退出码、JSON 结构 | `crates/cli/tests/cli_*.rs` | `std::process::Command` |
-| 性能基准 | 扫描吞吐、聚合耗时、提交耗时、峰值内存 | `crates/core/benches/` | criterion 加脚本 |
+| 持久化测试 | 事务、保留策略、子树刷新、恢复 | `crates/core/src/storage/tests.rs` | 临时目录里的 SQLite |
+| 服务层测试 | 用例的端到端 | `crates/core/src/service/tests.rs` | `MemFs` 加临时目录里的 SQLite |
+| 界面快照 | 各视图与弹层的渲染结果 | `crates/tui/tests/snapshots.rs` | `TestBackend`、`MemFs` 加固定时钟 |
+| 命令行端到端 | 真实二进制的命令、退出码、JSON 结构 | `crates/cli/tests/cli.rs` | `std::process::Command` |
+| 性能基准 | 扫描吞吐、聚合耗时、提交耗时、峰值内存 | 5-2 决定的位置 | 见第 9 章 |
 
 全部测试只使用临时目录与生成的文件，不触碰真实的用户数据。
 
@@ -27,7 +27,7 @@
 
 ## 2. 内存文件系统（测试替身）
 
-`MemFs` 位于 core 的 fs 模块，通过 `test-util` feature 导出，供 core、tui 的测试使用。
+`MemFs` 位于 core 的 fs 模块，通过 `test-util` feature 从 `dirscope_core::test_util` 导出，供 core、tui 的测试使用。展示层测试用 `service_with_memfs(dir, fs, config_text)` 注入内存文件系统与固定时钟，数据库仍落在 `dir` 的真实临时目录里。
 
 ```rust
 let fs = MemFs::builder()
@@ -89,8 +89,8 @@ let fs = MemFs::builder()
 | 配置与清单 | `watchlist_*`、`app_config_*`、`config_digest_*`、`format_*` | core |
 | 应用服务 | `service_*`（10 个用例） | core |
 | TUI | `overview_empty_state_snapshot`、`overview_with_watch_snapshot`、`small_terminal_degrades`、六个弹层快照、`explorer_navigation_snapshot` | tui |
-| CLI | `add_and_list_json`、`duplicate_add_exits_partial`、`scan_all_commits_and_status`、`remove_keep_data_and_report` 等 9 个 | cli |
-| 大目录树性能 | Phase 5 的 `benches/scan.rs` 与基准报告；MVP 不包含性能结论 | Phase 5 |
+| CLI | `add_and_list_json`、`duplicate_add_exits_partial`、`scan_all_commits_and_status`、`remove_keep_data_and_report` 等 18 个 | cli |
+| 大目录树性能 | 5-2 的基准脚本与基准报告；MVP 不包含性能结论 | Phase 5 |
 
 未覆盖的场景与原因：
 
@@ -104,15 +104,14 @@ let fs = MemFs::builder()
 
 ## 5. 属性测试
 
-`tests/common/rand_tree.rs` 用固定种子的线性同余法生成随机树，喂给 `MemFs`。深度、扇出、文件大小、隐藏条目、硬链接、无法访问的目录都是可配置的参数。
+`crates/core/src/accounting/tests.rs` 用固定种子的线性同余法生成随机树，直接构造 `DirNode` 列表（不经过 `MemFs`）。深度、扇出、文件大小由种子决定。
 
-对每棵树断言三件事：
+对每棵树断言：
 
 1. 每个节点都满足不变量 I-1。
 2. 聚合结果与朴素递归的参考实现逐字段一致。
-3. `jobs = 1` 与 `jobs = 4` 的扫描结果完全相同。
 
-种子覆盖 64 棵树，失败时报出种子，方便复现。
+种子覆盖 64 棵树，失败时报出种子，方便复现。`jobs = 1` 与 `jobs = 4` 的扫描对拍属于 5-1 的有界并发，那时候才补。
 
 ## 6. 持久化测试要点
 
@@ -132,13 +131,10 @@ let fs = MemFs::builder()
 fn snapshot(name: &str, size: (u16, u16), script: &[Action])
 ```
 
-- 用 `TestBackend::new(size)` 创建终端，驱动 `App` 走完脚本，把缓冲区渲染成带样式标记的文本，与 `tests/snapshots/<name>.snap` 比对。
+- 用 `TestBackend::new(size)` 创建终端，驱动 `App` 走完脚本，`tests/snapshot_support/mod.rs` 把缓冲区序列化成逐行文本加非默认样式清单，与 `tests/snapshots/<name>.snap` 比对。
 - 更新快照：`UPDATE_SNAPSHOTS=1 cargo test -p dirscope-tui`，然后在评审里逐个看差异。
-- 时间用固定时钟，数据用 `MemFs` 加内存 SQLite，所以结果可重复。
-- 覆盖范围：
-  - 总览：空、正常、扫描中、含重叠、含估算、路径不可访问，加小终端的三档。
-  - 浏览器：正常、不完整、没有可访问的子目录、空目录。
-  - 八个弹层各一张。
+- 时间用固定时钟，数据用 `MemFs` 加临时目录里的 SQLite；快照里的随机 watch id 归一化为 `<watch-id>`，所以结果可重复。
+- 当前覆盖 12 张：空总览、含重叠与估算的总览、小终端、六个弹层（帮助、添加、排序、错误列表、详情、退出确认）、阻断错误屏、浏览器导航、排序菜单生效后。扫描中、路径不可访问、浏览器空目录、局部刷新标记、空/无权区分等场景由断言覆盖（共 29 个测试），golden 文件在 5-2 按需要补。
 
 ## 8. 命令行端到端
 
@@ -148,18 +144,38 @@ fn snapshot(name: &str, size: (u16, u16), script: &[Action])
 
 ## 9. 性能基准
 
-工作负载：
+工作负载（由 `scripts/bench/gen.mjs` 生成，性能树的文件是空文件；前四棵是默认生成的）：
 
-| 名称 | 形态 | 规模 |
+| 名称 | 形态 | 条目数 |
 |---|---|---|
-| 宽目录 | 一层 20 万个文件 | 20 万条目 |
-| 深树 | 深度 64，每层 4 个目录，每个目录 16 个文件 | 约 100 万条目 |
-| 典型树 | 深度 6，扇出 8，每个目录 20 个文件，含 5% 硬链接 | 约 50 万条目 |
-| 多目录树 | 每个目录只有 1 个文件 | 20 万个目录 |
+| wide100k | 一个目录下 10 万个文件 | 100001 |
+| tree1m | 10 × 10 × 10 三层树，每个叶目录 1000 个文件 | 1001111 |
+| dirs200k | 1000 个分组 × 200 个叶目录，每个叶目录 1 个文件 | 401001 |
+| hl50k | 5 万个文件各加 1 个硬链接 | 100001 |
+| mix100k | 1000 个目录 × 100 个文件（并发实验的 10 万档） | 101001 |
+| deep262k | 二叉分支到第 17 层，每个叶目录 1 个文件 | 393215 |
+| deep1m | 二叉分支到第 19 层，每个叶目录 1 个 64 字节文件（`deep1m.sh`，文件占 4 KiB 块） | 1572863 |
+| accuracy | 带内容、稀疏文件与硬链接（`accuracy.sh`） | 2342 |
+
+设计阶段写的"宽目录 20 万个文件、深度 64 的分叉树、典型树、20 万个目录的多目录树"没有全部实现：前两者的规模不可行，典型树留待有需要时再加（见[处理记录](../reviews/2026-12-05-remediation.md)的 5-2 节）。
+
+基线（Apple M3，暖缓存，整次命令行 `scan` 与 `du -sk` 的中位数；每棵树预热一次后交替测 3 轮。默认组不传 `--jobs`，用配置解析出的 4 个工作线程；串行组固定 `--jobs 1`）：
+
+| 形态 | 默认扫描 | 默认 `du` | 默认比值 | 默认峰值内存 | 串行扫描 | 串行比值 | 串行峰值内存 |
+|---|---|---|---|---|---|---|---|
+| wide100k | 0.31 s | 0.31 s | 1.00 | 5 MiB | 0.31 s | 1.00 | 5 MiB |
+| tree1m | 4.66 s | 7.78 s | 0.60 | 6 MiB | 7.84 s | 0.99 | 6 MiB |
+| dirs200k | 4.43 s | 7.05 s | 0.63 | 105 至 110 MiB | 8.06 s | 1.13 | 105 至 110 MiB |
+| hl50k | 0.21 s | 0.21 s | 1.00 | 5 MiB | 0.19 s | 1.00 | 5 MiB |
+| mix100k | 0.09 s | 0.22 s | 0.41 | 6 MiB | 0.23 s | 1.10 | 6 MiB |
+| deep262k | 6.55 s | 9.88 s | 0.66 | 194 至 200 MiB | 10.88 s | 1.13 | 194 至 200 MiB |
+| deep1m | 32.22 s | 52.48 s | 0.61 | 609 至 770 MiB | 55.05 s | 1.13 | 605 至 768 MiB |
+
+读法：NFR-P-04 要求不超过 `du` 的 1.1 倍。默认线程数在七种形态上全部达标（0.41 至 1.00），串行在目录多的形态上仍是 1.10 至 1.13，贴着目标线。成本主要在每个目录约 30 µs 的内核目录读取上，Rust 侧可优化的余量很小。早先串行-only 的基线见[基准报告](../reviews/2026-12-05-benchmark.md)第 13.9 节，本表与并发复测见第 14 章。
 
 方法：
 
-- 吞吐、聚合耗时、提交耗时用 criterion 测量，并发度取 1、2、4、8。
+- 吞吐、聚合耗时、提交耗时用 `/usr/bin/time` 加进程内探针测量（决策 12：不引入 criterion）；并发度取 1、2、4、8。
 - 暖缓存：重复扫描同一棵树。冷缓存：每次生成一棵新的树，首次扫描就是冷缓存。macOS 上清缓存需要管理员权限，不作为常规手段。
 - 峰值内存：macOS 用 `/usr/bin/time -l`，Linux 用 `/usr/bin/time -v`。
 - 对照：在同一棵树上运行 `du -s`，记录耗时，作为"同一数量级"的参照。

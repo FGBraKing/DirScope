@@ -1,43 +1,62 @@
-//! 颜色主题：五种角色，处理 NO_COLOR 与 display.color。
+//! Color theme: five roles, handling NO_COLOR, --no-color, and display.color.
 
+use dirscope_core::service::ColorMode;
 use ratatui::style::{Color, Modifier, Style};
 
-/// 主题角色。
+/// Theme roles.
 #[derive(Clone, Copy, Debug)]
 pub enum Role {
-    /// 普通文本。
+    /// Normal text.
     Normal,
-    /// 选中行。
+    /// Selected row.
     Selected,
-    /// 标题。
+    /// Title.
     Title,
-    /// 警告。
+    /// Warning.
     Warning,
-    /// 估算值。
+    /// Estimated value.
     Estimated,
 }
 
-/// 主题。无颜色时全部使用终端默认色。
-#[derive(Clone, Debug)]
+/// Theme. With colors disabled, all roles use the terminal default.
+#[derive(Clone, Copy, Debug)]
 pub struct Theme {
     color: bool,
 }
 
 impl Theme {
-    /// 按颜色配置构造主题。
-    pub fn new(color: bool) -> Self {
-        let no_color = std::env::var_os("NO_COLOR").is_some();
-        Self {
-            color: color && !no_color,
-        }
+    /// Builds a theme from display preferences and command-line switches.
+    /// `cli_color == false` means `--no-color` was passed; `NO_COLOR` is read here.
+    pub fn new(preferences: &dirscope_core::service::DisplayPreferences, cli_color: bool) -> Self {
+        Self::from_settings(
+            preferences.color,
+            cli_color,
+            std::env::var_os("NO_COLOR").is_some(),
+        )
     }
 
-    /// 无颜色主题，供快照测试使用。
+    /// Pure-function combination rule, making it easy to test all three switches.
+    ///
+    /// Any of `display.color = never`, command-line `--no-color`, or `NO_COLOR` disables color.
+    pub fn from_settings(mode: ColorMode, cli_color: bool, no_color_env: bool) -> Self {
+        let enabled = match mode {
+            ColorMode::Never => false,
+            ColorMode::Auto | ColorMode::Always => cli_color,
+        } && !no_color_env;
+        Self { color: enabled }
+    }
+
+    /// Colorless theme for snapshot tests.
     pub fn plain() -> Self {
         Self { color: false }
     }
 
-    /// 返回一个角色的样式。
+    /// Whether color is enabled.
+    pub fn enabled(&self) -> bool {
+        self.color
+    }
+
+    /// Returns the style for a role.
     pub fn style(&self, role: Role) -> Style {
         if !self.color {
             return Style::default();
@@ -54,5 +73,32 @@ impl Theme {
             Role::Warning => Style::default().fg(Color::Yellow),
             Role::Estimated => Style::default().fg(Color::Magenta),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn color_mode_combines_with_cli_and_env_switches() {
+        // Default (auto) uses color on a color-capable terminal.
+        assert!(Theme::from_settings(ColorMode::Auto, true, false).enabled());
+        // display.color = never disables color.
+        assert!(!Theme::from_settings(ColorMode::Never, true, false).enabled());
+        // --no-color disables color even if the configuration requests always.
+        assert!(!Theme::from_settings(ColorMode::Always, false, false).enabled());
+        // NO_COLOR disables color even if the configuration requests always.
+        assert!(!Theme::from_settings(ColorMode::Always, true, true).enabled());
+        // Color stays disabled when both explicit disable mechanisms are present.
+        assert!(!Theme::from_settings(ColorMode::Always, false, true).enabled());
+        // auto does not colorize when the output is not a terminal (cli_color = false).
+        assert!(!Theme::from_settings(ColorMode::Auto, false, false).enabled());
+    }
+
+    #[test]
+    fn plain_theme_has_no_style() {
+        assert_eq!(Theme::plain().style(Role::Title), Style::default());
+        assert_eq!(Theme::plain().style(Role::Selected), Style::default());
     }
 }

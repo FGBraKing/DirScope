@@ -13,12 +13,14 @@ Phase 4 动工之前定下来的"**怎么写代码、按什么流程写、门禁
 
 ## 动工前检查清单
 
-- [ ] Phase 3 的设计评审通过，decision/0005 至 0011 的状态改为"已确认"。
-- [ ] dependencies.md 里的生产依赖清单得到确认。
+2026-12-05 重新核对，六项全部满足；证据见 [roadmap.md](../roadmap.md) 第 1 章与[处理记录](../reviews/2026-12-05-remediation.md)。
+
+- [x] Phase 3 的设计评审通过，decision/0005 至 0011 的状态改为"已确认"。
+- [x] dependencies.md 里的生产依赖清单得到确认；RV-35 删除零引用依赖后再次核对。
 - [x] macOS 上的平台行为实测（oq.md 的 V-01 至 V-06）已完成，结论回填到 spec.md 第 2 章。
-- [ ] oq.md 里阻塞 4-1 与 4-2 的问题已经解决：OQ-11、OQ-05、OQ-10、OQ-16。
-- [ ] 仓库已经初始化，分支策略按 workflow.md。
-- [ ] Linux 验证环境就绪（OQ-11）。
+- [x] oq.md 里阻塞 4-1 与 4-2 的问题已经解决：OQ-11、OQ-05、OQ-10、OQ-16。
+- [x] 仓库已经初始化，分支策略按 workflow.md。
+- [x] Linux 验证环境就绪（OQ-11）：用 `ssh <linux-host>` 的 Ubuntu，格式检查、lint、全部测试已通过；真实目录的手工验收已取消，见[验收记录](../reviews/2026-12-05-acceptance.md)。
 
 ## 贯穿全程的约束
 
@@ -26,5 +28,5 @@ Phase 4 动工之前定下来的"**怎么写代码、按什么流程写、门禁
 - **小步**：一次只完成一个明确目标，完成即验证，不攒改动。
 - **验证**：改完必须跑对应的检查，并把真实输出贴出来，不能只说"已修复"。
 - **依赖**：未经确认不得新增生产依赖。清单以外的 crate 进入 `Cargo.toml` 视为违规。
-- **Git**：不自动 push；不 force push、不 `reset --hard`、不 `clean -fd`；不自动 amend、rebase。
+- **Git**：日常开发在 `dev` 分支，里程碑或定版等重要节点才合并回 `main`，保持 `main` 主线干净；不自动 push；不 force push、不 `reset --hard`、不 `clean -fd`；不自动 amend、rebase。
 - **绝对路径**：调用外部命令一律写绝对路径。cargo 与 rustc 在 `$HOME/.cargo/bin/`。

@@ -1,4 +1,4 @@
-//! SQLite 持久化实现：读写各一个连接，WAL 模式，所有写操作单事务。
+//! SQLite persistence implementation: one connection each for reads and writes, WAL mode, and all writes in a single transaction.
 
 pub(crate) mod migrate;
 pub(crate) mod queries;
@@ -6,36 +6,39 @@ pub(crate) mod queries_maintenance;
 pub(crate) mod queries_read;
 pub(crate) mod schema;
 
+use std::io::Read;
 use std::path::Path;
 use std::sync::Mutex;
 
 use rusqlite::Connection;
 
 use super::{
-    DirRecord, ErrorEntry, ScanOutcome, ScanState, SnapshotMeta, StorageError, Store, WatchId,
-    WatchStatusRecord,
+    DirRecord, EntryErrorKind, ErrorEntry, ScanOutcome, ScanState, SnapshotMeta, StorageError,
+    Store, Timestamp, WatchId, WatchStatusRecord,
 };
-use crate::service::{Clock, SystemClock};
+use crate::domain::Clock;
 
-/// SQLite 存储。
+/// SQLite storage.
 pub struct SqliteStore {
     read: Mutex<Connection>,
     write: Mutex<Connection>,
 }
 
 impl SqliteStore {
-    /// 打开一个数据库，执行迁移与快速完整性检查。
+    /// Open a database, run migrations, and perform a quick integrity check.
     pub fn open(path: &Path) -> Result<Self, StorageError> {
-        // SQLite 会把非数据库文件当作空库，所以先查文件头。
-        if let Ok(bytes) = std::fs::read(path)
-            && !bytes.is_empty()
-            && !bytes.starts_with(b"SQLite format 3\0")
-        {
+        // SQLite treats non-database files as empty databases, so check the file header first. Read only 16 bytes,
+        // to avoid loading the whole database into memory (the main source of peak startup memory on large databases).
+        let mut header = [0u8; 16];
+        let read = std::fs::File::open(path)
+            .and_then(|mut file| file.read(&mut header))
+            .unwrap_or(0);
+        if read > 0 && !header.starts_with(b"SQLite format 3\0") {
             return Err(StorageError::Corrupt("bad database header".to_owned()));
         }
         let mut read = Connection::open(path)?;
         configure(&read)?;
-        // 强制读取 schema：非数据库文件在这一步会报 "file is not a database"。
+        // Force reading the schema: a non-database file will report "file is not a database" at this step.
         let _: i64 = read
             .query_row("SELECT count(*) FROM sqlite_master", [], |row| row.get(0))
             .map_err(|error| StorageError::Corrupt(error.to_string()))?;
@@ -61,12 +64,26 @@ fn configure(connection: &Connection) -> Result<(), StorageError> {
     Ok(())
 }
 
-/// 把损坏的数据库文件改名保存，不直接删除。
-pub fn recover_corrupt_database(data_dir: &Path) -> Result<std::path::PathBuf, StorageError> {
+/// Rename a corrupt database file to preserve it instead of deleting it. The timestamp is provided by the caller via the injected clock.
+pub fn recover_corrupt_database(
+    data_dir: &Path,
+    clock: &dyn Clock,
+) -> Result<std::path::PathBuf, StorageError> {
     let original = data_dir.join("dirscope.db");
-    let stamp = SystemClock.now().as_nanoseconds();
+    let stamp = clock.now().as_nanoseconds();
     let renamed = data_dir.join(format!("dirscope.db.corrupt-{stamp}"));
     std::fs::rename(&original, &renamed)?;
+    // WAL and SHM files belong to the same database; leaving them behind would cause the rebuilt database to read stale content.
+    for suffix in ["-wal", "-shm"] {
+        let mut from = original.file_name().unwrap_or_default().to_os_string();
+        from.push(suffix);
+        let source = original.with_file_name(from);
+        if source.exists() {
+            let mut to = renamed.file_name().unwrap_or_default().to_os_string();
+            to.push(suffix);
+            std::fs::rename(source, renamed.with_file_name(to))?;
+        }
+    }
     Ok(renamed)
 }
 
@@ -94,9 +111,10 @@ impl Store for SqliteStore {
         watch_id: &WatchId,
         status: ScanState,
         message: Option<&str>,
+        at: Timestamp,
     ) -> Result<(), StorageError> {
         let mut write = self.write.lock().unwrap_or_else(|e| e.into_inner());
-        queries_maintenance::record_attempt(&mut write, watch_id, status, message)
+        queries_maintenance::record_attempt(&mut write, watch_id, status, message, at)
     }
 
     fn delete_watch_data(&self, watch_id: &WatchId) -> Result<(), StorageError> {
@@ -147,6 +165,11 @@ impl Store for SqliteStore {
         queries_read::errors(&read, scan_id, offset, limit)
     }
 
+    fn error_counts(&self, scan_id: i64) -> Result<Vec<(EntryErrorKind, u32)>, StorageError> {
+        let read = self.read.lock().unwrap_or_else(|e| e.into_inner());
+        queries_read::error_counts(&read, scan_id)
+    }
+
     fn directories_up_to_depth(
         &self,
         scan_id: i64,
@@ -154,10 +177,5 @@ impl Store for SqliteStore {
     ) -> Result<Vec<DirRecord>, StorageError> {
         let read = self.read.lock().unwrap_or_else(|e| e.into_inner());
         queries_read::directories_up_to_depth(&read, scan_id, max_depth)
-    }
-
-    fn integrity_check(&self) -> Result<(), StorageError> {
-        let read = self.read.lock().unwrap_or_else(|e| e.into_inner());
-        queries::quick_check(&read)
     }
 }

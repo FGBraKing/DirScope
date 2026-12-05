@@ -6,6 +6,5 @@ members = ["crates/core", "crates/tui", "crates/cli"]
 version = "0.1.0"
 edition = "2024"
 
-# 4-1 先声明全部已确认依赖，模块骨架会在 4-2 起逐个使用它们。
-[workspace.lints.cargo]
-unused_dependencies = "allow"
+[workspace.lints]
+

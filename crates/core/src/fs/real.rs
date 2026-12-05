@@ -1,4 +1,4 @@
-//! 标准库实现的真实文件系统后端，macOS 与 Linux 共用。
+//! Real filesystem backend based on the standard library, shared by macOS and Linux.
 
 use std::fs;
 use std::io;
@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use super::unix::entry_stat;
 use super::{DeviceId, EntryError, EntryStat, FsBackend, PathInfo};
 
-/// 基于 `std::fs` 的文件系统后端。
+/// Filesystem backend based on `std::fs`.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct RealFs;
 
@@ -21,6 +21,8 @@ impl FsBackend for RealFs {
                 format!("not a directory: {}", path.display()),
             ));
         }
+        // The contract requires the root to be readable; open it once to avoid missing cases such as ACLs that permission-bit checks would overlook.
+        fs::read_dir(path).map_err(|e| EntryError::from_io(&e))?;
         Ok(DeviceId(meta.dev()))
     }
 
@@ -40,7 +42,7 @@ impl FsBackend for RealFs {
         Ok(PathInfo {
             exists: true,
             is_dir: meta.is_dir(),
-            // 目录至少要有读权限才能列出；文件只需能取元数据。
+            // A directory needs read permission to be listed; a file only needs metadata access.
             readable: meta.permissions().mode() & 0o444 != 0,
             is_symlink: meta.file_type().is_symlink(),
         })
@@ -66,7 +68,7 @@ impl FsBackend for RealFs {
     }
 
     fn same_device(&self, a: DeviceId, b: DeviceId) -> bool {
-        // OQ-16：只比较 st_dev，接受 macOS 上卷边界识别不出的限制。
+        // OQ-16: Compare only st_dev, accepting the limitation that macOS cannot identify volume boundaries.
         a == b
     }
 }

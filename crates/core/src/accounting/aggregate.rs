@@ -1,13 +1,13 @@
-//! 自底向上聚合：把每个目录的合计累加到父节点。
+//! Bottom-up aggregation: add each directory's totals to its parent node.
 
 use crate::domain::DirTotals;
 use crate::scan::node::DirNode;
 
-/// 原地填充每个节点的合计。节点数组按创建顺序排列，父节点总在子节点之前。
+/// Fill each node's totals in place. The node array is in creation order, with parents always before their children.
 pub fn aggregate(nodes: &mut [DirNode]) {
     for node in nodes.iter_mut() {
         let mut totals = DirTotals::from_own(node.own);
-        // 每个节点自身也算一个目录。
+        // Each node also counts as a directory itself.
         totals.total_dirs = totals.total_dirs.saturating_add(1);
         node.totals = totals;
     }

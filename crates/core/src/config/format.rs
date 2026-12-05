@@ -1,19 +1,19 @@
-//! 界面与命令行共用的展示格式化函数。
+//! Display formatting functions shared by the UI and CLI.
 
 use std::time::Duration;
 
 use crate::domain::Timestamp;
 
-/// 大小单位制。
+/// Size unit system.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Units {
-    /// 1024 进制，KiB/MiB/GiB/TiB。
+    /// Base 1024: KiB/MiB/GiB/TiB.
     Binary,
-    /// 1000 进制，KB/MB/GB/TB。
+    /// Base 1000: KB/MB/GB/TB.
     Decimal,
 }
 
-/// 格式化字节数。
+/// Format a byte count.
 pub fn format_size(bytes: u64, units: Units, precision: u8) -> String {
     let base = match units {
         Units::Binary => 1024_f64,
@@ -37,7 +37,7 @@ pub fn format_size(bytes: u64, units: Units, precision: u8) -> String {
     }
 }
 
-/// 格式化相对时间，`now` 由调用方传入。
+/// Format a relative time; `now` is supplied by the caller.
 pub fn format_relative_time(then: Timestamp, now: Timestamp) -> String {
     let seconds_now = now.as_nanoseconds() / 1_000_000_000;
     let seconds_then = then.as_nanoseconds() / 1_000_000_000;
@@ -53,7 +53,7 @@ pub fn format_relative_time(then: Timestamp, now: Timestamp) -> String {
     }
 }
 
-/// 用本地时区格式化绝对时间。
+/// Format an absolute time in the local time zone.
 pub fn format_absolute_time(timestamp: Timestamp) -> String {
     let jiff_ts = match jiff::Timestamp::from_nanosecond(timestamp.as_nanoseconds()) {
         Ok(ts) => ts,
@@ -64,7 +64,7 @@ pub fn format_absolute_time(timestamp: Timestamp) -> String {
         .unwrap_or_else(|_| timestamp.to_rfc3339())
 }
 
-/// 格式化时长，例如扫描耗时。
+/// Format a duration, such as scan elapsed time.
 pub fn format_duration(duration: Duration) -> String {
     let seconds = duration.as_secs();
     if seconds < 60 {

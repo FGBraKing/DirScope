@@ -1,11 +1,11 @@
-//! 持久化层测试。
+//! Persistence layer tests.
 
-// 固定装置失败时直接 panic 能定位到具体用例，这里允许 unwrap/expect。
+// Panicking directly when a fixture fails makes it possible to identify the specific case, so unwrap/expect is allowed here.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use crate::domain::{
     DirOwn, DirRecord, DirTotals, ErrorList, ErrorListBuilder, ScanOutcome, ScanScope, ScanState,
-    Timestamp, WatchId, dir_flags,
+    SystemClock, Timestamp, WatchId, dir_flags,
 };
 
 use super::sqlite::SqliteStore;
@@ -128,14 +128,147 @@ fn storage_snapshot_retention_keeps_last_two() {
 }
 
 #[test]
+fn storage_commit_keeps_database_at_two_snapshots() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = store(&dir);
+    let id = WatchId::new();
+    let mut snapshot = outcome(1, ScanState::Complete);
+    let root = snapshot.dirs[0].clone();
+    snapshot.dirs.clear();
+    snapshot.dirs.push(root.clone());
+    for index in 1..2000 {
+        let mut child = root.clone();
+        child.dir_id = index;
+        child.parent_id = Some(0);
+        child.name = format!("d{index}");
+        child.path = format!("d{index}");
+        child.depth = 1;
+        snapshot.dirs.push(child);
+    }
+    let mut sizes = Vec::new();
+    for _ in 0..6 {
+        store.commit_full_scan(&id, &snapshot).expect("commit");
+        let connection = rusqlite::Connection::open(dir.path().join("dirscope.db"))
+            .expect("checkpoint connection");
+        connection
+            .execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+            .expect("checkpoint");
+        drop(connection);
+        sizes.push(
+            std::fs::metadata(dir.path().join("dirscope.db"))
+                .expect("database file")
+                .len(),
+        );
+    }
+    eprintln!("database sizes after six commits: {sizes:?}");
+    assert!(
+        sizes[5] < sizes[1] * 4 / 3,
+        "database must reuse freed pages: {sizes:?}"
+    );
+}
+
+fn deep_tree_outcome(dfs: bool) -> ScanOutcome {
+    struct Raw {
+        path: String,
+        parent: Option<usize>,
+        depth: u32,
+    }
+    let mut raws = vec![Raw {
+        path: String::new(),
+        parent: None,
+        depth: 0,
+    }];
+    let mut frontier = vec![0_usize];
+    for depth in 1..=7 {
+        let mut next = Vec::new();
+        for &parent in &frontier {
+            for index in 0..4 {
+                let path = if raws[parent].path.is_empty() {
+                    format!("d{index}")
+                } else {
+                    format!("{}/d{index}", raws[parent].path)
+                };
+                next.push(raws.len());
+                raws.push(Raw {
+                    path,
+                    parent: Some(parent),
+                    depth,
+                });
+            }
+        }
+        frontier = next;
+    }
+
+    fn walk(raws: &[Raw], index: usize, out: &mut Vec<usize>) {
+        out.push(index);
+        for child in 0..raws.len() {
+            if raws[child].parent == Some(index) {
+                walk(raws, child, out);
+            }
+        }
+    }
+    let mut order = Vec::new();
+    if dfs {
+        walk(&raws, 0, &mut order);
+    } else {
+        order.extend(0..raws.len());
+    }
+    let mut remap = vec![0_u64; raws.len()];
+    for (new, &old) in order.iter().enumerate() {
+        remap[old] = new as u64;
+    }
+
+    let template = outcome(1, ScanState::Complete);
+    let root = template.dirs[0].clone();
+    let mut dirs = Vec::new();
+    for (new, &old) in order.iter().enumerate() {
+        let raw = &raws[old];
+        let mut dir = root.clone();
+        dir.dir_id = new as u64;
+        dir.parent_id = raw.parent.map(|parent| remap[parent]);
+        dir.path = raw.path.clone();
+        dir.name = raw.path.rsplit('/').next().unwrap_or("").to_owned();
+        dir.depth = raw.depth;
+        dirs.push(dir);
+    }
+    ScanOutcome { dirs, ..template }
+}
+
+#[test]
+fn storage_deep_tree_size_is_independent_of_traversal_order() {
+    fn measure(snapshot: &ScanOutcome) -> u64 {
+        let dir = tempfile::tempdir().unwrap();
+        let store = store(&dir);
+        store.commit_full_scan(&WatchId::new(), snapshot).unwrap();
+        let connection = rusqlite::Connection::open(dir.path().join("dirscope.db")).unwrap();
+        connection
+            .execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+            .unwrap();
+        drop(connection);
+        std::fs::metadata(dir.path().join("dirscope.db"))
+            .unwrap()
+            .len()
+    }
+    let breadth_first = measure(&deep_tree_outcome(false));
+    let depth_first = measure(&deep_tree_outcome(true));
+    eprintln!("deep tree sizes: bfs={breadth_first}, dfs={depth_first}");
+    assert!(
+        depth_first <= breadth_first * 11 / 10,
+        "depth-first insertion must not bloat the database: bfs={breadth_first}, dfs={depth_first}"
+    );
+}
+
+#[test]
 fn storage_record_attempt() {
     let dir = tempfile::tempdir().unwrap();
     let id = WatchId::new();
     let store = store(&dir);
+    let at = Timestamp::from_nanoseconds(1_800_000_000_000_000_000).unwrap();
     store
-        .record_attempt(&id, ScanState::Cancelled, Some("user cancelled"))
+        .record_attempt(&id, ScanState::Cancelled, Some("user cancelled"), at)
         .unwrap();
     let status = store.watch_status(&id).unwrap();
+    assert_eq!(status.last_attempt_at, Some(at));
     assert_eq!(status.last_attempt_status, Some(ScanState::Cancelled));
     assert_eq!(
         status.last_attempt_message.as_deref(),
@@ -157,7 +290,7 @@ fn storage_subtree_refresh_recomputes_ancestors() {
     refreshed.scope = ScanScope::Subtree {
         path: "a".to_owned(),
     };
-    // 子树刷新只产出子树根，路径用相对监控目录根的形式。
+    // Subtree refresh produces only the subtree root, with paths relative to the watched directory root.
     refreshed.dirs.truncate(1);
     refreshed.dirs[0].path = "a".to_owned();
     refreshed.dirs[0].depth = 1;
@@ -184,6 +317,105 @@ fn storage_subtree_refresh_without_snapshot_is_not_found() {
         store.apply_subtree_refresh(&id, &result),
         Err(StorageError::NotFound)
     ));
+}
+
+#[test]
+fn storage_subtree_refresh_syncs_status_and_errors() {
+    let dir = tempfile::tempdir().unwrap();
+    let id = WatchId::new();
+    let store = store(&dir);
+    store
+        .commit_full_scan(&id, &outcome(100, ScanState::Complete))
+        .unwrap();
+
+    let mut refreshed = outcome(120, ScanState::Incomplete);
+    refreshed.scope = ScanScope::Subtree {
+        path: "a".to_owned(),
+    };
+    refreshed.dirs.truncate(1);
+    refreshed.dirs[0].path = "a".to_owned();
+    refreshed.dirs[0].depth = 1;
+    refreshed.dirs[0].parent_id = Some(0);
+    let mut errors = ErrorListBuilder::default();
+    errors.push_at(
+        "a/secret",
+        crate::domain::EntryErrorKind::PermissionDenied,
+        "denied",
+    );
+    refreshed.errors = errors.into_list();
+
+    let meta = store.apply_subtree_refresh(&id, &refreshed).unwrap();
+    assert_eq!(meta.status, ScanState::Incomplete);
+    assert_eq!(meta.errors_total, 1);
+    let details = store.errors(meta.scan_id, 0, 10).unwrap();
+    assert_eq!(details.len(), 1);
+    assert_eq!(details[0].path, "a/secret");
+
+    let mut healed = outcome(110, ScanState::Complete);
+    healed.scope = ScanScope::Subtree {
+        path: "a".to_owned(),
+    };
+    healed.dirs.truncate(1);
+    healed.dirs[0].path = "a".to_owned();
+    healed.dirs[0].depth = 1;
+    healed.dirs[0].parent_id = Some(0);
+    let meta = store.apply_subtree_refresh(&id, &healed).unwrap();
+    assert_eq!(meta.status, ScanState::Complete);
+    assert_eq!(meta.errors_total, 0);
+    assert!(store.errors(meta.scan_id, 0, 10).unwrap().is_empty());
+}
+
+#[test]
+fn storage_subtree_refresh_preserves_errors_outside_subtree() {
+    let dir = tempfile::tempdir().unwrap();
+    let id = WatchId::new();
+    let store = store(&dir);
+    let mut seeded = outcome(100, ScanState::Incomplete);
+    let mut errors = ErrorListBuilder::default();
+    errors.push_at("b/old", crate::domain::EntryErrorKind::Io, "old error");
+    seeded.errors = errors.into_list();
+    store.commit_full_scan(&id, &seeded).unwrap();
+
+    let mut refreshed = outcome(120, ScanState::Incomplete);
+    refreshed.scope = ScanScope::Subtree {
+        path: "a".to_owned(),
+    };
+    refreshed.dirs.truncate(1);
+    refreshed.dirs[0].path = "a".to_owned();
+    refreshed.dirs[0].depth = 1;
+    refreshed.dirs[0].parent_id = Some(0);
+    let mut errors = ErrorListBuilder::default();
+    errors.push_at(
+        "a/secret",
+        crate::domain::EntryErrorKind::PermissionDenied,
+        "denied",
+    );
+    refreshed.errors = errors.into_list();
+
+    let meta = store.apply_subtree_refresh(&id, &refreshed).unwrap();
+    assert_eq!(meta.errors_total, 2);
+    let paths: Vec<String> = store
+        .errors(meta.scan_id, 0, 10)
+        .unwrap()
+        .into_iter()
+        .map(|entry| entry.path)
+        .collect();
+    assert_eq!(paths, vec!["b/old".to_owned(), "a/secret".to_owned()]);
+
+    let mut healed = outcome(110, ScanState::Complete);
+    healed.scope = ScanScope::Subtree {
+        path: "a".to_owned(),
+    };
+    healed.dirs.truncate(1);
+    healed.dirs[0].path = "a".to_owned();
+    healed.dirs[0].depth = 1;
+    healed.dirs[0].parent_id = Some(0);
+    let meta = store.apply_subtree_refresh(&id, &healed).unwrap();
+    assert_eq!(meta.status, ScanState::Incomplete, "outside error remains");
+    assert_eq!(meta.errors_total, 1);
+    let details = store.errors(meta.scan_id, 0, 10).unwrap();
+    assert_eq!(details.len(), 1);
+    assert_eq!(details[0].path, "b/old");
 }
 
 #[test]
@@ -270,21 +502,48 @@ fn storage_corrupt_database_is_detected() {
 }
 
 #[test]
+fn storage_large_non_database_file_is_rejected_by_header() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("dirscope.db");
+    let file = std::fs::File::create(&path).unwrap();
+    file.set_len(64 * 1024 * 1024).unwrap();
+    assert!(matches!(
+        SqliteStore::open(&path),
+        Err(StorageError::Corrupt(_))
+    ));
+}
+
+#[test]
 fn storage_recover_corrupt_database_renames() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("dirscope.db");
     std::fs::write(&path, b"garbage").unwrap();
-    let renamed = super::sqlite::recover_corrupt_database(dir.path()).unwrap();
+    let renamed = super::sqlite::recover_corrupt_database(dir.path(), &SystemClock).unwrap();
     assert!(!path.exists());
     assert!(renamed.exists());
     assert!(renamed.to_string_lossy().contains("dirscope.db.corrupt-"));
 }
 
 #[test]
-fn storage_integrity_check() {
+fn storage_recover_corrupt_database_renames_wal_and_shm() {
     let dir = tempfile::tempdir().unwrap();
-    let store = store(&dir);
-    assert!(store.integrity_check().is_ok());
+    let path = dir.path().join("dirscope.db");
+    std::fs::write(&path, b"garbage").unwrap();
+    std::fs::write(dir.path().join("dirscope.db-wal"), b"wal").unwrap();
+    std::fs::write(dir.path().join("dirscope.db-shm"), b"shm").unwrap();
+
+    let renamed = super::sqlite::recover_corrupt_database(dir.path(), &SystemClock).unwrap();
+    assert!(!dir.path().join("dirscope.db-wal").exists());
+    assert!(!dir.path().join("dirscope.db-shm").exists());
+    let name = renamed.file_name().unwrap().to_string_lossy().into_owned();
+    assert_eq!(
+        std::fs::read(renamed.with_file_name(format!("{name}-wal"))).unwrap(),
+        b"wal"
+    );
+    assert_eq!(
+        std::fs::read(renamed.with_file_name(format!("{name}-shm"))).unwrap(),
+        b"shm"
+    );
 }
 
 #[test]
@@ -295,7 +554,7 @@ fn storage_atomicity_on_failed_batch() {
     store
         .commit_full_scan(&id, &outcome(100, ScanState::Complete))
         .unwrap();
-    // 用一个独立的连接注入触发器，让批量插入 dir_stats 时中途失败。
+    // Inject a trigger through a separate connection to make batch inserts into dir_stats fail midway.
     let connection = rusqlite::Connection::open(dir.path().join("dirscope.db")).unwrap();
     connection
         .execute_batch(

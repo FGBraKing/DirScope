@@ -1,31 +1,28 @@
-//! 待处理目录的队列。4-2 只跑串行路径，队列由调用线程独占。
+//! Queue of directories awaiting processing. 4-2 runs only the serial path, where the calling thread owns the queue.
 
 use std::collections::VecDeque;
 
-/// 先进先出的目录队列，保存节点在节点数组中的下标。
+/// LIFO directory stack storing node indices in the node array.
+///
+/// Depth-first traversal makes metadata for adjacent directories more likely to remain in the kernel cache, reducing traversal time on deep trees.
 #[derive(Debug, Default)]
 pub(crate) struct DirQueue {
     pending: VecDeque<u32>,
 }
 
 impl DirQueue {
-    /// 新建一个空队列。
+    /// Create an empty queue.
     pub(crate) fn new() -> Self {
         Self::default()
     }
 
-    /// 入队一个目录节点。
+    /// Enqueue one directory node.
     pub(crate) fn push(&mut self, node: u32) {
         self.pending.push_back(node);
     }
 
-    /// 取出下一个目录节点。
+    /// Take the next directory node: the most recently enqueued subdirectory has priority.
     pub(crate) fn pop(&mut self) -> Option<u32> {
-        self.pending.pop_front()
-    }
-
-    /// 队列里还有多少待处理目录。
-    pub(crate) fn len(&self) -> usize {
-        self.pending.len()
+        self.pending.pop_back()
     }
 }

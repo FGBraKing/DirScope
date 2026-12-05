@@ -1,0 +1,210 @@
+##### wide100k default jobs #####
+=== wide100k (jobs=default) ===
+entries: 100001
+warmup            real=2.21s maxrss=5MiB
+scan#1            real=0.29s maxrss=5MiB
+du#1              real=0.31s maxrss=31MiB
+scan#2            real=0.31s maxrss=5MiB
+du#2              real=0.33s maxrss=31MiB
+scan#3            real=0.33s maxrss=5MiB
+du#3              real=0.30s maxrss=31MiB
+median scan 0.31s   median du 0.31s   ratio 1.00
+db 1MiB
+list              real=0.00s maxrss=5MiB
+report --depth 1  real=0.00s maxrss=5MiB
+report (full)     real=0.00s maxrss=5MiB
+##### wide100k jobs=1 #####
+=== wide100k (jobs=1) ===
+entries: 100001
+warmup            real=0.32s maxrss=5MiB
+scan#1            real=0.36s maxrss=5MiB
+du#1              real=0.31s maxrss=31MiB
+scan#2            real=0.29s maxrss=5MiB
+du#2              real=0.31s maxrss=31MiB
+scan#3            real=0.31s maxrss=5MiB
+du#3              real=0.31s maxrss=31MiB
+median scan 0.31s   median du 0.31s   ratio 1.00
+db 1MiB
+list              real=0.00s maxrss=4MiB
+report --depth 1  real=0.00s maxrss=4MiB
+report (full)     real=0.00s maxrss=5MiB
+##### tree1m default jobs #####
+=== tree1m (jobs=default) ===
+entries: 1001111
+warmup            real=6.71s maxrss=6MiB
+scan#1            real=6.14s maxrss=6MiB
+du#1              real=8.80s maxrss=1MiB
+scan#2            real=4.66s maxrss=6MiB
+du#2              real=7.43s maxrss=1MiB
+scan#3            real=4.10s maxrss=6MiB
+du#3              real=7.78s maxrss=1MiB
+median scan 4.66s   median du 7.78s   ratio 0.60
+db 1MiB
+list              real=0.02s maxrss=5MiB
+report --depth 1  real=0.00s maxrss=5MiB
+report (full)     real=0.00s maxrss=5MiB
+##### tree1m jobs=1 #####
+=== tree1m (jobs=1) ===
+entries: 1001111
+warmup            real=7.88s maxrss=6MiB
+scan#1            real=13.02s maxrss=6MiB
+du#1              real=6.62s maxrss=1MiB
+scan#2            real=7.84s maxrss=6MiB
+du#2              real=7.89s maxrss=1MiB
+scan#3            real=7.39s maxrss=6MiB
+du#3              real=7.96s maxrss=1MiB
+median scan 7.84s   median du 7.89s   ratio 0.99
+db 1MiB
+list              real=0.02s maxrss=5MiB
+report --depth 1  real=0.00s maxrss=5MiB
+report (full)     real=0.00s maxrss=5MiB
+##### dirs200k default jobs #####
+=== dirs200k (jobs=default) ===
+entries: 401001
+warmup            real=5.08s maxrss=103MiB
+scan#1            real=4.30s maxrss=105MiB
+du#1              real=7.31s maxrss=1MiB
+scan#2            real=4.43s maxrss=110MiB
+du#2              real=7.00s maxrss=1MiB
+scan#3            real=4.62s maxrss=110MiB
+du#3              real=7.05s maxrss=1MiB
+median scan 4.43s   median du 7.05s   ratio 0.63
+db 53MiB
+list              real=0.22s maxrss=7MiB
+report --depth 1  real=0.11s maxrss=7MiB
+report (full)     real=0.11s maxrss=7MiB
+##### dirs200k jobs=1 #####
+=== dirs200k (jobs=1) ===
+entries: 401001
+warmup            real=7.24s maxrss=103MiB
+scan#1            real=8.46s maxrss=105MiB
+du#1              real=7.31s maxrss=1MiB
+scan#2            real=8.06s maxrss=110MiB
+du#2              real=7.11s maxrss=1MiB
+scan#3            real=7.69s maxrss=110MiB
+du#3              real=7.09s maxrss=1MiB
+median scan 8.06s   median du 7.11s   ratio 1.13
+db 53MiB
+list              real=0.23s maxrss=7MiB
+report --depth 1  real=0.11s maxrss=7MiB
+report (full)     real=0.11s maxrss=7MiB
+##### hl50k default jobs #####
+=== hl50k (jobs=default) ===
+entries: 100001
+warmup            real=0.46s maxrss=5MiB
+scan#1            real=0.21s maxrss=5MiB
+du#1              real=0.20s maxrss=16MiB
+scan#2            real=0.21s maxrss=5MiB
+du#2              real=0.21s maxrss=16MiB
+scan#3            real=0.21s maxrss=5MiB
+du#3              real=0.21s maxrss=16MiB
+median scan 0.21s   median du 0.21s   ratio 1.00
+db 1MiB
+list              real=0.00s maxrss=5MiB
+report --depth 1  real=0.00s maxrss=5MiB
+report (full)     real=0.00s maxrss=5MiB
+##### hl50k jobs=1 #####
+=== hl50k (jobs=1) ===
+entries: 100001
+warmup            real=0.21s maxrss=5MiB
+scan#1            real=0.20s maxrss=5MiB
+du#1              real=0.19s maxrss=16MiB
+scan#2            real=0.19s maxrss=5MiB
+du#2              real=0.21s maxrss=16MiB
+scan#3            real=0.19s maxrss=5MiB
+du#3              real=0.19s maxrss=16MiB
+median scan 0.19s   median du 0.19s   ratio 1.00
+db 1MiB
+list              real=0.00s maxrss=5MiB
+report --depth 1  real=0.00s maxrss=5MiB
+report (full)     real=0.00s maxrss=5MiB
+##### deep262k default jobs #####
+=== deep262k (jobs=default) ===
+entries: 393215
+warmup            real=6.62s maxrss=192MiB
+scan#1            real=5.62s maxrss=194MiB
+du#1              real=9.88s maxrss=1MiB
+scan#2            real=6.63s maxrss=200MiB
+du#2              real=9.80s maxrss=1MiB
+scan#3            real=6.55s maxrss=200MiB
+du#3              real=10.09s maxrss=1MiB
+median scan 6.55s   median du 9.88s   ratio 0.66
+db 91MiB
+list              real=0.37s maxrss=7MiB
+report --depth 1  real=0.16s maxrss=7MiB
+report (full)     real=0.19s maxrss=7MiB
+##### deep262k jobs=1 #####
+=== deep262k (jobs=1) ===
+entries: 393215
+warmup            real=10.13s maxrss=191MiB
+scan#1            real=10.88s maxrss=194MiB
+du#1              real=9.78s maxrss=1MiB
+scan#2            real=10.75s maxrss=200MiB
+du#2              real=9.65s maxrss=1MiB
+scan#3            real=11.02s maxrss=199MiB
+du#3              real=9.61s maxrss=1MiB
+median scan 10.88s   median du 9.65s   ratio 1.13
+db 91MiB
+list              real=1.01s maxrss=6MiB
+report --depth 1  real=0.19s maxrss=7MiB
+report (full)     real=0.18s maxrss=7MiB
+##### mix100k default jobs #####
+=== mix100k (jobs=default) ===
+entries: 101001
+warmup            real=0.65s maxrss=6MiB
+scan#1            real=0.08s maxrss=6MiB
+du#1              real=0.22s maxrss=1MiB
+scan#2            real=0.09s maxrss=6MiB
+du#2              real=0.21s maxrss=1MiB
+scan#3            real=0.09s maxrss=6MiB
+du#3              real=0.22s maxrss=1MiB
+median scan 0.09s   median du 0.22s   ratio 0.41
+db 1MiB
+list              real=0.00s maxrss=5MiB
+report --depth 1  real=0.00s maxrss=5MiB
+report (full)     real=0.00s maxrss=5MiB
+##### mix100k jobs=1 #####
+=== mix100k (jobs=1) ===
+entries: 101001
+warmup            real=0.23s maxrss=6MiB
+scan#1            real=0.23s maxrss=6MiB
+du#1              real=0.21s maxrss=1MiB
+scan#2            real=0.24s maxrss=6MiB
+du#2              real=0.22s maxrss=1MiB
+scan#3            real=0.23s maxrss=6MiB
+du#3              real=0.21s maxrss=1MiB
+median scan 0.23s   median du 0.21s   ratio 1.10
+db 1MiB
+list              real=0.00s maxrss=5MiB
+report --depth 1  real=0.00s maxrss=5MiB
+report (full)     real=0.00s maxrss=5MiB
+##### deep1m default jobs #####
+=== deep1m (jobs=default) ===
+entries: 1572863
+warmup            real=29.01s maxrss=767MiB
+scan#1            real=30.94s maxrss=770MiB
+du#1              real=51.58s maxrss=1MiB
+scan#2            real=32.66s maxrss=609MiB
+du#2              real=52.48s maxrss=1MiB
+scan#3            real=32.22s maxrss=625MiB
+du#3              real=55.17s maxrss=1MiB
+median scan 32.22s   median du 52.48s   ratio 0.61
+db 391MiB
+list              real=1.76s maxrss=7MiB
+report --depth 1  real=0.66s maxrss=7MiB
+report (full)     real=0.68s maxrss=7MiB
+##### deep1m jobs=1 #####
+=== deep1m (jobs=1) ===
+entries: 1572863
+warmup            real=48.95s maxrss=768MiB
+scan#1            real=55.05s maxrss=765MiB
+du#1              real=48.71s maxrss=1MiB
+scan#2            real=55.58s maxrss=609MiB
+du#2              real=50.57s maxrss=1MiB
+scan#3            real=53.44s maxrss=605MiB
+du#3              real=48.04s maxrss=1MiB
+median scan 55.05s   median du 48.71s   ratio 1.13
+db 391MiB
+list              real=1.77s maxrss=7MiB
+report --depth 1  real=0.68s maxrss=7MiB
+report (full)     real=0.70s maxrss=7MiB

@@ -1,6 +1,6 @@
-//! SqliteStore 的 SQL 实现。所有语句参数化，不拼接用户输入。
+//! SQL implementation for `SqliteStore`. All statements are parameterized; user input is never concatenated.
 
-use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
 use crate::domain::{
     DirRecord, DirTotals, EntryErrorKind, ErrorEntry, ScanOutcome, ScanState, SnapshotMeta,
@@ -25,12 +25,10 @@ pub(crate) fn commit_full_scan(
     watch_id: &WatchId,
     outcome: &ScanOutcome,
 ) -> Result<SnapshotMeta, StorageError> {
-    let transaction = connection.transaction()?;
+    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let root = outcome.dirs.first().ok_or(StorageError::NotFound)?;
-    let scan_id = insert_scan(&transaction, watch_id, outcome, &root.totals)?;
-    insert_dirs(&transaction, scan_id, &outcome.dirs)?;
-    insert_errors(&transaction, scan_id, &outcome.errors.entries)?;
 
+    // Query the status and delete the oldest snapshot first so the freed pages can be reused by the new snapshot within this transaction.
     let (current, previous): (Option<i64>, Option<i64>) = transaction
         .query_row(
             "SELECT current_scan_id, previous_scan_id FROM watch_state WHERE watch_id = ?1",
@@ -39,6 +37,18 @@ pub(crate) fn commit_full_scan(
         )
         .optional()?
         .unwrap_or((None, None));
+    if let Some(old) = previous {
+        // watch_state still references the oldest snapshot; clear the reference before deleting, or the foreign key will reject the deletion.
+        transaction.execute(
+            "UPDATE watch_state SET previous_scan_id = NULL WHERE watch_id = ?1",
+            params![watch_id.as_str()],
+        )?;
+        transaction.execute("DELETE FROM scans WHERE scan_id = ?1", params![old])?;
+    }
+
+    let scan_id = insert_scan(&transaction, watch_id, outcome, &root.totals)?;
+    insert_dirs(&transaction, scan_id, &outcome.dirs)?;
+    insert_errors(&transaction, scan_id, &outcome.errors.entries)?;
 
     transaction.execute(
         "INSERT INTO watch_state (watch_id, current_scan_id, previous_scan_id,
@@ -60,9 +70,6 @@ pub(crate) fn commit_full_scan(
         ],
     )?;
 
-    if let Some(old) = previous {
-        transaction.execute("DELETE FROM scans WHERE scan_id = ?1", params![old])?;
-    }
     transaction.commit()?;
 
     Ok(snapshot_meta(scan_id, watch_id, outcome, &root.totals))
@@ -73,7 +80,7 @@ pub(crate) fn apply_subtree_refresh(
     watch_id: &WatchId,
     outcome: &ScanOutcome,
 ) -> Result<SnapshotMeta, StorageError> {
-    let transaction = connection.transaction()?;
+    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let current: Option<i64> = transaction
         .query_row(
             "SELECT current_scan_id FROM watch_state WHERE watch_id = ?1",
@@ -97,7 +104,7 @@ pub(crate) fn apply_subtree_refresh(
         .optional()?;
     let (target_id, parent_id) = target.ok_or(StorageError::NotFound)?;
 
-    // 路径前缀删除：区间 [P/, P0) 覆盖 P 之下所有路径。
+    // Path-prefix deletion: the range [P/, P0) covers all paths under P.
     let descendant_lower = format!("{subtree_path}/");
     let descendant_upper = format!("{subtree_path}0");
     transaction.execute(
@@ -118,7 +125,7 @@ pub(crate) fn apply_subtree_refresh(
         .unwrap_or(0);
     insert_dirs_with_base(&transaction, scan_id, &outcome.dirs, base, parent_id)?;
 
-    // 沿祖先链重算合计，并给每个受影响的祖先加 TOTALS_PARTIAL。
+    // Recompute totals along the ancestor chain and add TOTALS_PARTIAL to each affected ancestor.
     if let Some(mut ancestor) = parent_id {
         loop {
             recompute_ancestor(&transaction, scan_id, ancestor)?;
@@ -137,6 +144,18 @@ pub(crate) fn apply_subtree_refresh(
         }
     }
 
+    let errors_total = replace_subtree_errors(
+        &transaction,
+        scan_id,
+        &subtree_path,
+        &outcome.errors.entries,
+        outcome.errors.total,
+    )?;
+    let status = if errors_total == 0 {
+        "complete"
+    } else {
+        "incomplete"
+    };
     let (logical, allocated, total_files, total_dirs, errors): (u64, u64, u64, u64, u32) =
         transaction.query_row(
             "SELECT logical_size, allocated_size, total_files, total_dirs, subtree_errors
@@ -153,17 +172,19 @@ pub(crate) fn apply_subtree_refresh(
             },
         )?;
     transaction.execute(
-        "UPDATE scans SET logical_size = ?2, allocated_size = ?3, total_files = ?4,
-             total_dirs = ?5, subtree_errors = ?6,
-             partial_refresh_count = partial_refresh_count + 1, last_partial_at = ?7
+        "UPDATE scans SET status = ?2, logical_size = ?3, allocated_size = ?4,
+             total_files = ?5, total_dirs = ?6, subtree_errors = ?7, errors_total = ?8,
+             partial_refresh_count = partial_refresh_count + 1, last_partial_at = ?9
          WHERE scan_id = ?1",
         params![
             scan_id,
+            status,
             logical,
             allocated,
             total_files,
             total_dirs,
             errors,
+            errors_total,
             outcome.finished_at.to_string(),
         ],
     )?;
@@ -172,7 +193,7 @@ pub(crate) fn apply_subtree_refresh(
              last_attempt_message = ?4 WHERE watch_id = ?1",
         params![
             watch_id.as_str(),
-            attempt_status(outcome.status),
+            status,
             outcome.finished_at.to_string(),
             Option::<String>::None,
         ],
@@ -180,6 +201,56 @@ pub(crate) fn apply_subtree_refresh(
     let current_meta = super::queries_read::load_scan_meta(&transaction, scan_id)?;
     transaction.commit()?;
     Ok(current_meta)
+}
+
+/// Replace error entries within a subtree, retain old entries outside it, and return the new total error count.
+///
+/// `scan_errors` has no subtree column, so ownership is determined by the relative path prefix; renumber before writing back,
+/// to avoid conflicting with the retained `seq` primary keys.
+fn replace_subtree_errors(
+    transaction: &Transaction<'_>,
+    scan_id: i64,
+    subtree_path: &str,
+    entries: &[ErrorEntry],
+    total: u32,
+) -> Result<u32, StorageError> {
+    let lower = format!("{subtree_path}/");
+    let upper = format!("{subtree_path}0");
+    let retained: Vec<ErrorEntry> = {
+        let mut statement = transaction.prepare(
+            "SELECT path, kind, message FROM scan_errors
+             WHERE scan_id = ?1 AND NOT (path = ?2 OR (path >= ?3 AND path < ?4))
+             ORDER BY seq",
+        )?;
+        let rows = statement.query_map(params![scan_id, subtree_path, lower, upper], |row| {
+            let kind: String = row.get(1)?;
+            Ok(ErrorEntry {
+                path: row.get(0)?,
+                kind: error_kind_from_str(&kind),
+                message: row.get(2)?,
+            })
+        })?;
+        rows.collect::<Result<Vec<_>, _>>()?
+    };
+    transaction.execute(
+        "DELETE FROM scan_errors WHERE scan_id = ?1",
+        params![scan_id],
+    )?;
+    let mut statement = transaction.prepare(
+        "INSERT INTO scan_errors (scan_id, seq, path, kind, message) VALUES (?1, ?2, ?3, ?4, ?5)",
+    )?;
+    for (seq, entry) in retained.iter().chain(entries.iter()).enumerate() {
+        statement.execute(params![
+            scan_id,
+            seq as u32,
+            entry.path,
+            error_kind(entry.kind),
+            entry.message,
+        ])?;
+    }
+    Ok(u32::try_from(retained.len())
+        .unwrap_or(u32::MAX)
+        .saturating_add(total))
 }
 
 fn recompute_ancestor(
@@ -198,7 +269,7 @@ fn recompute_ancestor(
              total_files = direct_files + COALESCE((
                SELECT SUM(total_files) FROM dir_stats c
                WHERE c.scan_id = dir_stats.scan_id AND c.parent_id = dir_stats.dir_id), 0),
-             total_dirs = 1 + direct_dirs + COALESCE((
+             total_dirs = 1 + COALESCE((
                SELECT SUM(total_dirs) FROM dir_stats c
                WHERE c.scan_id = dir_stats.scan_id AND c.parent_id = dir_stats.dir_id), 0),
              subtree_errors = errors_here + COALESCE((
@@ -284,8 +355,26 @@ fn insert_dirs(
     scan_id: i64,
     dirs: &[DirRecord],
 ) -> Result<(), StorageError> {
-    // base 是已分配的最大 dir_id；-1 让根从 0 开始，满足不变量 I-3。
-    insert_dirs_with_base(transaction, scan_id, dirs, -1, None)
+    // Insert in path lexicographic order so the dir_stats_path index is written sequentially. After a depth-first traversal the discovery order
+    // is no longer close to lexicographic order; random writes on a deep tree with a million directories significantly reduce index page fill factor.
+    let mut order: Vec<usize> = (0..dirs.len()).collect();
+    order.sort_by_key(|&index| &dirs[index].path);
+    let mut remap = vec![0_u64; dirs.len()];
+    for (new, &old) in order.iter().enumerate() {
+        remap[old] = new as u64;
+    }
+    let sorted: Vec<DirRecord> = order
+        .iter()
+        .map(|&old| {
+            let mut dir = dirs[old].clone();
+            if let Some(parent) = dir.parent_id {
+                dir.parent_id = Some(remap[parent as usize]);
+            }
+            dir
+        })
+        .collect();
+    // base is the largest allocated dir_id; -1 makes the root start at 0, satisfying invariant I-3.
+    insert_dirs_with_base(transaction, scan_id, &sorted, -1, None)
 }
 
 fn insert_dirs_with_base(
@@ -305,10 +394,12 @@ fn insert_dirs_with_base(
     )?;
     for (index, dir) in dirs.iter().enumerate() {
         let dir_id = base + index as i64 + 1;
+        // The parent_id values in the result set are 0-based, so an offset must be added consistently on insert;
+        // the root has no result-set parent, so use the original parent from the snapshot.
         let parent = if index == 0 {
-            root_parent
+            root_parent.map(|parent| parent as i64)
         } else {
-            dir.parent_id
+            dir.parent_id.map(|parent| base + parent as i64 + 1)
         };
         statement.execute(params![
             scan_id,

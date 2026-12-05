@@ -1,38 +1,38 @@
-//! JSON 输出：统一信封与辅助构造函数。
+//! JSON output: unified envelope and helper constructors.
 
 use serde::Serialize;
 
-/// 所有命令共用的 JSON 信封。
+/// JSON envelope shared by all commands.
 #[derive(Serialize)]
 pub struct Envelope<T: Serialize> {
-    /// 结构版本。
+    /// Envelope version.
     pub schema_version: u32,
-    /// 命令名。
+    /// Command name.
     pub command: String,
-    /// 是否成功。
+    /// Whether the command succeeded.
     pub ok: bool,
-    /// 成功时的数据。
+    /// Data on success.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub data: Option<T>,
-    /// 失败时的错误。
+    /// Error on failure.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<ErrorBody>,
-    /// 告警。
+    /// Warnings.
     pub warnings: Vec<String>,
 }
 
-/// 错误体。
+/// Error body.
 #[derive(Serialize)]
 pub struct ErrorBody {
-    /// 机器可读的错误码。
+    /// Machine-readable error code.
     pub code: String,
-    /// 错误说明。
+    /// Error description.
     pub message: String,
-    /// 对应的退出码。
+    /// Corresponding exit code.
     pub exit_code: i32,
 }
 
-/// 构造成功信封。
+/// Constructs a success envelope.
 pub fn success<T: Serialize>(command: &str, data: T, warnings: Vec<String>) -> Envelope<T> {
     Envelope {
         schema_version: 1,
@@ -44,7 +44,7 @@ pub fn success<T: Serialize>(command: &str, data: T, warnings: Vec<String>) -> E
     }
 }
 
-/// 构造失败信封。
+/// Constructs a failure envelope.
 pub fn failure<T: Serialize>(
     command: &str,
     code: &str,
@@ -66,10 +66,10 @@ pub fn failure<T: Serialize>(
     }
 }
 
-/// 输出一个信封到标准输出。
+/// Writes one envelope to stdout.
 pub fn print<T: Serialize>(envelope: &Envelope<T>) {
     match serde_json::to_string_pretty(envelope) {
-        Ok(text) => println!("{text}"),
+        Ok(text) => safe_println!("{text}"),
         Err(error) => eprintln!("cannot serialize output: {error}"),
     }
 }

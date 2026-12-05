@@ -1,23 +1,23 @@
-//! 条目分类：只按条目类型判定，隐藏与排除规则由扫描引擎在分类之前处理。
+//! Entry classification: determined only by entry type; the scan engine handles hidden and exclusion rules before classification.
 
 use crate::fs::{EntryKind, EntryStat};
 
-/// 条目的计数动作。
-// 变体名沿用 design/accounting.md 的契约，统一保留 Count 前缀。
+/// The counting action for an entry.
+// Variant names follow the contract in design/accounting.md and keep the Count prefix consistently.
 #[allow(clippy::enum_variant_names)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
-    /// 计入 `direct_files` 与大小。
+    /// Count toward `direct_files` and size.
     CountFile,
-    /// 计入 `direct_dirs` 与目录自身 inode 的块。
+    /// Count toward `direct_dirs` and the blocks of the directory's own inode.
     CountDir,
-    /// 计入 `symlinks`，不计大小。
+    /// Count toward `symlinks`; do not count size.
     CountSymlink,
-    /// 计入 `others`，不计大小。
+    /// Count toward `others`; do not count size.
     CountOther,
 }
 
-/// 按条目类型分类。
+/// Classify by entry type.
 pub fn classify(entry: &EntryStat) -> Action {
     match entry.kind {
         EntryKind::File => Action::CountFile,

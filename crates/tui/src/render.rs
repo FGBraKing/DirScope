@@ -1,42 +1,68 @@
-//! 渲染：把 App 的视图模型绘制到 Ratatui 缓冲区。
+//! Rendering: draws the App view model into a Ratatui buffer.
 
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, List, ListItem, Paragraph};
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-use crate::app::{App, Overlay, Screen, SortTarget};
+use dirscope_core::domain::{DisplayStatus, EntryErrorKind};
+use dirscope_core::service::{DisplayPreferences, format_absolute_time, format_relative_time};
+
+use crate::app::{App, Overlay, Screen, sort_keys};
 use crate::strings;
 use crate::theme::Role;
+use crate::widgets::progress::progress_line;
 
-/// 渲染一帧。
+/// Renders one frame.
 pub fn render(frame: &mut Frame<'_>, app: &App) {
     let area = frame.area();
+    let prefs = app.preferences;
     if app.too_small() {
         render_too_small(frame, area, app);
         return;
     }
     match app.screen {
-        Screen::Overview => render_overview(frame, area, app),
-        Screen::Explorer => render_explorer(frame, area, app),
+        Screen::Overview => render_overview(frame, area, app, prefs),
+        Screen::Explorer => render_explorer(frame, area, app, prefs),
     }
     if let Some(overlay) = &app.overlay {
         render_overlay(frame, area, app, overlay);
     }
 }
 
+/// Truncates text to the given display width, replacing the excess with an ellipsis.
+fn fit(text: &str, width: usize) -> String {
+    let width = width.max(1);
+    if text.width() <= width {
+        return text.to_owned();
+    }
+    let budget = width.saturating_sub(1);
+    let mut out = String::new();
+    let mut used = 0;
+    for ch in text.chars() {
+        let char_width = UnicodeWidthChar::width(ch).unwrap_or(0);
+        if used + char_width > budget {
+            break;
+        }
+        out.push(ch);
+        used += char_width;
+    }
+    out.push_str(strings::ELLIPSIS);
+    out
+}
+
 fn render_too_small(frame: &mut Frame<'_>, area: Rect, app: &App) {
     let text = strings::TOO_SMALL;
     let x = area.x + area.width.saturating_sub(text.len() as u16) / 2;
     let y = area.y + area.height / 2;
-    let paragraph = Paragraph::new(text).style(app.theme_style(Role::Warning));
+    let paragraph = Paragraph::new(text).style(app.theme.style(Role::Warning));
     frame.render_widget(
         paragraph,
         Rect::new(x, y, area.width.min(text.len() as u16), 1),
     );
 }
 
-fn render_overview(frame: &mut Frame<'_>, area: Rect, app: &App) {
+fn render_overview(frame: &mut Frame<'_>, area: Rect, app: &App, prefs: DisplayPreferences) {
     let [header, list_area, status, help] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Min(1),
@@ -45,77 +71,144 @@ fn render_overview(frame: &mut Frame<'_>, area: Rect, app: &App) {
     ])
     .areas(area);
 
-    let total = app
-        .overview
-        .aggregate
+    let aggregate = &app.overview.aggregate;
+    let total = aggregate
         .totals
-        .map(|totals| format_size(totals.allocated_size))
-        .unwrap_or_else(|| "-".to_owned());
-    let title = format!(
-        "{}  watches: {}  total: {}  files: {}  dirs: {}",
-        strings::TITLE,
-        app.overview.watches.len(),
-        total,
-        app.overview
-            .aggregate
-            .totals
-            .map(|t| t.total_files)
-            .unwrap_or(0),
-        app.overview
-            .aggregate
-            .totals
-            .map(|t| t.total_dirs)
-            .unwrap_or(0),
+        .map(|totals| format_size(totals.allocated_size, prefs))
+        .unwrap_or_else(|| strings::NO_SNAPSHOT.to_owned());
+    let estimated = if aggregate.estimated.estimated {
+        strings::ESTIMATED
+    } else {
+        ""
+    };
+    let errors = aggregate.totals.map(|t| t.subtree_errors).unwrap_or(0);
+    let title = fit(
+        &format!(
+            "{}  {} {}  {} {}{}  {} {}  {} {}  {} {}  {} {}",
+            strings::TITLE,
+            strings::LABEL_WATCHES,
+            app.overview.watches.len(),
+            strings::LABEL_TOTAL,
+            total,
+            estimated,
+            strings::LABEL_FILES,
+            aggregate.totals.map(|t| t.total_files).unwrap_or(0),
+            strings::LABEL_DIRS,
+            aggregate.totals.map(|t| t.total_dirs).unwrap_or(0),
+            strings::LABEL_ERRORS,
+            errors,
+            strings::LABEL_OVERLAPS,
+            aggregate.overlap_groups.len(),
+        ),
+        area.width as usize,
     );
     frame.render_widget(
-        Paragraph::new(title).style(app.theme_style(Role::Title)),
+        Paragraph::new(title).style(app.theme.style(Role::Title)),
         header,
     );
 
-    let items: Vec<ListItem> = app
-        .overview
-        .watches
-        .iter()
-        .enumerate()
-        .map(|(index, view)| {
-            let name = view
-                .watch
-                .path
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_else(|| view.watch.path.display().to_string());
-            let size = view
-                .totals
-                .map(|t| format_size(t.allocated_size))
-                .unwrap_or_else(|| strings::NO_SNAPSHOT.to_owned());
-            let state = display_label(view);
-            let line = Line::from(vec![
-                Span::styled(format!("{name:<20}"), app.theme_style(Role::Normal)),
-                Span::styled(format!("{size:>10}"), app.theme_style(Role::Normal)),
-                Span::styled(format!("  {state}"), app.theme_style(display_role(view))),
-            ]);
-            let item = ListItem::new(line);
-            if index == app.overview_list.cursor {
-                item.style(app.theme_style(Role::Selected))
-            } else {
-                item
-            }
-        })
-        .collect();
-    let widget = List::new(items).block(Block::default().borders(Borders::NONE));
-    frame.render_widget(widget, list_area);
+    if app.overview.watches.is_empty() {
+        frame.render_widget(
+            Paragraph::new(strings::EMPTY_WATCHES).style(app.theme.style(Role::Warning)),
+            list_area,
+        );
+    } else {
+        let height = list_area.height as usize;
+        let (start, end) = app
+            .overview_list
+            .visible_range(app.overview.watches.len(), height);
+        let name_width = (area.width / 3).clamp(8, 24) as usize;
+        let size_width = (area.width / 6).clamp(6, 12) as usize;
+        let items: Vec<ListItem> = app.overview.watches[start..end]
+            .iter()
+            .enumerate()
+            .map(|(row, view)| {
+                let name = view
+                    .watch
+                    .path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| view.watch.path.display().to_string());
+                let size = view
+                    .totals
+                    .map(|t| format_size(t.allocated_size, prefs))
+                    .unwrap_or_else(|| strings::NO_SNAPSHOT.to_owned());
+                let estimate = if view.estimated.estimated {
+                    strings::ESTIMATED
+                } else {
+                    ""
+                };
+                // A missing directory keeps its last snapshot so historical numbers are not read as current usage.
+                let historical = if view.status.display == DisplayStatus::Missing {
+                    strings::LAST_SNAPSHOT
+                } else {
+                    ""
+                };
+                let overlap = if view.covered_by.is_empty() {
+                    ""
+                } else {
+                    strings::OVERLAP
+                };
+                let warning = if is_warning(view.status.display) {
+                    strings::WARNING
+                } else {
+                    ""
+                };
+                let line = fit(
+                    &format!(
+                        "{:<name_width$}  {:>size_width$}{}{}  {}{}{}  {} {}  {} {}{}",
+                        fit(&name, name_width),
+                        size,
+                        estimate,
+                        historical,
+                        status_label(view.status.display),
+                        warning,
+                        overlap,
+                        strings::LABEL_FILES,
+                        view.totals.map(|t| t.total_files).unwrap_or(0),
+                        strings::LABEL_ERRORS_SHORT,
+                        view.errors_total,
+                        progress_summary(app, &view.watch.id),
+                    ),
+                    area.width as usize,
+                );
+                ListItem::new(line).style(row_style(app, start + row))
+            })
+            .collect();
+        let widget = List::new(items)
+            .block(Block::default().borders(Borders::NONE))
+            .highlight_style(app.theme.style(Role::Selected));
+        let mut state = app.overview_list.state();
+        frame.render_stateful_widget(widget, list_area, &mut state);
+    }
 
     let status_text = app
         .overview
         .watches
-        .get(app.overview_list.cursor)
-        .map(|view| view.watch.path.display().to_string())
+        .get(app.overview_list.cursor())
+        .map(|view| {
+            let progress = view
+                .progress
+                .as_ref()
+                .or_else(|| app.scan_progress.get(&view.watch.id));
+            match progress {
+                Some(progress) => format!(
+                    "{}  {}",
+                    view.watch.path.display(),
+                    progress_line(&view.watch.path.display().to_string(), progress)
+                ),
+                None => view.watch.path.display().to_string(),
+            }
+        })
         .unwrap_or_default();
-    frame.render_widget(Paragraph::new(status_text), status);
+    frame.render_widget(
+        Paragraph::new(fit(&status_line(app, &status_text), area.width as usize)),
+        status,
+    );
     frame.render_widget(Paragraph::new(strings::HELP_HINT), help);
 }
 
-fn render_explorer(frame: &mut Frame<'_>, area: Rect, app: &App) {
+fn render_explorer(frame: &mut Frame<'_>, area: Rect, app: &App, prefs: DisplayPreferences) {
     let [head1, head2, head3, head4, list_area, status, help] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Length(1),
@@ -133,110 +226,295 @@ fn render_explorer(frame: &mut Frame<'_>, area: Rect, app: &App) {
         return;
     };
     frame.render_widget(
-        Paragraph::new(format!("{}  /{path}", view.watch.path.display()))
-            .style(app.theme_style(Role::Title)),
+        Paragraph::new(fit(
+            &format!("{}  /{}", view.watch.path.display(), path),
+            area.width as usize,
+        ))
+        .style(app.theme.style(Role::Title)),
         head1,
     );
+    let partial = view.dir.flags & dirscope_core::domain::dir_flags::TOTALS_PARTIAL != 0;
+    let estimate = if view.dir.totals.total_files > 0 && partial {
+        strings::ESTIMATED
+    } else {
+        ""
+    };
+    let partial_hint = if partial { strings::PARTIAL_HINT } else { "" };
     frame.render_widget(
-        Paragraph::new(format!(
-            "total: {}  logical: {}",
-            format_size(view.dir.totals.allocated_size),
-            format_size(view.dir.totals.logical_size)
+        Paragraph::new(fit(
+            &format!(
+                "{} {}{}{}  {} {}",
+                strings::LABEL_TOTAL,
+                format_size(view.dir.totals.allocated_size, prefs),
+                estimate,
+                partial_hint,
+                strings::LABEL_LOGICAL,
+                format_size(view.dir.totals.logical_size, prefs)
+            ),
+            area.width as usize,
         )),
         head2,
     );
     frame.render_widget(
-        Paragraph::new(format!(
-            "files: {}  dirs: {}  errors: {}",
-            view.dir.totals.total_files, view.dir.totals.total_dirs, view.dir.totals.subtree_errors
+        Paragraph::new(fit(
+            &format!(
+                "{} {}  {} {}  {} {}",
+                strings::LABEL_FILES,
+                view.dir.totals.total_files,
+                strings::LABEL_DIRS,
+                view.dir.totals.total_dirs,
+                strings::LABEL_ERRORS,
+                view.dir.totals.subtree_errors
+            ),
+            area.width as usize,
         )),
         head3,
     );
+    let scan_time = if prefs.relative_time {
+        format_relative_time(view.snapshot.finished_at, app.now)
+    } else {
+        format_absolute_time(view.snapshot.finished_at)
+    };
     frame.render_widget(
-        Paragraph::new(format!(
-            "own: {}  scan: {}",
-            format_size(view.own_bytes),
-            view.snapshot.finished_at
+        Paragraph::new(fit(
+            &format!(
+                "{} {}  {} {}",
+                strings::LABEL_OWN,
+                format_size(view.own_bytes, prefs),
+                strings::LABEL_SCAN,
+                scan_time
+            ),
+            area.width as usize,
         )),
         head4,
     );
 
-    let items: Vec<ListItem> = view
-        .children
-        .iter()
-        .enumerate()
-        .map(|(index, child)| {
-            let line = Line::from(vec![
-                Span::styled(
-                    format!("{:<30}", child.record.name),
-                    app.theme_style(Role::Normal),
-                ),
-                Span::styled(
-                    format!("{:>10}", format_size(child.record.totals.allocated_size)),
-                    app.theme_style(Role::Normal),
-                ),
-                Span::styled(
-                    format!("  files: {}", child.record.totals.total_files),
-                    app.theme_style(Role::Normal),
-                ),
-            ]);
-            let item = ListItem::new(line);
-            if index == app.explorer_list.cursor {
-                item.style(app.theme_style(Role::Selected))
-            } else {
-                item
-            }
-        })
-        .collect();
-    frame.render_widget(List::new(items), list_area);
+    if view.children.is_empty() {
+        frame.render_widget(Paragraph::new(strings::EMPTY_CHILDREN), list_area);
+    } else {
+        let height = list_area.height as usize;
+        let (start, end) = app.explorer_list.visible_range(view.children.len(), height);
+        let name_width = (area.width / 3).clamp(8, 30) as usize;
+        let size_width = (area.width / 6).clamp(6, 12) as usize;
+        let items: Vec<ListItem> = view.children[start..end]
+            .iter()
+            .enumerate()
+            .map(|(row, child)| {
+                let estimate = if child.estimated {
+                    strings::ESTIMATED
+                } else {
+                    ""
+                };
+                let inaccessible =
+                    child.record.flags & dirscope_core::domain::dir_flags::INACCESSIBLE != 0;
+                let warning = if inaccessible || child.record.totals.subtree_errors > 0 {
+                    strings::WARNING
+                } else {
+                    ""
+                };
+                // FR-E-08: empty directories and inaccessible directories are shown separately and no longer share one error count.
+                let kind = if inaccessible {
+                    strings::NO_ACCESS
+                } else if child.record.totals.total_files == 0
+                    && child.record.totals.total_dirs == 1
+                {
+                    strings::EMPTY_DIR
+                } else {
+                    ""
+                };
+                let errors = if child.record.totals.subtree_errors > 0 {
+                    format!(
+                        "  {} {}",
+                        strings::LABEL_ERRORS_SHORT,
+                        child.record.totals.subtree_errors
+                    )
+                } else {
+                    String::new()
+                };
+                let line = fit(
+                    &format!(
+                        "{:<name_width$}  {:>size_width$}{}  {} {}{} {}{}",
+                        fit(&child.record.name, name_width),
+                        format_size(child.record.totals.allocated_size, prefs),
+                        estimate,
+                        strings::LABEL_FILES,
+                        child.record.totals.total_files,
+                        kind,
+                        warning,
+                        errors,
+                    ),
+                    area.width as usize,
+                );
+                ListItem::new(line).style(row_style(app, start + row))
+            })
+            .collect();
+        let widget = List::new(items).highlight_style(app.theme.style(Role::Selected));
+        let mut state = app.explorer_list.state();
+        frame.render_stateful_widget(widget, list_area, &mut state);
+    }
     let status_text = format!("{}  {}", watch_id, path);
-    frame.render_widget(Paragraph::new(status_text), status);
+    frame.render_widget(
+        Paragraph::new(fit(&status_line(app, &status_text), area.width as usize)),
+        status,
+    );
     frame.render_widget(Paragraph::new(strings::HELP_HINT), help);
+}
+
+fn row_style(app: &App, index: usize) -> ratatui::style::Style {
+    let selected = match app.screen {
+        Screen::Overview => app.overview_list.cursor() == index,
+        Screen::Explorer => app.explorer_list.cursor() == index,
+    };
+    if selected {
+        app.theme.style(Role::Selected)
+    } else {
+        app.theme.style(Role::Normal)
+    }
+}
+
+fn progress_summary(app: &App, id: &dirscope_core::domain::WatchId) -> String {
+    let progress = app.scan_progress.get(id);
+    progress
+        .map(|p| format!("  {} {}", strings::LABEL_ENTRIES, p.entries))
+        .unwrap_or_default()
+}
+
+fn status_line(app: &App, fallback: &str) -> String {
+    match &app.notice {
+        Some(notice) => notice.clone(),
+        None => fallback.to_owned(),
+    }
+}
+
+fn status_label(status: DisplayStatus) -> &'static str {
+    match status {
+        DisplayStatus::Queued => strings::QUEUED,
+        DisplayStatus::Running => strings::SCANNING,
+        DisplayStatus::Missing => strings::MISSING,
+        DisplayStatus::NeverScanned => strings::NO_SNAPSHOT,
+        DisplayStatus::Stale => strings::STALE,
+        DisplayStatus::Incomplete => strings::INCOMPLETE,
+        DisplayStatus::Complete => strings::COMPLETE,
+    }
+}
+
+fn is_warning(status: DisplayStatus) -> bool {
+    matches!(
+        status,
+        DisplayStatus::Missing | DisplayStatus::Incomplete | DisplayStatus::Stale
+    )
+}
+
+fn error_kind_label(kind: EntryErrorKind) -> &'static str {
+    match kind {
+        EntryErrorKind::PermissionDenied => strings::ERROR_PERMISSION,
+        EntryErrorKind::Io => strings::ERROR_IO,
+        EntryErrorKind::ResourceExhausted => strings::ERROR_RESOURCE,
+        EntryErrorKind::Other => strings::ERROR_OTHER,
+    }
 }
 
 fn render_overlay(frame: &mut Frame<'_>, area: Rect, app: &App, overlay: &Overlay) {
     let width = area.width.clamp(30, 80);
     let height = area.height.clamp(6, 20);
-    let x = area.x + (area.width - width) / 2;
-    let y = area.y + (area.height - height) / 2;
-    let rect = Rect::new(x, y, width, height);
+    let rect = crate::widgets::overlay::centered(area, width, height);
     frame.render_widget(Clear, rect);
     let block = Block::default().borders(Borders::ALL);
     frame.render_widget(block.clone(), rect);
     let inner = block.inner(rect);
     let (title, body) = match overlay {
-        Overlay::Help => (
-            strings::HELP_TITLE,
-            "? help  q quit  a add  d remove  s sort  i details  e errors  r refresh  R refresh all".to_owned(),
-        ),
+        Overlay::Help => (strings::HELP_TITLE, strings::HELP_BODY.to_owned()),
         Overlay::AddPath(form) => (
             strings::ADD_TITLE,
             format!("> {}\n{}", form.input.value, form.validation),
         ),
-        Overlay::ConfirmRemove(_) => (
-            strings::REMOVE_TITLE,
-            "Remove this watch and its scan data? [y/N]".to_owned(),
-        ),
-        Overlay::ConfirmQuit => (
-            strings::QUIT_TITLE,
-            "A scan is running. Quit and discard it? [y/N]".to_owned(),
-        ),
-        Overlay::SortMenu(target) => {
-            let current = match target {
-                SortTarget::Overview => app.overview_sort,
-                SortTarget::Explorer => app.explorer_sort,
-            };
-            (
-                strings::SORT_TITLE,
-                format!("Current: {current:?}\n↑↓ select  Enter confirm  Esc cancel"),
-            )
+        Overlay::ConfirmRemove(_) => (strings::REMOVE_TITLE, strings::REMOVE_BODY.to_owned()),
+        Overlay::ConfirmQuit => (strings::QUIT_TITLE, strings::QUIT_BODY.to_owned()),
+        Overlay::SortMenu(state) => {
+            let mut lines = Vec::new();
+            for (index, key) in sort_keys().into_iter().enumerate() {
+                let pointer = if index == state.selected { ">" } else { " " };
+                let current = if key == state.current {
+                    format!("  {}", strings::CURRENT_MARK)
+                } else {
+                    String::new()
+                };
+                lines.push(format!("{pointer} {key:?}{current}"));
+            }
+            lines.push(strings::SORT_HINT.to_owned());
+            (strings::SORT_TITLE, lines.join("\n"))
         }
-        Overlay::ErrorList(_) => (strings::ERRORS_TITLE, "PgUp/PgDn pages  Esc close".to_owned()),
-        Overlay::Details(_) => (strings::DETAILS_TITLE, "Esc close".to_owned()),
+        Overlay::ErrorList(state) => {
+            let mut lines = Vec::new();
+            let offset = state.page.saturating_mul(state.page_size);
+            let page = state
+                .watch_id
+                .as_ref()
+                .and_then(|id| app.service.errors(id, offset, state.page_size).ok());
+            match page {
+                Some(page) if !page.entries.is_empty() => {
+                    lines.push(format!(
+                        "{}  {} {}  {} {}",
+                        page.total,
+                        strings::LABEL_PAGE,
+                        state.page + 1,
+                        strings::LABEL_KINDS,
+                        page.by_kind
+                            .iter()
+                            .map(|(kind, count)| format!("{}={}", error_kind_label(*kind), count))
+                            .collect::<Vec<_>>()
+                            .join("  ")
+                    ));
+                    for entry in &page.entries {
+                        lines.push(fit(
+                            &format!(
+                                "{}  {}: {}",
+                                entry.path,
+                                error_kind_label(entry.kind),
+                                entry.message
+                            ),
+                            inner.width as usize,
+                        ));
+                    }
+                }
+                _ => lines.push(strings::NO_ERRORS.to_owned()),
+            }
+            lines.push(strings::ERRORS_HINT.to_owned());
+            (strings::ERRORS_TITLE, lines.join("\n"))
+        }
+        Overlay::Details(details) => {
+            let mut lines = vec![
+                format!("{} {}", strings::LABEL_PATH, details.watch.path.display()),
+                format!(
+                    "{} {}",
+                    strings::LABEL_STATUS,
+                    status_label(details.status.display)
+                ),
+            ];
+            if let Some(attempt) = &details.status.last_attempt {
+                lines.push(format!(
+                    "{} {:?} {}",
+                    strings::LABEL_LAST_ATTEMPT,
+                    attempt.status,
+                    attempt
+                        .message
+                        .as_deref()
+                        .unwrap_or(strings::DELTA_UNAVAILABLE)
+                ));
+            }
+            append_snapshot_lines(&mut lines, strings::LABEL_CURRENT, details.current.as_ref());
+            append_snapshot_lines(
+                &mut lines,
+                strings::LABEL_PREVIOUS,
+                details.previous.as_ref(),
+            );
+            lines.push(strings::CLOSE_HINT.to_owned());
+            (strings::DETAILS_TITLE, lines.join("\n"))
+        }
         Overlay::Fatal(message) => (strings::FATAL_TITLE, message.clone()),
     };
     frame.render_widget(
-        Paragraph::new(title).style(app.theme_style(Role::Title)),
+        Paragraph::new(title).style(app.theme.style(Role::Title)),
         Rect::new(inner.x, inner.y, inner.width, 1),
     );
     frame.render_widget(
@@ -250,42 +528,29 @@ fn render_overlay(frame: &mut Frame<'_>, area: Rect, app: &App, overlay: &Overla
     );
 }
 
-fn display_label(view: &dirscope_core::service::WatchView) -> &'static str {
-    use dirscope_core::domain::DisplayStatus;
-    match view.status.display {
-        DisplayStatus::Queued => "queued",
-        DisplayStatus::Running => strings::SCANNING,
-        DisplayStatus::Missing => strings::MISSING,
-        DisplayStatus::NeverScanned => strings::NO_SNAPSHOT,
-        DisplayStatus::Stale => strings::STALE,
-        DisplayStatus::Incomplete => strings::INCOMPLETE,
-        DisplayStatus::Complete => "complete",
+fn append_snapshot_lines(
+    lines: &mut Vec<String>,
+    label: &str,
+    snapshot: Option<&dirscope_core::domain::SnapshotMeta>,
+) {
+    match snapshot {
+        Some(snapshot) => lines.push(format!(
+            "{label}: {} {}  {} {}  {} {}  {} {}  {} {}",
+            strings::LABEL_SCAN_ID,
+            snapshot.scan_id,
+            strings::LABEL_FILES,
+            snapshot.totals.total_files,
+            strings::LABEL_DIRS,
+            snapshot.totals.total_dirs,
+            strings::LABEL_ERRORS,
+            snapshot.errors_total,
+            strings::LABEL_FINISHED,
+            snapshot.finished_at
+        )),
+        None => lines.push(format!("{label}: {}", strings::NO_SNAPSHOT)),
     }
 }
 
-fn display_role(view: &dirscope_core::service::WatchView) -> Role {
-    use dirscope_core::domain::DisplayStatus;
-    match view.status.display {
-        DisplayStatus::Missing | DisplayStatus::Incomplete => Role::Warning,
-        _ if view.estimated.estimated => Role::Estimated,
-        _ => Role::Normal,
-    }
+fn format_size(bytes: u64, prefs: DisplayPreferences) -> String {
+    dirscope_core::service::format_size(bytes, prefs.units, prefs.precision)
 }
-
-fn format_size(bytes: u64) -> String {
-    dirscope_core::service::format_size(bytes, dirscope_core::service::Units::Binary, 1)
-}
-
-impl App {
-    fn theme_style(&self, role: Role) -> ratatui::style::Style {
-        match role {
-            Role::Normal => Style::new(),
-            Role::Selected => Style::new().on_dark_gray().white().bold(),
-            Role::Title => Style::new().cyan().bold(),
-            Role::Warning => Style::new().yellow(),
-            Role::Estimated => Style::new().magenta(),
-        }
-    }
-}
-
-use ratatui::style::Style;

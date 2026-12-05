@@ -1,6 +1,6 @@
-//! 配置层：应用配置与监控清单的读写、路径规范化与展示格式化。
+//! Configuration layer: reading and writing application configuration and the watchlist, path normalization, and display formatting.
 //!
-//! 这一层只处理配置文件与数据目录，不访问被监控的用户目录。
+//! This layer only handles configuration files and the data directory; it does not access watched user directories.
 
 pub(crate) mod app_config;
 pub(crate) mod digest;
@@ -13,53 +13,53 @@ pub(crate) mod watchlist_file;
 
 use std::path::PathBuf;
 
-/// 配置层的错误。
+/// Errors from the configuration layer.
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
-    /// 找不到用户主目录。
+    /// Could not find the user's home directory.
     #[error("cannot determine user home directory")]
     HomeNotFound,
-    /// 配置文件语法错误，带文件、行号与列号。
+    /// Configuration file syntax error, with file, line number, and column number.
     #[error("config syntax error in {path}:{line}:{column}: {message}")]
     Syntax {
-        /// 文件路径。
+        /// File path.
         path: PathBuf,
-        /// 行号，从 1 开始。
+        /// Line number, starting from 1.
         line: usize,
-        /// 列号，从 1 开始。
+        /// Column number, starting from 1.
         column: usize,
-        /// 错误说明。
+        /// Error description.
         message: String,
     },
-    /// 类型或取值校验失败。
+    /// Type or value validation failed.
     #[error("invalid config value {key}: {message}")]
     InvalidValue {
-        /// 完整的键路径。
+        /// Full key path.
         key: String,
-        /// 错误说明。
+        /// Error description.
         message: String,
     },
-    /// 清单损坏。
+    /// Watchlist is corrupted.
     #[error("watchlist is invalid at entry {index}: {message}")]
     WatchlistInvalid {
-        /// 从 1 开始的条目序号。
+        /// 1-based entry index.
         index: usize,
-        /// 错误说明。
+        /// Error description.
         message: String,
     },
-    /// 文件或目录 I/O 失败。
+    /// File or directory I/O failed.
     #[error("config I/O error: {0}")]
     Io(#[from] std::io::Error),
-    /// TOML 解析失败。
+    /// TOML parsing failed.
     #[error("config parse error: {0}")]
     Toml(#[from] toml::de::Error),
 }
 
-/// 加载配置时产生的告警，不阻止启动。
+/// Warning produced while loading configuration; does not prevent startup.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ConfigWarning {
-    /// 完整的键路径。
+    /// Full key path.
     pub key: String,
-    /// 告警说明。
+    /// Warning description.
     pub message: String,
 }

@@ -1,103 +1,118 @@
-//! 应用服务层：展示层唯一的入口，编排配置、清单、存储、扫描与计量。
+//! Application service layer: the sole entry point for the UI, orchestrating configuration, the watchlist, storage, scanning, and accounting.
 //!
-//! 业务代码获取时间只通过 [`Clock`]；生产用 [`SystemClock`]，测试用固定时钟。
+//! Business code obtains time only through [`Clock`]; production uses [`SystemClock`] and tests use a fixed clock.
+
+/// Stale threshold from the configuration; supplied by the same display preferences to avoid parsing it in two places.
+pub(super) fn stale_threshold(config: &AppConfig) -> Duration {
+    DisplayPreferences::from_config(config).stale_after
+}
+
+/// Whether a snapshot is stale. Time always comes from the injected clock.
+pub(super) fn is_stale(now: Timestamp, finished_at: Timestamp, threshold: Duration) -> bool {
+    let elapsed = now
+        .as_nanoseconds()
+        .saturating_sub(finished_at.as_nanoseconds());
+    let limit = i128::try_from(threshold.as_nanos()).unwrap_or(i128::MAX);
+    elapsed > limit
+}
+
+/// Only database corruption permits `--recover-cache` to rename and rebuild; newer schema versions, I/O failures, and similar cases must not discard data.
+pub fn is_corrupt_storage_error(error: &ServiceError) -> bool {
+    matches!(error, ServiceError::Storage(StorageError::Corrupt(_)))
+}
 
 pub mod coordinator;
 pub mod views;
 
 mod app;
 mod inner;
+mod preferences;
 mod queries;
 #[cfg(test)]
 mod tests;
 
 pub use app::AppService;
 pub use coordinator::ScanEvent;
-// 展示层共用的格式化函数，由 config 重新导出。
+pub use preferences::{ColorMode, DisplayPreferences};
+// Shared display conventions and formatting functions, re-exported from an internal module.
+pub use crate::accounting::overview::{Delta, DeltaUnavailable, SizeBasis};
 pub use crate::config::format::{
     Units, format_absolute_time, format_duration, format_relative_time, format_size,
 };
 pub use crate::config::input_path::normalize as normalize_for_cli;
-// 数据库损坏时的恢复入口，不经过应用服务。
+// Recovery entry point for a corrupt database; bypasses the application service.
 pub use crate::storage::sqlite::recover_corrupt_database;
 pub use views::{
     ChildRow, CommitSummary, DirViewModel, ErrorPage, OverviewModel, Report, SortKey, WatchDetails,
     WatchReport, WatchView,
 };
 
-use std::path::PathBuf;
+use std::env;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use crate::config::app_config::{AppConfig, load_config_file};
 
 use crate::config::ConfigError;
-use crate::config::paths::resolve_paths;
+use crate::config::paths::{default_config_dir, resolve_paths};
 use crate::domain::{ScanFatalError, Timestamp, WatchId};
 use crate::storage::StorageError;
 
-/// 当前时间的来源。业务代码不直接读取系统时钟。
-pub trait Clock: Send + Sync {
-    /// 返回调用时刻的 UTC 时间点。
-    fn now(&self) -> Timestamp;
-}
-
-/// 生产环境使用的系统时钟。
-#[derive(Clone, Copy, Debug, Default)]
-pub struct SystemClock;
-
-impl Clock for SystemClock {
-    fn now(&self) -> Timestamp {
-        let nanos = jiff::Timestamp::now().as_nanosecond();
-        match Timestamp::from_nanoseconds(nanos) {
-            Ok(ts) => ts,
-            Err(_) => Timestamp::UNIX_EPOCH,
-        }
-    }
-}
-
-/// 测试使用的固定时钟，只在 `test-util` feature 下导出。
+// The clock is defined in the lower-level domain to avoid scan and storage depending back on service; the original public path is preserved here.
+pub use crate::domain::Clock;
 #[cfg(any(test, feature = "test-util"))]
-#[derive(Clone, Debug)]
-pub struct FixedClock {
-    now: Timestamp,
-}
+pub use crate::domain::FixedClock;
+pub use crate::domain::SystemClock;
 
-#[cfg(any(test, feature = "test-util"))]
-impl FixedClock {
-    /// 构造一个始终返回同一时间点的时钟。
-    pub fn new(now: Timestamp) -> Self {
-        Self { now }
-    }
-}
-
-#[cfg(any(test, feature = "test-util"))]
-impl Clock for FixedClock {
-    fn now(&self) -> Timestamp {
-        self.now
-    }
-}
-
-/// 命令行传入的覆盖项。
+/// Overrides passed on the command line.
 #[derive(Clone, Debug, Default)]
 pub struct RunOverrides {
-    /// 命令行指定的数据目录。
+    /// Configuration file specified on the command line.
+    pub config: Option<PathBuf>,
+    /// Data directory specified on the command line.
     pub data_dir: Option<PathBuf>,
-    /// 命令行指定的工作线程数。
+    /// Number of worker threads specified on the command line.
     pub jobs: Option<usize>,
 }
 
-/// 显式指定的文件路径，供测试与命令行使用。
+/// Explicit file paths, for tests and command-line use.
 #[derive(Clone, Debug)]
 pub struct AppPaths {
-    /// 配置文件路径。
+    /// Configuration file path.
     pub config_file: PathBuf,
-    /// 清单文件路径。
+    /// Watchlist file path.
     pub watchlist_file: PathBuf,
-    /// 数据目录。
+    /// Data directory.
     pub data_dir: PathBuf,
 }
 
+/// Convert a possibly relative data directory to an absolute path, because the configuration file is placed inside it.
+fn absolute(path: &Path) -> Result<PathBuf, ConfigError> {
+    if path.is_absolute() {
+        return Ok(path.to_path_buf());
+    }
+    Ok(env::current_dir()?.join(path))
+}
+
 impl AppPaths {
-    /// 按平台惯例解析路径，并应用命令行覆盖。
+    /// First locate the configuration file and read `storage.data_dir` from it, then resolve all paths.
+    /// The command-line `--data-dir` takes precedence over the configuration file.
+    ///
+    /// When only `--data-dir` is provided without `--config`, the configuration directory also uses the data directory:
+    /// the watchlist follows the configuration directory; otherwise `--data-dir` isolates only the database,
+    /// and `add` would still write to the watchlist in the platform default directory (NFR-D-02).
     pub fn resolve(overrides: &RunOverrides) -> Result<Self, ServiceError> {
-        let resolved = resolve_paths(None, overrides.data_dir.as_deref(), None)?;
+        let config_file = match (overrides.config.as_deref(), overrides.data_dir.as_deref()) {
+            (Some(path), _) => path.to_path_buf(),
+            (None, Some(data_dir)) => absolute(data_dir)?.join("config.toml"),
+            (None, None) => default_config_dir()?.join("config.toml"),
+        };
+        let (config, _warnings) = load_config_file(&config_file)?;
+        let resolved = resolve_paths(
+            Some(&config_file),
+            overrides.data_dir.as_deref(),
+            config.storage.data_dir.as_deref(),
+        )?;
         Ok(Self {
             config_file: resolved.config_file,
             watchlist_file: resolved.watchlist_file,
@@ -105,7 +120,7 @@ impl AppPaths {
         })
     }
 
-    /// 使用显式路径，供测试构造。
+    /// Use explicit paths, for test construction.
     pub fn new(config_file: PathBuf, watchlist_file: PathBuf, data_dir: PathBuf) -> Self {
         Self {
             config_file,
@@ -115,51 +130,51 @@ impl AppPaths {
     }
 }
 
-/// 清单操作错误。
+/// Watchlist operation errors.
 #[derive(Debug, thiserror::Error)]
 pub enum WatchlistError {
-    /// 路径不存在。
+    /// Path does not exist.
     #[error("path does not exist: {0}")]
     NotFound(String),
-    /// 路径不是目录。
+    /// Path is not a directory.
     #[error("path is not a directory: {0}")]
     NotDirectory(String),
-    /// 路径不可读。
+    /// Path is not readable.
     #[error("path is not readable: {0}")]
     Unreadable(String),
-    /// 与现有监控目录重复。
+    /// Duplicate of an existing watched directory.
     #[error("path is already watched: {0}")]
     Duplicate(String),
-    /// 找不到监控条目。
+    /// Watched entry not found.
     #[error("watch not found: {0}")]
     NotFoundWatch(String),
 }
 
-/// 应用服务错误。
+/// Application service errors.
 #[derive(Debug, thiserror::Error)]
 pub enum ServiceError {
-    /// 配置错误。
+    /// Configuration error.
     #[error(transparent)]
     Config(#[from] ConfigError),
-    /// 清单错误。
+    /// Watchlist error.
     #[error(transparent)]
     Watchlist(#[from] WatchlistError),
-    /// 扫描致命错误。
+    /// Fatal scan error.
     #[error(transparent)]
     Scan(#[from] ScanFatalError),
-    /// 存储错误。
+    /// Storage error.
     #[error(transparent)]
     Storage(#[from] StorageError),
-    /// 已在扫描中。
+    /// Scan already in progress.
     #[error("{0} is already being scanned")]
     AlreadyScanning(WatchId),
-    /// 扫描被取消。
+    /// Scan cancelled.
     #[error("scan cancelled")]
     Cancelled,
-    /// 参数非法。
+    /// Invalid argument.
     #[error("invalid argument: {0}")]
     InvalidArgument(String),
-    /// 一般说明。
+    /// General message.
     #[error("{0}")]
     Message(String),
 }

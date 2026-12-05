@@ -1,0 +1,25 @@
+DirScope  watches: 1  total: 8.0 KiB  files: 2  dirs: 2  errors: 0  overlaps: 0
+w                              8.0 KiB  complete  files: 2  err: 0
+          ┌──────────────────────────────────────────────────────────────────────────────┐
+          │Help                                                                          │
+          │? help  q quit  c cancel scan  a add  d remove  s sort  i details  e errors  r│
+          │                                                                              │
+          │                                                                              │
+          │                                                                              │
+          │                                                                              │
+          │                                                                              │
+          │                                                                              │
+          │                                                                              │
+          │                                                                              │
+          │                                                                              │
+          │                                                                              │
+          │                                                                              │
+          │                                                                              │
+          │                                                                              │
+          │                                                                              │
+          │                                                                              │
+          │                                                                              │
+          └──────────────────────────────────────────────────────────────────────────────┘
+/w
+? help  q quit  c cancel
+-- styles --

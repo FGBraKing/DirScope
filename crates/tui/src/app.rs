@@ -1,118 +1,173 @@
-//! 应用状态与事件处理。界面状态只在主线程修改。
+//! Application state and event handling. UI state is modified only on the main thread.
 
 use std::collections::HashMap;
 
 use crossterm::event::KeyEvent;
-use dirscope_core::domain::{Timestamp, WatchId};
+use dirscope_core::domain::{ProgressSnapshot, Timestamp, WatchId};
 use dirscope_core::service::{
-    AppService, DirViewModel, OverviewModel, ScanEvent, SortKey, WatchDetails,
+    AppService, DirViewModel, DisplayPreferences, OverviewModel, ScanEvent, SortKey, WatchDetails,
 };
 
 use crate::event::UiEvent;
 use crate::keys;
+use crate::strings;
+use crate::theme::Theme;
 use crate::widgets::list_view::ListView;
 use crate::widgets::text_input::TextInput;
 
-/// 当前屏幕。
+/// Current screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Screen {
-    /// 总览。
+    /// Overview.
     Overview,
-    /// 目录浏览器。
+    /// Directory browser.
     Explorer,
 }
 
-/// 排序菜单的目标。
+/// Target of the sort menu.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SortTarget {
-    /// 总览列表。
+    /// Overview list.
     Overview,
-    /// 浏览器列表。
+    /// Browser list.
     Explorer,
 }
 
-/// 添加目录弹层的状态。
+/// Options in the sort menu.
+pub fn sort_keys() -> [SortKey; 6] {
+    [
+        SortKey::SizeDesc,
+        SortKey::SizeAsc,
+        SortKey::NameAsc,
+        SortKey::NameDesc,
+        SortKey::FilesDesc,
+        SortKey::FilesAsc,
+    ]
+}
+
+/// State of the add-directory overlay.
 #[derive(Clone, Debug, Default)]
 pub struct AddForm {
-    /// 文本输入。
+    /// Text input.
     pub input: TextInput,
-    /// 校验结果说明。
+    /// Validation result message.
     pub validation: String,
-    /// 是否可以添加。
+    /// Whether the watch can be added.
     pub can_add: bool,
 }
 
-/// 错误列表弹层状态。
+/// State of the error-list overlay.
 #[derive(Clone, Debug, Default)]
 pub struct ErrorListState {
-    /// 当前页。
+    /// Current page.
     pub page: u32,
-    /// 每页条数。
+    /// Entries per page.
     pub page_size: u32,
+    /// Watch directory to which the errors belong.
+    pub watch_id: Option<WatchId>,
 }
 
-/// 弹层。
+/// State of the sort menu.
+#[derive(Clone, Copy, Debug)]
+pub struct SortMenuState {
+    /// Sort target.
+    pub target: SortTarget,
+    /// Menu cursor position in [`sort_keys`].
+    pub selected: usize,
+    /// Currently active sort key.
+    pub current: SortKey,
+}
+
+impl SortMenuState {
+    /// Builds a sort menu with the cursor on the currently active item.
+    pub fn new(target: SortTarget, current: SortKey) -> Self {
+        let selected = sort_keys()
+            .iter()
+            .position(|key| *key == current)
+            .unwrap_or(0);
+        Self {
+            target,
+            selected,
+            current,
+        }
+    }
+}
+
+/// Overlay.
 #[derive(Clone, Debug)]
 pub enum Overlay {
-    /// 帮助。
+    /// Help.
     Help,
-    /// 添加目录。
+    /// Add directory.
     AddPath(Box<AddForm>),
-    /// 移除确认。
+    /// Remove confirmation.
     ConfirmRemove(WatchId),
-    /// 退出确认。
+    /// Quit confirmation.
     ConfirmQuit,
-    /// 排序菜单。
-    SortMenu(SortTarget),
-    /// 错误列表。
+    /// Sort menu.
+    SortMenu(SortMenuState),
+    /// Error list.
     ErrorList(ErrorListState),
-    /// 目录详情。
+    /// Directory details.
     Details(Box<WatchDetails>),
-    /// 阻断错误。
+    /// Blocking error.
     Fatal(String),
 }
 
-/// 应用状态。
+/// Application state.
 pub struct App {
-    /// 应用服务。
+    /// Application service.
     pub service: AppService,
-    /// 当前屏幕。
+    /// Current screen.
     pub screen: Screen,
-    /// 当前弹层。
+    /// Current overlay.
     pub overlay: Option<Overlay>,
-    /// 总览模型。
+    /// Overview model.
     pub overview: OverviewModel,
-    /// 总览排序。
+    /// Overview sort.
     pub overview_sort: SortKey,
-    /// 总览列表状态。
+    /// Overview list state.
     pub overview_list: ListView,
-    /// 浏览器状态：监控目录与当前路径。
+    /// Browser state: watched directory and current path.
     pub explorer: Option<(WatchId, String)>,
-    /// 浏览器视图缓存。
+    /// Browser view cache.
     pub explorer_cache: HashMap<String, DirViewModel>,
-    /// 浏览器排序。
+    /// Browser sort.
     pub explorer_sort: SortKey,
-    /// 浏览器列表状态。
+    /// Browser list state.
     pub explorer_list: ListView,
-    /// 当前时间。
+    /// Latest progress event, stored per watched directory.
+    pub scan_progress: HashMap<WatchId, ProgressSnapshot>,
+    /// Current time.
     pub now: Timestamp,
-    /// 是否需要重绘。
+    /// Whether a redraw is needed.
     pub dirty: bool,
-    /// 是否退出。
+    /// Whether to quit.
     pub quit: bool,
-    /// 终端尺寸。
+    /// Terminal size.
     pub size: (u16, u16),
-    /// 最近一次提示。
+    /// Latest message.
     pub notice: Option<String>,
+    /// Currently active display preferences.
+    pub preferences: DisplayPreferences,
+    /// Theme used for rendering.
+    pub theme: Theme,
 }
 
 impl App {
-    /// 构造应用状态并加载总览。
-    pub fn new(service: AppService, size: (u16, u16)) -> Self {
+    /// Constructs the application state and loads the overview.
+    pub fn new(
+        service: AppService,
+        size: (u16, u16),
+        preferences: DisplayPreferences,
+        theme: Theme,
+    ) -> Self {
         let overview = service.overview(SortKey::default());
         let clock_now = service.now_for_ui();
         Self {
             service,
+            preferences,
+            theme,
             screen: Screen::Overview,
             overlay: None,
             overview,
@@ -122,6 +177,7 @@ impl App {
             explorer_cache: HashMap::new(),
             explorer_sort: SortKey::default(),
             explorer_list: ListView::default(),
+            scan_progress: HashMap::new(),
             now: clock_now,
             dirty: true,
             quit: false,
@@ -130,18 +186,40 @@ impl App {
         }
     }
 
-    /// 终端是否过小。
+    /// Whether the terminal is too small.
     pub fn too_small(&self) -> bool {
         self.size.0 < 40 || self.size.1 < 10
     }
 
-    /// 刷新总览。
+    /// Height of the list area on the current screen, matching the fixed row layout in `render`.
+    pub fn list_height(&self) -> usize {
+        let chrome = match self.screen {
+            Screen::Overview => 4, // title + list + status + help
+            Screen::Explorer => 6, // 4 headers + list + status + help
+        };
+        self.size.1.saturating_sub(chrome) as usize
+    }
+
+    /// Number of list rows the current screen will build, used by virtualization tests to assert an upper bound.
+    pub fn rendered_row_count(&self) -> usize {
+        match self.screen {
+            Screen::Overview => self
+                .overview_list
+                .visible_range(self.overview.watches.len(), self.list_height()),
+            Screen::Explorer => self
+                .explorer_list
+                .visible_range(self.current_children_count(), self.list_height()),
+        }
+        .1
+    }
+
+    /// Refreshes the overview.
     pub fn refresh_overview(&mut self) {
         self.overview = self.service.overview(self.overview_sort);
         self.dirty = true;
     }
 
-    /// 处理一个界面事件。
+    /// Handles one UI event.
     pub fn handle(&mut self, event: UiEvent) {
         match event {
             UiEvent::Key(key) => self.handle_key(&key),
@@ -160,8 +238,15 @@ impl App {
                 self.now = self.service.now_for_ui();
                 self.dirty = true;
             }
-            UiEvent::Scan(ScanEvent::Progress { .. }) => self.dirty = true,
-            UiEvent::Scan(ScanEvent::Finished { .. }) => {
+            UiEvent::Scan(ScanEvent::Progress { watch_id, progress }) => {
+                self.scan_progress.insert(watch_id, progress);
+                self.refresh_overview();
+            }
+            UiEvent::Scan(ScanEvent::Finished { watch_id, result }) => {
+                self.scan_progress.remove(&watch_id);
+                if let Err(reason) = result {
+                    self.notice = Some(format!("{}: {}", strings::SCAN_FAILED, reason));
+                }
                 self.explorer_cache.clear();
                 self.refresh_overview();
                 self.reload_explorer();
@@ -202,6 +287,11 @@ impl App {
             self.overview_list.move_by(-1, len, height);
         } else if keys::is_down(key) {
             self.overview_list.move_by(1, len, height);
+        } else if keys::is_home(key) {
+            self.overview_list.move_to(0, len, height);
+        } else if keys::is_end(key) {
+            self.overview_list
+                .move_to(len.saturating_sub(1), len, height);
         } else if key.code == crossterm::event::KeyCode::PageUp {
             self.overview_list.move_page(false, len, height);
         } else if key.code == crossterm::event::KeyCode::PageDown {
@@ -215,7 +305,10 @@ impl App {
                 self.overlay = Some(Overlay::ConfirmRemove(watch));
             }
         } else if key.code == crossterm::event::KeyCode::Char('s') {
-            self.overlay = Some(Overlay::SortMenu(SortTarget::Overview));
+            self.overlay = Some(Overlay::SortMenu(SortMenuState::new(
+                SortTarget::Overview,
+                self.overview_sort,
+            )));
         } else if key.code == crossterm::event::KeyCode::Char('i') {
             if let Some(watch) = self.selected_watch_id()
                 && let Ok(details) = self.service.watch_details(&watch)
@@ -223,10 +316,11 @@ impl App {
                 self.overlay = Some(Overlay::Details(Box::new(details)));
             }
         } else if key.code == crossterm::event::KeyCode::Char('e') {
-            self.overlay = Some(Overlay::ErrorList(ErrorListState {
-                page: 0,
-                page_size: 10,
-            }));
+            self.overlay = Some(Overlay::ErrorList(self.error_list_state()));
+        } else if key.code == crossterm::event::KeyCode::Char('c') {
+            if let Some(watch) = self.selected_watch_id() {
+                self.cancel_scan(&watch);
+            }
         } else if key.code == crossterm::event::KeyCode::Char('r') {
             if let Some(watch) = self.selected_watch_id() {
                 let _ = self
@@ -249,6 +343,11 @@ impl App {
             self.explorer_list.move_by(-1, len, height);
         } else if keys::is_down(key) {
             self.explorer_list.move_by(1, len, height);
+        } else if keys::is_home(key) {
+            self.explorer_list.move_to(0, len, height);
+        } else if keys::is_end(key) {
+            self.explorer_list
+                .move_to(len.saturating_sub(1), len, height);
         } else if keys::is_enter(key) {
             self.enter_child();
         } else if keys::is_back(key) {
@@ -260,7 +359,10 @@ impl App {
                 self.overlay = Some(Overlay::ConfirmRemove(watch.clone()));
             }
         } else if key.code == crossterm::event::KeyCode::Char('s') {
-            self.overlay = Some(Overlay::SortMenu(SortTarget::Explorer));
+            self.overlay = Some(Overlay::SortMenu(SortMenuState::new(
+                SortTarget::Explorer,
+                self.explorer_sort,
+            )));
         } else if key.code == crossterm::event::KeyCode::Char('i') {
             if let Some((watch, _)) = &self.explorer
                 && let Ok(details) = self.service.watch_details(watch)
@@ -268,10 +370,11 @@ impl App {
                 self.overlay = Some(Overlay::Details(Box::new(details)));
             }
         } else if key.code == crossterm::event::KeyCode::Char('e') {
-            self.overlay = Some(Overlay::ErrorList(ErrorListState {
-                page: 0,
-                page_size: 10,
-            }));
+            self.overlay = Some(Overlay::ErrorList(self.error_list_state()));
+        } else if key.code == crossterm::event::KeyCode::Char('c') {
+            if let Some(watch) = self.explorer.as_ref().map(|(watch, _)| watch.clone()) {
+                self.cancel_scan(&watch);
+            }
         } else if key.code == crossterm::event::KeyCode::Char('r') {
             self.refresh_subtree();
         } else if key.code == crossterm::event::KeyCode::Char('R') {
@@ -301,11 +404,17 @@ impl App {
                             Ok(_) => {
                                 self.refresh_overview();
                                 self.notice = None;
+                                self.overlay = None;
+                                self.dirty = true;
+                                return;
                             }
-                            Err(error) => form.validation = error.to_string(),
+                            Err(error) => {
+                                form.validation = format!("{}: {}", strings::ADD_FAILED, error);
+                                form.can_add = false;
+                            }
                         }
                     }
-                    self.overlay = None;
+                    self.overlay = Some(Overlay::AddPath(form));
                 } else if key.code == crossterm::event::KeyCode::Esc {
                     self.overlay = None;
                 } else {
@@ -331,16 +440,22 @@ impl App {
                     self.overlay = None;
                 }
             }
-            Overlay::SortMenu(target) => {
+            Overlay::SortMenu(mut state) => {
                 if key.code == KeyCode::Enter {
-                    self.apply_sort(target);
+                    let keys = sort_keys();
+                    let selected = keys[state.selected];
+                    self.apply_sort(state.target, selected);
                     self.overlay = None;
+                    return;
                 } else if key.code == KeyCode::Esc {
                     self.overlay = None;
-                } else if keys::is_up(key) || keys::is_down(key) {
-                    self.cycle_sort(target, keys::is_down(key));
-                    self.overlay = Some(Overlay::SortMenu(target));
+                    return;
+                } else if keys::is_up(key) {
+                    state.selected = state.selected.saturating_sub(1);
+                } else if keys::is_down(key) {
+                    state.selected = (state.selected + 1).min(sort_keys().len() - 1);
                 }
+                self.overlay = Some(Overlay::SortMenu(state));
             }
             Overlay::ErrorList(mut state) => {
                 if key.code == KeyCode::PageDown {
@@ -372,67 +487,70 @@ impl App {
         }
         let check = service.check_path(&form.input.value);
         if !check.exists {
-            form.validation = "path does not exist".to_owned();
+            form.validation = strings::PATH_NOT_FOUND.to_owned();
             form.can_add = false;
         } else if !check.is_dir {
-            form.validation = "path is not a directory".to_owned();
+            form.validation = strings::PATH_NOT_DIRECTORY.to_owned();
             form.can_add = false;
         } else if !check.readable {
-            form.validation = "path is not readable".to_owned();
+            form.validation = strings::PATH_NOT_READABLE.to_owned();
             form.can_add = false;
         } else if check.duplicate_of.is_some() {
-            form.validation = "path is already watched".to_owned();
+            form.validation = strings::PATH_ALREADY_WATCHED.to_owned();
             form.can_add = false;
         } else if !check.covered_by.is_empty() {
-            form.validation = "overlaps an existing watch".to_owned();
+            form.validation = strings::PATH_OVERLAPS.to_owned();
             form.can_add = true;
         } else {
-            form.validation = "ready to add".to_owned();
+            form.validation = strings::READY_TO_ADD.to_owned();
             form.can_add = true;
         }
     }
 
-    fn apply_sort(&mut self, target: SortTarget) {
+    fn apply_sort(&mut self, target: SortTarget, key: SortKey) {
         match target {
             SortTarget::Overview => {
-                self.overview = self.service.overview(self.overview_sort);
+                self.overview_sort = key;
+                self.overview = self.service.overview(key);
+                self.overview_list
+                    .move_to(0, self.overview.watches.len(), self.list_height());
             }
             SortTarget::Explorer => {
+                self.explorer_sort = key;
                 self.explorer_cache.clear();
                 self.reload_explorer();
+                self.explorer_list
+                    .move_to(0, self.current_children_count(), self.list_height());
             }
         }
     }
 
-    fn cycle_sort(&mut self, target: SortTarget, forward: bool) {
-        let all = [
-            SortKey::SizeDesc,
-            SortKey::SizeAsc,
-            SortKey::NameAsc,
-            SortKey::NameDesc,
-            SortKey::FilesDesc,
-            SortKey::FilesAsc,
-        ];
-        let current = match target {
-            SortTarget::Overview => self.overview_sort,
-            SortTarget::Explorer => self.explorer_sort,
-        };
-        let index = all.iter().position(|key| *key == current).unwrap_or(0);
-        let next = if forward {
-            (index + 1) % all.len()
+    fn cancel_scan(&mut self, watch_id: &WatchId) {
+        let cancelled = self.service.cancel(watch_id);
+        self.notice = Some(if cancelled {
+            strings::SCAN_CANCEL_REQUESTED.to_owned()
         } else {
-            (index + all.len() - 1) % all.len()
+            strings::NO_ACTIVE_SCAN.to_owned()
+        });
+        self.dirty = true;
+    }
+
+    fn error_list_state(&self) -> ErrorListState {
+        let watch_id = match self.screen {
+            Screen::Overview => self.selected_watch_id(),
+            Screen::Explorer => self.explorer.as_ref().map(|(watch, _)| watch.clone()),
         };
-        match target {
-            SortTarget::Overview => self.overview_sort = all[next],
-            SortTarget::Explorer => self.explorer_sort = all[next],
+        ErrorListState {
+            page: 0,
+            page_size: 10,
+            watch_id,
         }
     }
 
     fn selected_watch_id(&self) -> Option<WatchId> {
         self.overview
             .watches
-            .get(self.overview_list.cursor)
+            .get(self.overview_list.cursor())
             .map(|view| view.watch.id.clone())
     }
 
@@ -454,7 +572,7 @@ impl App {
             Some(view) => view.clone(),
             None => return,
         };
-        let Some(child) = view.children.get(self.explorer_list.cursor) else {
+        let Some(child) = view.children.get(self.explorer_list.cursor()) else {
             return;
         };
         let next_path = if path.is_empty() {
@@ -489,12 +607,20 @@ impl App {
         let Some((watch, path)) = self.explorer.clone() else {
             return;
         };
-        let scope = if path.is_empty() {
+        let _ = self
+            .service
+            .enqueue_scan(&watch, Self::refresh_scope(&path));
+    }
+
+    /// In the browser, `r` refreshes the current path; the root path keeps a full scan.
+    fn refresh_scope(path: &str) -> dirscope_core::domain::ScanScope {
+        if path.is_empty() {
             dirscope_core::domain::ScanScope::Full
         } else {
-            dirscope_core::domain::ScanScope::Subtree { path }
-        };
-        let _ = self.service.enqueue_scan(&watch, scope);
+            dirscope_core::domain::ScanScope::Subtree {
+                path: path.to_owned(),
+            }
+        }
     }
 
     fn reload_explorer(&mut self) {
@@ -506,7 +632,7 @@ impl App {
                 self.explorer_cache.insert(path, view);
             }
             Err(_) => {
-                self.notice = Some("path not in snapshot".to_owned());
+                self.notice = Some(strings::PATH_NOT_IN_SNAPSHOT.to_owned());
                 self.screen = Screen::Overview;
                 self.explorer = None;
             }
@@ -523,10 +649,6 @@ impl App {
             .unwrap_or(0)
     }
 
-    fn list_height(&self) -> usize {
-        self.size.1.saturating_sub(8) as usize
-    }
-
     fn request_quit(&mut self) {
         if self.service.active_scans().is_empty() {
             self.quit = true;
@@ -537,3 +659,54 @@ impl App {
 }
 
 use crossterm::event::KeyCode;
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::expect_used, clippy::unwrap_used)]
+
+    use super::{App, Screen, SortMenuState, sort_keys};
+    use dirscope_core::domain::ScanScope;
+    use dirscope_core::service::{AppPaths, AppService, RunOverrides, SortKey};
+
+    #[test]
+    fn explorer_refresh_uses_subtree_except_at_root() {
+        assert_eq!(App::refresh_scope(""), ScanScope::Full);
+        assert_eq!(
+            App::refresh_scope("a/x"),
+            ScanScope::Subtree {
+                path: "a/x".to_owned()
+            }
+        );
+    }
+
+    #[test]
+    fn list_height_matches_screen_layout_chrome() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let paths = AppPaths::new(
+            temp.path().join("config.toml"),
+            temp.path().join("watchlist.toml"),
+            temp.path().to_path_buf(),
+        );
+        let (service, _) = AppService::open(paths, &RunOverrides::default()).expect("service");
+        let preferences = service.display_preferences();
+        let mut app = App::new(
+            service,
+            (100, 24),
+            preferences,
+            crate::theme::Theme::plain(),
+        );
+        assert_eq!(app.list_height(), 20);
+        app.screen = Screen::Explorer;
+        assert_eq!(app.list_height(), 18);
+    }
+
+    #[test]
+    fn sort_menu_state_starts_on_current_key() {
+        for (index, key) in sort_keys().into_iter().enumerate() {
+            let state = SortMenuState::new(super::SortTarget::Overview, key);
+            assert_eq!(state.selected, index);
+            assert_eq!(state.current, key);
+        }
+        assert_eq!(sort_keys()[2], SortKey::NameAsc);
+    }
+}
