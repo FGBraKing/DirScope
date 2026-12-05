@@ -187,6 +187,105 @@ fn storage_subtree_refresh_without_snapshot_is_not_found() {
 }
 
 #[test]
+fn storage_subtree_refresh_syncs_status_and_errors() {
+    let dir = tempfile::tempdir().unwrap();
+    let id = WatchId::new();
+    let store = store(&dir);
+    store
+        .commit_full_scan(&id, &outcome(100, ScanState::Complete))
+        .unwrap();
+
+    let mut refreshed = outcome(120, ScanState::Incomplete);
+    refreshed.scope = ScanScope::Subtree {
+        path: "a".to_owned(),
+    };
+    refreshed.dirs.truncate(1);
+    refreshed.dirs[0].path = "a".to_owned();
+    refreshed.dirs[0].depth = 1;
+    refreshed.dirs[0].parent_id = Some(0);
+    let mut errors = ErrorListBuilder::default();
+    errors.push_at(
+        "a/secret",
+        crate::domain::EntryErrorKind::PermissionDenied,
+        "denied",
+    );
+    refreshed.errors = errors.into_list();
+
+    let meta = store.apply_subtree_refresh(&id, &refreshed).unwrap();
+    assert_eq!(meta.status, ScanState::Incomplete);
+    assert_eq!(meta.errors_total, 1);
+    let details = store.errors(meta.scan_id, 0, 10).unwrap();
+    assert_eq!(details.len(), 1);
+    assert_eq!(details[0].path, "a/secret");
+
+    let mut healed = outcome(110, ScanState::Complete);
+    healed.scope = ScanScope::Subtree {
+        path: "a".to_owned(),
+    };
+    healed.dirs.truncate(1);
+    healed.dirs[0].path = "a".to_owned();
+    healed.dirs[0].depth = 1;
+    healed.dirs[0].parent_id = Some(0);
+    let meta = store.apply_subtree_refresh(&id, &healed).unwrap();
+    assert_eq!(meta.status, ScanState::Complete);
+    assert_eq!(meta.errors_total, 0);
+    assert!(store.errors(meta.scan_id, 0, 10).unwrap().is_empty());
+}
+
+#[test]
+fn storage_subtree_refresh_preserves_errors_outside_subtree() {
+    let dir = tempfile::tempdir().unwrap();
+    let id = WatchId::new();
+    let store = store(&dir);
+    let mut seeded = outcome(100, ScanState::Incomplete);
+    let mut errors = ErrorListBuilder::default();
+    errors.push_at("b/old", crate::domain::EntryErrorKind::Io, "old error");
+    seeded.errors = errors.into_list();
+    store.commit_full_scan(&id, &seeded).unwrap();
+
+    let mut refreshed = outcome(120, ScanState::Incomplete);
+    refreshed.scope = ScanScope::Subtree {
+        path: "a".to_owned(),
+    };
+    refreshed.dirs.truncate(1);
+    refreshed.dirs[0].path = "a".to_owned();
+    refreshed.dirs[0].depth = 1;
+    refreshed.dirs[0].parent_id = Some(0);
+    let mut errors = ErrorListBuilder::default();
+    errors.push_at(
+        "a/secret",
+        crate::domain::EntryErrorKind::PermissionDenied,
+        "denied",
+    );
+    refreshed.errors = errors.into_list();
+
+    let meta = store.apply_subtree_refresh(&id, &refreshed).unwrap();
+    assert_eq!(meta.errors_total, 2);
+    let paths: Vec<String> = store
+        .errors(meta.scan_id, 0, 10)
+        .unwrap()
+        .into_iter()
+        .map(|entry| entry.path)
+        .collect();
+    assert_eq!(paths, vec!["b/old".to_owned(), "a/secret".to_owned()]);
+
+    let mut healed = outcome(110, ScanState::Complete);
+    healed.scope = ScanScope::Subtree {
+        path: "a".to_owned(),
+    };
+    healed.dirs.truncate(1);
+    healed.dirs[0].path = "a".to_owned();
+    healed.dirs[0].depth = 1;
+    healed.dirs[0].parent_id = Some(0);
+    let meta = store.apply_subtree_refresh(&id, &healed).unwrap();
+    assert_eq!(meta.status, ScanState::Incomplete, "outside error remains");
+    assert_eq!(meta.errors_total, 1);
+    let details = store.errors(meta.scan_id, 0, 10).unwrap();
+    assert_eq!(details.len(), 1);
+    assert_eq!(details[0].path, "b/old");
+}
+
+#[test]
 fn storage_delete_and_reconcile() {
     let dir = tempfile::tempdir().unwrap();
     let keep = WatchId::new();

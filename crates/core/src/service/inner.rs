@@ -68,6 +68,24 @@ impl Inner {
         })
     }
 
+    /// 致命错误统一记账，并转换成服务错误。
+    fn fail_scan(&self, watch_id: &WatchId, error: ScanFatalError) -> ServiceError {
+        let (status, message) = match &error {
+            ScanFatalError::Cancelled => (ScanState::Cancelled, Some("scan cancelled".to_owned())),
+            other => (ScanState::Failed, Some(other.to_string())),
+        };
+        match self
+            .store
+            .record_attempt(watch_id, status, message.as_deref())
+        {
+            Ok(()) => match error {
+                ScanFatalError::Cancelled => ServiceError::Cancelled,
+                other => ServiceError::Scan(other),
+            },
+            Err(error) => ServiceError::Storage(error),
+        }
+    }
+
     /// 执行一次扫描并提交，返回摘要。
     pub(super) fn perform_scan(
         &self,
@@ -109,85 +127,69 @@ impl Inner {
             .snapshots(watch_id)?
             .and_then(|(current, _)| current.totals.total_files.into());
         let token = CancelToken::new();
-        // 把协调器的取消句柄桥接到扫描引擎的令牌。
-        let bridge = token.clone();
-        let bridge_stop = cancel.clone();
-        let bridge_done = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let done_for_thread = Arc::clone(&bridge_done);
-        let bridge_thread = std::thread::spawn(move || {
-            while !bridge_stop.is_set()
-                && !done_for_thread.load(std::sync::atomic::Ordering::SeqCst)
-            {
-                std::thread::sleep(std::time::Duration::from_millis(5));
-            }
-            if bridge_stop.is_set() {
-                bridge.cancel();
-            }
-        });
-
         let engine = ScanEngine::new(Arc::clone(&self.fs), policy);
-        let outcome: Result<ScanOutcome, ScanFatalError> = engine.run(
-            &root,
-            scope.clone(),
-            &token,
-            started_at,
-            estimate_base,
-            emit,
-        );
-        bridge_done.store(true, std::sync::atomic::Ordering::SeqCst);
-        let _ = bridge_thread.join();
-
-        let outcome = match outcome {
-            Ok(mut outcome) => {
-                outcome.config_digest = digest.clone();
-                outcome
-            }
-            Err(ScanFatalError::Cancelled) => {
-                self.store.record_attempt(
-                    watch_id,
-                    ScanState::Cancelled,
-                    Some("scan cancelled"),
-                )?;
-                return Err(ServiceError::Cancelled);
-            }
-            Err(error) => {
-                self.store
-                    .record_attempt(watch_id, ScanState::Failed, Some(&error.to_string()))?;
-                return Err(ServiceError::Scan(error));
-            }
+        let run_scan = |scope: ScanScope| -> Result<ScanOutcome, ScanFatalError> {
+            let bridge = token.clone();
+            let bridge_stop = cancel.clone();
+            let bridge_done = Arc::new(AtomicBool::new(false));
+            let done_for_thread = Arc::clone(&bridge_done);
+            let bridge_thread = std::thread::spawn(move || {
+                while !bridge_stop.is_set()
+                    && !done_for_thread.load(std::sync::atomic::Ordering::SeqCst)
+                {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                if bridge_stop.is_set() {
+                    bridge.cancel();
+                }
+            });
+            let result = engine.run(&root, scope, &token, started_at, estimate_base, emit);
+            bridge_done.store(true, std::sync::atomic::Ordering::SeqCst);
+            let _ = bridge_thread.join();
+            result
         };
 
-        let meta = match scope {
-            ScanScope::Full => self.store.commit_full_scan(watch_id, &outcome)?,
-            ScanScope::Subtree { .. } => {
-                match self.store.apply_subtree_refresh(watch_id, &outcome) {
-                    Ok(meta) => meta,
-                    Err(crate::storage::StorageError::NotFound) => {
-                        // 回退为全量扫描，只回退一次。
-                        let full = ScanScope::Full;
-                        let mut outcome = engine.run(
-                            &root,
-                            full.clone(),
-                            &token,
-                            started_at,
-                            estimate_base,
-                            emit,
-                        )?;
-                        outcome.config_digest = digest.clone();
-                        self.store.commit_full_scan(watch_id, &outcome)?
-                    }
-                    Err(error) => return Err(ServiceError::Storage(error)),
+        let wanted_subtree = matches!(scope, ScanScope::Subtree { .. });
+        let (mut outcome, mut effective_scope) = match run_scan(scope.clone()) {
+            Ok(outcome) => (outcome, scope.clone()),
+            // 子树根不可访问（监控根本身不可访问也走这里）时回退为全量扫描。
+            Err(ScanFatalError::RootInaccessible(_)) if wanted_subtree => {
+                match run_scan(ScanScope::Full) {
+                    Ok(full) => (full, ScanScope::Full),
+                    Err(error) => return Err(self.fail_scan(watch_id, error)),
                 }
             }
+            Err(error) => return Err(self.fail_scan(watch_id, error)),
+        };
+        outcome.config_digest = digest.clone();
+
+        let meta = match effective_scope.clone() {
+            ScanScope::Full => self.store.commit_full_scan(watch_id, &outcome)?,
+            ScanScope::Subtree { .. } => match self.store.apply_subtree_refresh(watch_id, &outcome)
+            {
+                Ok(meta) => meta,
+                Err(crate::storage::StorageError::NotFound) => {
+                    // 子树路径不在当前快照里：同样只回退一次。
+                    let mut full = match run_scan(ScanScope::Full) {
+                        Ok(full) => full,
+                        Err(error) => return Err(self.fail_scan(watch_id, error)),
+                    };
+                    full.config_digest = digest.clone();
+                    outcome = full;
+                    effective_scope = ScanScope::Full;
+                    self.store.commit_full_scan(watch_id, &outcome)?
+                }
+                Err(error) => return Err(ServiceError::Storage(error)),
+            },
         };
 
         Ok(CommitSummary {
             scan_id: meta.scan_id,
             watch_id: watch_id.clone(),
-            status: outcome.status,
-            scope: scope.clone(),
+            status: meta.status,
+            scope: effective_scope,
             totals: outcome.dirs.first().map(|d| d.totals).unwrap_or_default(),
-            errors_total: outcome.errors.total,
+            errors_total: meta.errors_total,
             duration: started.elapsed(),
         })
     }

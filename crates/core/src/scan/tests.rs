@@ -221,9 +221,10 @@ fn scan_subtree_uses_relative_prefix() {
         .file("/w/a/b/f", 42)
         .file("/w/outside", 99)
         .build();
+    // 服务层传入的是监控根；子树前缀由 `scope.path` 提供。
     let outcome = run(
         fs,
-        "/w/a",
+        "/w",
         ScanScope::Subtree {
             path: "a".to_owned(),
         },
@@ -231,8 +232,20 @@ fn scan_subtree_uses_relative_prefix() {
     );
     assert_eq!(outcome.dirs[0].path, "a");
     assert_eq!(outcome.dirs[0].depth, 1);
+    assert_eq!(outcome.dirs[0].own.logical_size, 0);
     assert!(outcome.dirs.iter().any(|d| d.path == "a/b"));
+    assert_eq!(
+        outcome
+            .dirs
+            .iter()
+            .find(|d| d.path == "a/b")
+            .expect("node a/b")
+            .own
+            .logical_size,
+        42
+    );
     assert!(!outcome.dirs.iter().any(|d| d.path == "outside"));
+    assert_eq!(outcome.dirs[0].totals.logical_size, 42);
 }
 
 #[test]

@@ -45,7 +45,8 @@ impl ScanEngine {
 
     /// 执行一次扫描。
     ///
-    /// `root` 是被扫描目录的绝对路径；`scope` 决定节点路径是否带前缀。
+    /// `root` 始终是监控目录根的绝对路径；`scope` 只决定节点路径是否带前缀。
+    /// 子树扫描时节点路径已含子树前缀，文件路径一律按 `root.join(relative)` 解析。
     /// `estimate_base` 是上一份快照的条目数，用于进度估算。
     pub fn run(
         &self,
@@ -99,8 +100,7 @@ impl ScanEngine {
             if cancel.is_set() {
                 return Err(ScanFatalError::Cancelled);
             }
-            let current_path =
-                self.absolute_path(root, &subtree_prefix, &nodes[index as usize].path);
+            let current_path = self.absolute_path(root, &nodes[index as usize].path);
             let relative = nodes[index as usize].path.clone();
 
             match self.backend.read_dir(&current_path) {
@@ -199,19 +199,13 @@ impl ScanEngine {
         })
     }
 
-    fn absolute_path(&self, root: &Path, prefix: &str, relative: &str) -> PathBuf {
-        if prefix.is_empty() {
-            if relative.is_empty() {
-                root.to_path_buf()
-            } else {
-                root.join(relative)
-            }
+    /// 相对路径一律相对监控根解析。子树根节点自身的 `relative` 就是子树前缀，
+    /// 不能再回退到监控根，否则子树刷新会扫到整个监控目录。
+    fn absolute_path(&self, root: &Path, relative: &str) -> PathBuf {
+        if relative.is_empty() {
+            root.to_path_buf()
         } else {
-            match relative.strip_prefix(prefix) {
-                Some("") => root.to_path_buf(),
-                Some(rest) => root.join(rest.trim_start_matches('/')),
-                None => root.to_path_buf(),
-            }
+            root.join(relative)
         }
     }
 

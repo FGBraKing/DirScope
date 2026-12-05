@@ -612,10 +612,15 @@ impl App {
             .enqueue_scan(&watch, Self::refresh_scope(&path));
     }
 
-    /// 5-0a 止血：子树刷新会写坏快照，浏览器里的 `r` 暂时一律走全量扫描。
-    /// 根治见 plans/2026-12-05-remediation-plan.md 的 5-0d。
-    fn refresh_scope(_path: &str) -> dirscope_core::domain::ScanScope {
-        dirscope_core::domain::ScanScope::Full
+    /// 浏览器 `r` 按当前路径刷新；根路径保持全量扫描。
+    fn refresh_scope(path: &str) -> dirscope_core::domain::ScanScope {
+        if path.is_empty() {
+            dirscope_core::domain::ScanScope::Full
+        } else {
+            dirscope_core::domain::ScanScope::Subtree {
+                path: path.to_owned(),
+            }
+        }
     }
 
     fn reload_explorer(&mut self) {
@@ -664,9 +669,14 @@ mod tests {
     use dirscope_core::service::{AppPaths, AppService, RunOverrides, SortKey};
 
     #[test]
-    fn explorer_refresh_is_full_scan_until_subtree_refresh_is_fixed() {
+    fn explorer_refresh_uses_subtree_except_at_root() {
         assert_eq!(App::refresh_scope(""), ScanScope::Full);
-        assert_eq!(App::refresh_scope("a/x"), ScanScope::Full);
+        assert_eq!(
+            App::refresh_scope("a/x"),
+            ScanScope::Subtree {
+                path: "a/x".to_owned()
+            }
+        );
     }
 
     #[test]

@@ -3,7 +3,7 @@
 // 固定装置失败时直接 panic 能定位到具体用例，这里允许 unwrap/expect。
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use super::app::AppService;
@@ -585,4 +585,228 @@ fn service_exposes_display_preferences_from_config() {
     assert!(!prefs.relative_time);
     assert_eq!(prefs.stale_after, std::time::Duration::from_secs(30 * 60));
     assert_eq!(prefs.color, super::ColorMode::Always);
+}
+
+/// 对刷新后的每一行断言 I-1 至 I-4。
+fn assert_snapshot_invariants(rows: &[crate::domain::DirRecord]) {
+    use std::collections::HashMap;
+
+    let mut by_id = HashMap::new();
+    for row in rows {
+        assert!(
+            by_id.insert(row.dir_id, row).is_none(),
+            "I-3: duplicate dir_id {}",
+            row.dir_id
+        );
+    }
+    assert!(by_id.contains_key(&0), "I-3: root dir_id must be 0");
+    assert_eq!(
+        by_id.get(&0).expect("root").path,
+        "",
+        "I-4: root path is empty"
+    );
+
+    for row in rows {
+        match row.parent_id {
+            Some(parent_id) => {
+                let parent = by_id
+                    .get(&parent_id)
+                    .unwrap_or_else(|| panic!("missing parent {parent_id}"));
+                assert!(
+                    parent_id < row.dir_id,
+                    "I-2: parent {parent_id} must precede child {}",
+                    row.dir_id
+                );
+                let expected_path = if parent.path.is_empty() {
+                    row.name.clone()
+                } else {
+                    format!("{}/{}", parent.path, row.name)
+                };
+                assert_eq!(row.path, expected_path, "I-4: bad path for {}", row.dir_id);
+            }
+            None => assert_eq!(row.dir_id, 0, "only the root may be parentless"),
+        }
+
+        let children: u64 = rows
+            .iter()
+            .filter(|candidate| candidate.parent_id == Some(row.dir_id))
+            .map(|candidate| candidate.totals.total_dirs)
+            .sum();
+        assert_eq!(
+            row.totals.total_dirs,
+            1 + children,
+            "I-1: bad total_dirs for path {}",
+            row.path
+        );
+    }
+}
+
+#[test]
+fn service_subtree_refresh_keeps_snapshot_invariants() {
+    let fs = MemFs::builder()
+        .dir("/w")
+        .dir("/w/a")
+        .file("/w/a/f2", 100)
+        .dir("/w/a/x")
+        .file("/w/a/x/f", 200)
+        .dir("/w/b")
+        .file("/w/b/g", 300)
+        .build();
+    let (app, store, _dir) = service_with_store(fs.clone(), AppConfig::default());
+    let id = add(&app, "/w");
+
+    let full = app
+        .scan_blocking(&id, ScanScope::Full, &mut |_| {})
+        .expect("full scan");
+    assert_eq!(full.totals.logical_size, 600);
+    assert_eq!(full.totals.total_files, 3);
+    assert_eq!(full.totals.total_dirs, 4);
+    let (before, _) = store.snapshots(&id).expect("snapshots").expect("current");
+
+    let subtree = ScanScope::Subtree {
+        path: "a".to_owned(),
+    };
+    let refreshed = app
+        .scan_blocking(&id, subtree.clone(), &mut |_| {})
+        .expect("subtree refresh");
+    assert_eq!(refreshed.scope, subtree);
+    assert_eq!(refreshed.status, ScanState::Complete);
+
+    let (after, _) = store.snapshots(&id).expect("snapshots").expect("current");
+    assert_eq!(
+        after.scan_id, before.scan_id,
+        "refresh must reuse the snapshot"
+    );
+    assert_eq!(
+        after.totals, before.totals,
+        "subtree refresh must not grow the root totals"
+    );
+    assert_eq!(after.partial_refresh_count, 1);
+
+    let rows = store
+        .directories_up_to_depth(after.scan_id, u32::MAX)
+        .expect("all dirs");
+    assert_snapshot_invariants(&rows);
+    assert_eq!(rows.iter().filter(|row| row.path == "a").count(), 1);
+    let nested = rows
+        .iter()
+        .find(|row| row.path == "a/x")
+        .expect("a/x directory");
+    assert_eq!(nested.own.direct_files, 1, "a/x keeps its file");
+    assert!(
+        !rows.iter().any(|row| row.path == "a/x/f"),
+        "files are not dirs"
+    );
+    assert_eq!(rows.iter().filter(|row| row.path == "b").count(), 1);
+    let children = store.children(after.scan_id, 0).expect("root children");
+    assert_eq!(children.len(), 2);
+
+    // 子树根失联：引擎返回 RootInaccessible，服务回退全量并如实报告范围。
+    fs.remove_path(Path::new("/w/a"));
+    let fallback = app
+        .scan_blocking(&id, subtree, &mut |_| {})
+        .expect("fallback full scan");
+    assert_eq!(
+        fallback.scope,
+        ScanScope::Full,
+        "inaccessible subtree root must fall back to Full"
+    );
+    assert_eq!(fallback.totals.logical_size, 300);
+
+    let (after_fallback, _) = store.snapshots(&id).expect("snapshots").expect("current");
+    assert_eq!(after_fallback.totals.logical_size, 300);
+    assert_eq!(after_fallback.totals.total_files, 1);
+    assert_eq!(after_fallback.totals.total_dirs, 2);
+    let rows = store
+        .directories_up_to_depth(after_fallback.scan_id, u32::MAX)
+        .expect("all dirs after fallback");
+    assert!(
+        !rows
+            .iter()
+            .any(|row| row.path == "a" || row.path.starts_with("a/")),
+        "the vanished subtree must disappear from the snapshot"
+    );
+    assert_snapshot_invariants(&rows);
+}
+
+#[test]
+fn service_subtree_refresh_records_incomplete_status_and_errors() {
+    let fs = MemFs::builder()
+        .dir("/w")
+        .dir("/w/a")
+        .denied("/w/a/secret")
+        .dir("/w/b")
+        .file("/w/b/g", 200)
+        .build();
+    let (app, store, _dir) = service_with_store(fs, AppConfig::default());
+    let id = add(&app, "/w");
+    app.scan_blocking(&id, ScanScope::Full, &mut |_| {})
+        .expect("full scan");
+
+    let refreshed = app
+        .scan_blocking(
+            &id,
+            ScanScope::Subtree {
+                path: "a".to_owned(),
+            },
+            &mut |_| {},
+        )
+        .expect("subtree refresh");
+    assert_eq!(refreshed.status, ScanState::Incomplete);
+    assert!(refreshed.errors_total > 0);
+
+    let (current, _) = store.snapshots(&id).expect("snapshots").expect("current");
+    assert_eq!(current.status, ScanState::Incomplete);
+    assert!(current.errors_total > 0);
+    let page = app.errors(&id, 0, 10).expect("errors");
+    assert_eq!(page.total, current.errors_total);
+    assert!(
+        page.entries
+            .iter()
+            .any(|entry| entry.path == "a/secret" && entry.message.contains("permission denied")),
+        "error details must be readable: {page:?}"
+    );
+}
+
+#[test]
+fn service_subtree_refresh_falls_back_when_path_not_in_snapshot() {
+    let fs = MemFs::builder()
+        .dir("/w")
+        .dir("/w/kept")
+        .file("/w/kept/f", 50)
+        .dir("/w/late")
+        .file("/w/late/g", 70)
+        .build();
+    let mut config = AppConfig::default();
+    config.exclude.patterns = vec!["late".to_owned()];
+    let (app, store, _dir) = service_with_store(fs, config);
+    let id = add(&app, "/w");
+
+    app.scan_blocking(&id, ScanScope::Full, &mut |_| {})
+        .expect("full scan");
+    let (before, _) = store.snapshots(&id).expect("snapshots").expect("current");
+    assert_eq!(before.totals.logical_size, 50);
+    assert!(
+        store
+            .dir(before.scan_id, "late")
+            .expect("late dir")
+            .is_none()
+    );
+
+    let summary = app
+        .scan_blocking(
+            &id,
+            ScanScope::Subtree {
+                path: "late".to_owned(),
+            },
+            &mut |_| {},
+        )
+        .expect("fallback full scan");
+    assert_eq!(
+        summary.scope,
+        ScanScope::Full,
+        "a path outside the snapshot must trigger a full fallback"
+    );
+    let (after, _) = store.snapshots(&id).expect("snapshots").expect("current");
+    assert_eq!(after.totals.logical_size, 50);
 }
