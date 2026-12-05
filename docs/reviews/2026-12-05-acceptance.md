@@ -138,6 +138,18 @@
 
 未覆盖：跨 watch 的别名重复计量（重叠检测基于添加时的 canonical 路径）；开启跟前后改配置再扫真实目录的端到端演练；跟随开启下的性能基准与真实终端手感。摘要翻转由配置测试覆盖，默认关闭语义由 `scan_follow_symlinks_defaults_to_off` 覆盖。
 
+## 11. 第二段完成后的归档门禁（2026-12-06）
+
+7-1 至 7-6 均已完成并归档到 ADR-0017 至 ADR-0022、roadmap.md 第 2 章与本记录第 5 至 10 章。按临时计划自身的约定，`docs/plans/2026-12-05-next-steps.md` 在全部完成后删除；本节的门禁在该删除之后运行，因此文档数比第 10 章少 1。最终原始输出：[data/2026-12-06-final-gates.txt][final-gates]。
+
+| 项 | 自动化结果 | 证据 |
+|---|---|---|
+| 全量门禁 | 通过 | `cargo fmt --all --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace` 共 250 项通过（CLI 20、core 174、TUI lib 17、TUI 快照 37、CLI bin 2、doc-tests 0）、`node scripts/check-docs.mjs` 校验 52 个文档与 188 个编号 |
+| 工作区 | 干净 | 临时计划删除与本节文档更新单独提交，不推送 |
+
+仍未验证：macOS 真实终端的首帧体感、按键延迟与逐一手测；Linux 手工验收（业主已取消）；真实 TCC 未授权目录、外置卷与跟随开启下的性能基准。
+
 [top-n-gates]: ./data/2026-12-06-top-n-gates.txt
 [history-trend-gates]: ./data/2026-12-06-history-trend-gates.txt
 [symlink-following-gates]: ./data/2026-12-06-symlink-following-gates.txt
+[final-gates]: ./data/2026-12-06-final-gates.txt

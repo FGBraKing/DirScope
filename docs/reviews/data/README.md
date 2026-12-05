@@ -19,5 +19,6 @@
 | 2026-12-06-top-n-gates.txt | [验收记录](../2026-12-05-acceptance.md) 第 8 章 | 7-4 的格式、clippy、全量测试与文档校验输出 |
 | 2026-12-06-history-trend-gates.txt | [验收记录](../2026-12-05-acceptance.md) 第 9 章 | 7-5 的格式、clippy、全量测试与文档校验输出 |
 | 2026-12-06-symlink-following-gates.txt | [验收记录](../2026-12-05-acceptance.md) 第 10 章 | 7-6 的格式、clippy、全量测试与文档校验输出 |
+| 2026-12-06-final-gates.txt | [验收记录](../2026-12-05-acceptance.md) 第 11 章 | 临时计划删除后的最终格式、clippy、全量测试与文档校验输出 |
 
 文件里的 `maxrss` 是进程峰值常驻内存，`real` 是真实时间（秒）。
