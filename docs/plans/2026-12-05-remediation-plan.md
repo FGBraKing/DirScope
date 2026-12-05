@@ -152,6 +152,20 @@ roadmap.md 把 Phase 5 分成 5-1（有界并发）、5-2（基准与优化）�
 
 `cargo fmt --all --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace` 在 5-0a 收口时全部通过。RV-02 的根治留在 5-0d。
 
+**5-0b 配置与状态如实（已完成，2026-12-05）**
+
+| 评审项 | 提交 | 证据 |
+|---|---|---|
+| RV-06、RV-13 | `613163a` | 新增 `DisplayPreferences` 贯通两个展示层；`service_explorer_percent_follows_configured_size_basis`、`storage_data_dir_from_config_is_used`、`text_output_uses_display_units_and_precision`、`theme_reaches_renderer_and_respects_color_switches` 等测试通过 |
+| RV-09 | `4995469` | `service_stale_status_uses_configured_threshold` 修复前为 `Complete`、修复后为 `Stale`；TUI 的 Stale 以警告色标记 |
+| RV-10 | `9979178` | `service_symlink_root_status_is_not_missing` 修复前为 `Missing`，修复后通过 |
+| RV-12 | `0ad192a` | `scan_failure_reports_reason_and_real_state`：退出码 3、JSON 的 `state=failed` 且 `reason` 非空 |
+| RV-14 | `f0ba724` | `recover_cache_does_not_touch_newer_schema`、`storage_recover_corrupt_database_renames_wal_and_shm` 通过 |
+| RV-15 | `0b3d63d` | `30m`/`90m`/`1h30m` 解析、真实行列号、未知键与预留键告警四类测试通过 |
+| RV-20 | `97d98a5` | `status_contract_and_sort_validation`、`scan_accepts_unnormalized_path`、`report_prints_watch_path_and_unscanned_marker` 通过；`add` 全失败按决策 7 返回 2 |
+
+5-0b 收口时 `cargo fmt --all --check`、`cargo clippy --workspace --all-targets -- -D warnings` 与 `cargo test --workspace` 全绿（core 115、CLI 16、TUI lib 5、快照 15）。RV-11（文件锁）属于 5-0c，RV-16/RV-17 属于 5-0d。
+
 ## 5. 回到原计划：5-1 至 5-3
 
 ### 5.1 有界并发（范围取决于第 3 章第 5 项）
