@@ -67,4 +67,4 @@
 
 ## 状态
 
-Phase 1 至 Phase 4 已完成并确认（Phase 4 于 2026-12-05 通过 MVP 评审）。Phase 5 已完成（5-0 稳定化、5-1 并发实验、5-2 基准与优化、5-3 双平台验收）。MVP 验收标准五条中三条勾选，两条因百万条目档推迟与终端键位未逐一手测而保持开放，理由见 [roadmap.md](./roadmap.md) 第 3 章。执行状态见 [plans/2026-12-05-remediation-plan.md](./plans/2026-12-05-remediation-plan.md) 第 4.8 节。
+Phase 1 至 Phase 4 已完成并确认（Phase 4 于 2026-12-05 通过 MVP 评审）。Phase 5 进行中：5-0 稳定化已完成；5-1 并发在验收后重开，原型在三种形态上过了 30% 门槛，是否并入待业主决定；5-2 的欠账已补测，数据在[基准报告](./reviews/2026-12-05-benchmark.md)第 13 章；5-3 剩余的真实终端手工验收由业主执行。MVP 验收标准五条中三条勾选，两条保持开放，理由见 [roadmap.md](./roadmap.md) 第 3 章。执行状态见 [plans/2026-12-05-remediation-plan.md](./plans/2026-12-05-remediation-plan.md) 第 4.8 节。
