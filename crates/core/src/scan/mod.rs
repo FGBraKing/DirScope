@@ -18,9 +18,11 @@ use std::time::Duration;
 
 use crate::accounting::classify::{self, Action};
 use crate::accounting::hardlink::HardLinkSet;
+#[cfg(test)]
+use crate::domain::SystemClock;
 use crate::domain::{
     CancelToken, Clock, DirRecord, EntryErrorKind, ErrorListBuilder, ProgressSnapshot,
-    ScanFatalError, ScanOutcome, ScanScope, ScanState, SystemClock, Timestamp, dir_flags,
+    ScanFatalError, ScanOutcome, ScanScope, ScanState, Timestamp, dir_flags,
 };
 use crate::fs::{DeviceId, EntryError, EntryStat, FsBackend};
 
@@ -39,7 +41,8 @@ pub struct ScanEngine {
 }
 
 impl ScanEngine {
-    /// 构造扫描引擎，使用系统时钟。
+    /// 构造扫描引擎，使用系统时钟。生产路径统一注入服务层的时钟。
+    #[cfg(test)]
     pub fn new(backend: Arc<dyn FsBackend>, policy: ScanPolicy) -> Self {
         Self::with_clock(backend, policy, Arc::new(SystemClock))
     }

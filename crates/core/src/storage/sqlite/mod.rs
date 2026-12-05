@@ -178,9 +178,4 @@ impl Store for SqliteStore {
         let read = self.read.lock().unwrap_or_else(|e| e.into_inner());
         queries_read::directories_up_to_depth(&read, scan_id, max_depth)
     }
-
-    fn integrity_check(&self) -> Result<(), StorageError> {
-        let read = self.read.lock().unwrap_or_else(|e| e.into_inner());
-        queries::quick_check(&read)
-    }
 }

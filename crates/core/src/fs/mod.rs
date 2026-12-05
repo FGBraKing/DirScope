@@ -3,6 +3,7 @@
 //! 只读取目录项的元数据，不打开文件、不修改任何条目。
 //! 平台差异集中在 [`unix`] 与 [`RealFs::same_device`] 两处。
 
+#[cfg(any(test, feature = "test-util"))]
 pub(crate) mod mem;
 pub(crate) mod real;
 #[cfg(test)]

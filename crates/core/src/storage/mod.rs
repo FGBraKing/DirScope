@@ -120,7 +120,4 @@ pub trait Store: Send + Sync {
         scan_id: i64,
         max_depth: u32,
     ) -> Result<Vec<DirRecord>, StorageError>;
-
-    /// 快速完整性检查。
-    fn integrity_check(&self) -> Result<(), StorageError>;
 }

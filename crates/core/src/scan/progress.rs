@@ -1,6 +1,5 @@
 //! 进度计数与节流。4-2 在串行工作循环中按间隔发送，工作线程不直接回调。
 
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
@@ -74,9 +73,4 @@ impl ProgressCounter {
             }
         }
     }
-}
-
-/// 进度通知的构造辅助：把路径转成快照所需的 owned 形式。
-pub(crate) fn current_path(path: &str) -> PathBuf {
-    PathBuf::from(path)
 }

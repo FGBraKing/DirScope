@@ -25,9 +25,4 @@ impl DirQueue {
     pub(crate) fn pop(&mut self) -> Option<u32> {
         self.pending.pop_back()
     }
-
-    /// 队列里还有多少待处理目录。
-    pub(crate) fn len(&self) -> usize {
-        self.pending.len()
-    }
 }

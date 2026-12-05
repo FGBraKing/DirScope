@@ -8,11 +8,6 @@ pub(crate) fn entry_vanished(error: &EntryError) -> bool {
     error.vanished
 }
 
-/// 目录在读取前消失：仍需标为无法访问。
-pub(crate) fn dir_vanished(error: &EntryError) -> bool {
-    error.vanished
-}
-
 /// 资源耗尽：目录级退避重试，条目级记为错误。
 pub(crate) fn exhausted(error: &EntryError) -> bool {
     error.kind == EntryErrorKind::ResourceExhausted

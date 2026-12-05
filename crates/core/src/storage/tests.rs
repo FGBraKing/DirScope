@@ -547,13 +547,6 @@ fn storage_recover_corrupt_database_renames_wal_and_shm() {
 }
 
 #[test]
-fn storage_integrity_check() {
-    let dir = tempfile::tempdir().unwrap();
-    let store = store(&dir);
-    assert!(store.integrity_check().is_ok());
-}
-
-#[test]
 fn storage_atomicity_on_failed_batch() {
     let dir = tempfile::tempdir().unwrap();
     let id = WatchId::new();

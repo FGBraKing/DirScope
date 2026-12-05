@@ -21,14 +21,10 @@ impl HardLinkSet {
         inner.insert(key)
     }
 
-    /// 集合中已记录的 inode 数。
+    /// 集合中已记录的 inode 数；只在测试里断言去重结果。
+    #[cfg(test)]
     pub fn len(&self) -> usize {
         let inner = self.0.lock().unwrap_or_else(|error| error.into_inner());
         inner.len()
-    }
-
-    /// 集合是否为空。
-    pub fn is_empty(&self) -> bool {
-        self.len() == 0
     }
 }

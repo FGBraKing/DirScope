@@ -13,20 +13,10 @@
 pub mod domain;
 pub mod service;
 
-// 4-3 的概览计算与估算标记直到 4-7 接入 service 前没有生产调用方。
-#[allow(dead_code)]
 mod accounting;
-// 4-4/4-5 的配置与清单用例直到 4-7 接入 service 前没有生产调用方。
-#[allow(dead_code)]
 mod config;
-// 4-2 起 fs 与 scan 已实现，但直到 4-7 接入 service 前没有生产调用方。
-// 在此期间保留死代码告警例外，接入后移除。
-#[allow(dead_code)]
 mod fs;
-#[allow(dead_code)]
 mod scan;
-// 4-6 的持久化用例直到 4-7 接入 service 前没有生产调用方。
-#[allow(dead_code)]
 mod storage;
 
 #[cfg(feature = "test-util")]

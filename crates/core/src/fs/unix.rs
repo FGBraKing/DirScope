@@ -52,8 +52,3 @@ pub(crate) fn classify_io_error(error: &io::Error) -> EntryErrorKind {
 pub(crate) fn is_vanished(error: &io::Error) -> bool {
     matches!(error.raw_os_error(), Some(2 | 20))
 }
-
-/// 资源耗尽：`EMFILE`、`ENFILE`、`ENOMEM`。
-pub(crate) fn is_resource_exhausted(error: &io::Error) -> bool {
-    matches!(error.raw_os_error(), Some(24 | 23 | 12))
-}
