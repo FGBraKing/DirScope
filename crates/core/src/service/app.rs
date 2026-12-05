@@ -69,8 +69,8 @@ impl AppService {
     }
 
     /// 为测试构造服务，注入替身依赖。
-    #[cfg(test)]
-    pub(crate) fn with_dependencies(
+    #[cfg(any(test, feature = "test-util"))]
+    pub fn with_dependencies(
         paths: AppPaths,
         config: crate::config::app_config::AppConfig,
         watches: Vec<Watch>,

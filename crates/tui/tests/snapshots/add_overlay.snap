@@ -1,0 +1,25 @@
+DirScope  watches: 0  total: never scanned  files: 0  dirs: 0  errors: 0  overlaps: 0
+No watched directories. Press 'a' to add one.
+          ┌──────────────────────────────────────────────────────────────────────────────┐
+          │Add watch directory                                                           │
+          │> /nope                                                                       │
+          │path does not exist                                                           │
+          │                                                                              │
+          │                                                                              │
+          │                                                                              │
+          │                                                                              │
+          │                                                                              │
+          │                                                                              │
+          │                                                                              │
+          │                                                                              │
+          │                                                                              │
+          │                                                                              │
+          │                                                                              │
+          │                                                                              │
+          │                                                                              │
+          │                                                                              │
+          │                                                                              │
+          └──────────────────────────────────────────────────────────────────────────────┘
+
+? help  q quit  c cancel
+-- styles --

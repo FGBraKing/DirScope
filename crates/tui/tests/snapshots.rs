@@ -1,10 +1,11 @@
-//! 界面快照测试：用 TestBackend 渲染并断言关键文本。
+//! 界面快照测试：用 TestBackend 渲染，与 golden 文件比对并断言关键文本。
+
+mod snapshot_support;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use dirscope_core::domain::{ProgressSnapshot, ScanScope, Timestamp, WatchId};
-use dirscope_core::service::{
-    AppPaths, AppService, ColorMode, RunOverrides, ScanEvent, SortKey, format_absolute_time,
-};
+use dirscope_core::service::{AppService, ColorMode, ScanEvent, SortKey, format_absolute_time};
+use dirscope_core::test_util::{MemFs, service_with_memfs};
 use dirscope_tui::app::{App, Overlay as UiOverlay, Screen};
 use dirscope_tui::event::UiEvent;
 use dirscope_tui::strings;
@@ -12,7 +13,6 @@ use dirscope_tui::theme::Theme;
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::style::Color;
-use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 
 fn terminal(width: u16, height: u16) -> Terminal<TestBackend> {
@@ -20,26 +20,11 @@ fn terminal(width: u16, height: u16) -> Terminal<TestBackend> {
 }
 
 fn service(dir: &std::path::Path) -> AppService {
-    let paths = AppPaths::new(
-        dir.join("config.toml"),
-        dir.join("watchlist.toml"),
-        dir.to_path_buf(),
-    );
-    AppService::open(paths, &RunOverrides::default())
-        .expect("open service")
-        .0
+    service_with_fs(dir, MemFs::builder().build(), "")
 }
 
-fn service_with_config(dir: &std::path::Path, text: &str) -> AppService {
-    std::fs::write(dir.join("config.toml"), text).expect("write config");
-    let paths = AppPaths::new(
-        dir.join("config.toml"),
-        dir.join("watchlist.toml"),
-        dir.to_path_buf(),
-    );
-    AppService::open(paths, &RunOverrides::default())
-        .expect("open service with config")
-        .0
+fn service_with_fs(dir: &std::path::Path, fs: MemFs, config: &str) -> AppService {
+    service_with_memfs(dir, fs, config)
 }
 
 fn app(svc: AppService, size: (u16, u16)) -> App {
@@ -76,13 +61,20 @@ fn overview_empty_state_snapshot() {
     assert!(text.contains("watches: 0"), "{text}");
     assert!(text.contains(strings::EMPTY_WATCHES), "{text}");
     assert!(text.contains("? help"), "{text}");
+    snapshot_support::assert_snapshot("overview_empty", &term);
 }
 
 #[test]
 fn overview_with_watch_snapshot() {
     let dir = tempfile::tempdir().expect("temp dir");
-    let svc = service(dir.path());
-    let id = svc.add_watch("/tmp").expect("add /tmp");
+    let fs = MemFs::builder()
+        .dir("/w")
+        .file("/w/a.txt", 100)
+        .dir("/w/sub")
+        .file("/w/sub/b.txt", 200)
+        .build();
+    let svc = service_with_fs(dir.path(), fs, "");
+    let id = svc.add_watch("/w").expect("add /w");
     svc.scan_blocking(&id.id, ScanScope::Full, &mut |_| {})
         .expect("scan");
     let mut app = app(svc, (100, 24));
@@ -90,6 +82,7 @@ fn overview_with_watch_snapshot() {
     let mut term = terminal(100, 24);
     let text = render_text(&mut term, &app);
     assert!(text.contains("Help"), "{text}");
+    snapshot_support::assert_snapshot("help_overlay", &term);
 }
 
 #[test]
@@ -99,6 +92,7 @@ fn small_terminal_degrades() {
     let mut term = terminal(30, 8);
     let text = render_text(&mut term, &app);
     assert!(text.contains("Terminal too small"), "{text}");
+    snapshot_support::assert_snapshot("small_terminal", &term);
     app.handle(key(KeyCode::Char('q')));
     assert!(app.quit);
 }
@@ -119,6 +113,7 @@ fn add_overlay_snapshot_and_validation() {
     assert!(text.contains("Add watch directory"), "{text}");
     assert!(text.contains("/nope"), "{text}");
     assert!(text.contains(strings::PATH_NOT_FOUND), "{text}");
+    snapshot_support::assert_snapshot("add_overlay", &term);
 }
 
 #[test]
@@ -151,6 +146,7 @@ fn sort_menu_overlay_snapshot() {
         assert!(text.contains(label), "missing {label} in {text}");
     }
     assert!(text.contains(strings::CURRENT_MARK), "{text}");
+    snapshot_support::assert_snapshot("sort_menu_overlay", &term);
 }
 
 #[test]
@@ -166,13 +162,15 @@ fn error_list_overlay_snapshot() {
         text.contains(strings::NO_ERRORS) || text.contains("page:"),
         "{text}"
     );
+    snapshot_support::assert_snapshot("error_list_overlay", &term);
 }
 
 #[test]
 fn details_overlay_snapshot() {
     let dir = tempfile::tempdir().expect("temp dir");
-    let svc = service(dir.path());
-    let _id = svc.add_watch("/tmp").expect("add");
+    let fs = MemFs::builder().dir("/w").file("/w/a.txt", 100).build();
+    let svc = service_with_fs(dir.path(), fs, "");
+    let _id = svc.add_watch("/w").expect("add");
     let mut app = app(svc, (100, 24));
     app.overview_list.move_to(0, 1, 10);
     app.handle(key(KeyCode::Char('i')));
@@ -180,6 +178,7 @@ fn details_overlay_snapshot() {
     let mut term = terminal(100, 24);
     let text = render_text(&mut term, &app);
     assert!(text.contains("Watch details"), "{text}");
+    snapshot_support::assert_snapshot("details_overlay", &term);
 }
 
 #[test]
@@ -190,6 +189,7 @@ fn confirm_quit_overlay_snapshot() {
     let mut term = terminal(100, 24);
     let text = render_text(&mut term, &app);
     assert!(text.contains("Quit DirScope"), "{text}");
+    snapshot_support::assert_snapshot("confirm_quit_overlay", &term);
 }
 
 #[test]
@@ -201,13 +201,15 @@ fn fatal_overlay_snapshot() {
     let text = render_text(&mut term, &app);
     assert!(text.contains("Cannot start DirScope"), "{text}");
     assert!(text.contains("database is corrupt"), "{text}");
+    snapshot_support::assert_snapshot("fatal_overlay", &term);
 }
 
 #[test]
 fn explorer_navigation_snapshot() {
     let dir = tempfile::tempdir().expect("temp dir");
-    let svc = service(dir.path());
-    let id = svc.add_watch("/tmp").expect("add");
+    let fs = MemFs::builder().dir("/w").file("/w/a.txt", 100).build();
+    let svc = service_with_fs(dir.path(), fs, "");
+    let id = svc.add_watch("/w").expect("add");
     svc.scan_blocking(&id.id, ScanScope::Full, &mut |_| {})
         .expect("scan");
     let mut app = app(svc, (100, 24));
@@ -217,6 +219,7 @@ fn explorer_navigation_snapshot() {
     let mut term = terminal(100, 24);
     let text = render_text(&mut term, &app);
     assert!(text.contains("files:"), "{text}");
+    snapshot_support::assert_snapshot("explorer_navigation", &term);
     app.handle(key(KeyCode::Esc));
     assert_eq!(app.screen, Screen::Overview);
 }
@@ -231,13 +234,13 @@ fn scanned_service(
     Timestamp,
 ) {
     let dir = tempfile::tempdir().expect("temp dir");
-    let target = tempfile::tempdir().expect("target dir");
-    std::fs::create_dir(target.path().join("child")).expect("child dir");
-    std::fs::write(target.path().join("child").join("f.txt"), b"hello").expect("file");
-    let svc = service_with_config(dir.path(), config);
-    let id = svc
-        .add_watch(&target.path().to_string_lossy())
-        .expect("add watch");
+    let fs = MemFs::builder()
+        .dir("/w")
+        .dir("/w/child")
+        .file("/w/child/f.txt", 5)
+        .build();
+    let svc = service_with_fs(dir.path(), fs, config);
+    let id = svc.add_watch("/w").expect("add watch");
     svc.scan_blocking(&id.id, ScanScope::Full, &mut |_| {})
         .expect("scan");
     let view = svc.explorer(&id.id, "", SortKey::default()).expect("view");
@@ -322,28 +325,26 @@ fn theme_reaches_renderer_and_respects_color_switches() {
 }
 
 /// 构造一个有大量子目录的浏览器，用于验证虚拟化与 Home/End。
-fn many_children_app(count: usize) -> (tempfile::TempDir, tempfile::TempDir, App) {
+fn many_children_app(count: usize) -> App {
     let config = tempfile::tempdir().expect("config dir");
-    let target = tempfile::tempdir().expect("target dir");
+    let mut builder = MemFs::builder().dir("/w");
     for index in 0..count {
-        std::fs::create_dir(target.path().join(format!("child-{index:04}"))).expect("child dir");
+        builder = builder.dir(&format!("/w/child-{index:04}"));
     }
-    let svc = service(config.path());
-    let id = svc
-        .add_watch(&target.path().to_string_lossy())
-        .expect("add watch");
+    let svc = service_with_fs(config.path(), builder.build(), "");
+    let id = svc.add_watch("/w").expect("add watch");
     svc.scan_blocking(&id.id, ScanScope::Full, &mut |_| {})
         .expect("scan");
     let mut app = app(svc, (100, 24));
     app.overview_list.move_to(0, 1, 10);
     app.handle(key(KeyCode::Enter));
     assert_eq!(app.screen, Screen::Explorer);
-    (config, target, app)
+    app
 }
 
 #[test]
 fn explorer_rows_are_bounded_by_viewport_not_total_children() {
-    let (_config, _target, app) = many_children_app(500);
+    let app = many_children_app(500);
     assert_eq!(
         app.explorer_cache
             .get("")
@@ -367,7 +368,7 @@ fn explorer_rows_are_bounded_by_viewport_not_total_children() {
 
 #[test]
 fn home_and_end_jump_to_first_and_last_visible_row() {
-    let (_config, _target, mut app) = many_children_app(60);
+    let mut app = many_children_app(60);
     app.handle(key(KeyCode::End));
     assert_eq!(app.explorer_list.cursor(), 59);
     let (start, end) = app.explorer_list.visible_range(60, app.list_height());
@@ -380,12 +381,9 @@ fn home_and_end_jump_to_first_and_last_visible_row() {
 #[test]
 fn progress_event_shows_entries_and_cancel_key_gives_feedback() {
     let dir = tempfile::tempdir().expect("temp dir");
-    let target = tempfile::tempdir().expect("target dir");
-    std::fs::write(target.path().join("f.txt"), b"x").expect("file");
-    let svc = service(dir.path());
-    let id = svc
-        .add_watch(&target.path().to_string_lossy())
-        .expect("add watch");
+    let fs = MemFs::builder().dir("/w").file("/w/f.txt", 1).build();
+    let svc = service_with_fs(dir.path(), fs, "");
+    let id = svc.add_watch("/w").expect("add watch");
     let mut app = app(svc, (100, 24));
     let progress = ProgressSnapshot {
         entries: 7,
@@ -434,15 +432,13 @@ fn details_overlay_shows_watch_and_snapshot_facts() {
 #[test]
 fn error_list_overlay_shows_real_entries_instead_of_placeholder() {
     let config = tempfile::tempdir().expect("config dir");
-    let target = tempfile::tempdir().expect("target dir");
-    let blocked = target.path().join("blocked");
-    std::fs::create_dir(&blocked).expect("blocked dir");
-    std::fs::set_permissions(&blocked, std::fs::Permissions::from_mode(0o000))
-        .expect("remove permissions");
-    let svc = service(config.path());
-    let id = svc
-        .add_watch(&target.path().to_string_lossy())
-        .expect("add watch");
+    let fs = MemFs::builder()
+        .dir("/w")
+        .denied("/w/blocked")
+        .file("/w/a.txt", 100)
+        .build();
+    let svc = service_with_fs(config.path(), fs, "");
+    let id = svc.add_watch("/w").expect("add watch");
     svc.scan_blocking(&id.id, ScanScope::Full, &mut |_| {})
         .expect("scan");
     let total = svc
@@ -450,8 +446,6 @@ fn error_list_overlay_shows_real_entries_instead_of_placeholder() {
         .expect("view")
         .snapshot
         .errors_total;
-    std::fs::set_permissions(&blocked, std::fs::Permissions::from_mode(0o755))
-        .expect("restore permissions");
     assert!(total > 0, "fixture should produce a scan error");
 
     let mut app = app(svc, (100, 24));
@@ -466,11 +460,9 @@ fn error_list_overlay_shows_real_entries_instead_of_placeholder() {
 #[test]
 fn explorer_empty_state_is_explicit() {
     let config = tempfile::tempdir().expect("config dir");
-    let target = tempfile::tempdir().expect("target dir");
-    let svc = service(config.path());
-    let id = svc
-        .add_watch(&target.path().to_string_lossy())
-        .expect("add watch");
+    let fs = MemFs::builder().dir("/w").build();
+    let svc = service_with_fs(config.path(), fs, "");
+    let id = svc.add_watch("/w").expect("add watch");
     svc.scan_blocking(&id.id, ScanScope::Full, &mut |_| {})
         .expect("scan");
     let app = into_explorer(app(svc, (100, 24)));
@@ -496,11 +488,9 @@ fn finished_error_is_rendered_with_reason() {
 #[test]
 fn add_overlay_keeps_service_error_visible() {
     let dir = tempfile::tempdir().expect("temp dir");
-    let target = tempfile::tempdir().expect("target dir");
-    let svc = service(dir.path());
-    let duplicate = svc
-        .add_watch(&target.path().to_string_lossy())
-        .expect("add watch");
+    let fs = MemFs::builder().dir("/w").build();
+    let svc = service_with_fs(dir.path(), fs, "");
+    let duplicate = svc.add_watch("/w").expect("add watch");
     let mut app = app(svc, (100, 24));
     // 直接构造一个“校验通过”的表单，令 Enter 走到 service.add_watch 并收到重复路径错误。
     app.overlay = Some(UiOverlay::AddPath(Box::new(dirscope_tui::app::AddForm {
@@ -536,19 +526,16 @@ fn sort_menu_lists_six_keys_and_enter_applies_selection() {
     let text = render_text(&mut term, &app);
     assert!(text.contains("> NameAsc"), "{text}");
     assert!(text.contains(strings::CURRENT_MARK), "{text}");
+    snapshot_support::assert_snapshot("sort_menu_applied", &term);
 }
 
 #[test]
 fn overview_shows_status_total_estimate_errors_and_overlap() {
     let config = tempfile::tempdir().expect("config dir");
-    let target = tempfile::tempdir().expect("target dir");
-    let inner = target.path().join("inner");
-    std::fs::create_dir(&inner).expect("inner dir");
-    let svc = service(config.path());
-    let outer = svc
-        .add_watch(&target.path().to_string_lossy())
-        .expect("add outer");
-    let inner_watch = svc.add_watch(&inner.to_string_lossy()).expect("add inner");
+    let fs = MemFs::builder().dir("/w").dir("/w/inner").build();
+    let svc = service_with_fs(config.path(), fs, "");
+    let outer = svc.add_watch("/w").expect("add outer");
+    let inner_watch = svc.add_watch("/w/inner").expect("add inner");
     for id in [outer.id, inner_watch.id] {
         svc.scan_blocking(&id, ScanScope::Full, &mut |_| {})
             .expect("scan");
@@ -560,19 +547,21 @@ fn overview_shows_status_total_estimate_errors_and_overlap() {
     assert!(text.contains(strings::ESTIMATED), "{text}");
     assert!(text.contains("files:"), "{text}");
     assert!(text.contains("err:"), "{text}");
+    snapshot_support::assert_snapshot("overview_status", &term);
 }
 
 #[test]
 fn long_paths_are_truncated_with_ellipsis() {
     let config = tempfile::tempdir().expect("config dir");
-    let target = tempfile::tempdir().expect("target dir");
     let long_name = "x".repeat(90);
-    std::fs::create_dir(target.path().join(&long_name)).expect("long dir");
-    std::fs::write(target.path().join(&long_name).join("f.txt"), b"x").expect("file");
-    let svc = service(config.path());
-    let id = svc
-        .add_watch(&target.path().to_string_lossy())
-        .expect("add watch");
+    let long_path = format!("/w/{long_name}");
+    let fs = MemFs::builder()
+        .dir("/w")
+        .dir(&long_path)
+        .file(&format!("{long_path}/f.txt"), 1)
+        .build();
+    let svc = service_with_fs(config.path(), fs, "");
+    let id = svc.add_watch("/w").expect("add watch");
     svc.scan_blocking(&id.id, ScanScope::Full, &mut |_| {})
         .expect("scan");
     let app = into_explorer(app(svc, (100, 24)));
