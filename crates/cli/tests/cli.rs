@@ -163,6 +163,34 @@ fn invalid_config_exits_two() {
 }
 
 #[test]
+fn recover_cache_does_not_touch_newer_schema() {
+    let (_dir, config, data) = setup();
+    let db = data.join("dirscope.db");
+    let created = run(&["list", "--json"], &config, &data);
+    assert_eq!(created.status.code(), Some(0));
+
+    // SQLite 头的 60..64 字节是 user_version；把它改成未来版本。
+    let mut bytes = std::fs::read(&db).expect("db");
+    bytes[60..64].copy_from_slice(&999_u32.to_be_bytes());
+    std::fs::write(&db, &bytes).expect("patch user_version");
+
+    let output = run(&["list", "--recover-cache"], &config, &data);
+    assert_ne!(output.status.code(), Some(0), "--recover-cache must refuse");
+    assert_eq!(std::fs::read(&db).expect("unchanged db"), bytes);
+    let renamed: Vec<_> = std::fs::read_dir(&data)
+        .expect("read dir")
+        .filter_map(|entry| entry.ok())
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .contains("dirscope.db.corrupt-")
+        })
+        .collect();
+    assert!(renamed.is_empty(), "a newer schema must not be renamed");
+}
+
+#[test]
 fn storage_data_dir_from_config_is_used() {
     let dir = tempfile::tempdir().expect("temp dir");
     let config = dir.path().join("config.toml");

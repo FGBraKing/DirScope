@@ -96,7 +96,7 @@ fn open_service(
 ) -> Result<(dirscope_core::service::AppService, Vec<String>), i32> {
     match dirscope_core::service::AppService::open(paths.clone(), overrides) {
         Ok(result) => Ok((result.0, result.1.into_iter().map(|w| w.message).collect())),
-        Err(dirscope_core::service::ServiceError::Storage(error)) if recover => {
+        Err(error) if recover && dirscope_core::service::is_corrupt_storage_error(&error) => {
             match dirscope_core::service::recover_corrupt_database(&paths.data_dir) {
                 Ok(renamed) => {
                     eprintln!("saved corrupt database as {}", renamed.display());

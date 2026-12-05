@@ -67,6 +67,17 @@ pub fn recover_corrupt_database(data_dir: &Path) -> Result<std::path::PathBuf, S
     let stamp = SystemClock.now().as_nanoseconds();
     let renamed = data_dir.join(format!("dirscope.db.corrupt-{stamp}"));
     std::fs::rename(&original, &renamed)?;
+    // WAL 与 SHM 属于同一个库；留下它们会让重建后的库读到旧内容。
+    for suffix in ["-wal", "-shm"] {
+        let mut from = original.file_name().unwrap_or_default().to_os_string();
+        from.push(suffix);
+        let source = original.with_file_name(from);
+        if source.exists() {
+            let mut to = renamed.file_name().unwrap_or_default().to_os_string();
+            to.push(suffix);
+            std::fs::rename(source, renamed.with_file_name(to))?;
+        }
+    }
     Ok(renamed)
 }
 

@@ -281,6 +281,28 @@ fn storage_recover_corrupt_database_renames() {
 }
 
 #[test]
+fn storage_recover_corrupt_database_renames_wal_and_shm() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("dirscope.db");
+    std::fs::write(&path, b"garbage").unwrap();
+    std::fs::write(dir.path().join("dirscope.db-wal"), b"wal").unwrap();
+    std::fs::write(dir.path().join("dirscope.db-shm"), b"shm").unwrap();
+
+    let renamed = super::sqlite::recover_corrupt_database(dir.path()).unwrap();
+    assert!(!dir.path().join("dirscope.db-wal").exists());
+    assert!(!dir.path().join("dirscope.db-shm").exists());
+    let name = renamed.file_name().unwrap().to_string_lossy().into_owned();
+    assert_eq!(
+        std::fs::read(renamed.with_file_name(format!("{name}-wal"))).unwrap(),
+        b"wal"
+    );
+    assert_eq!(
+        std::fs::read(renamed.with_file_name(format!("{name}-shm"))).unwrap(),
+        b"shm"
+    );
+}
+
+#[test]
 fn storage_integrity_check() {
     let dir = tempfile::tempdir().unwrap();
     let store = store(&dir);

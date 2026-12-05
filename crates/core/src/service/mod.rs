@@ -16,6 +16,11 @@ pub(super) fn is_stale(now: Timestamp, finished_at: Timestamp, threshold: Durati
     elapsed > limit
 }
 
+/// 只有数据库损坏才允许 `--recover-cache` 改名重建；版本过新、I/O 失败等不能丢数据。
+pub fn is_corrupt_storage_error(error: &ServiceError) -> bool {
+    matches!(error, ServiceError::Storage(StorageError::Corrupt(_)))
+}
+
 pub mod coordinator;
 pub mod views;
 
