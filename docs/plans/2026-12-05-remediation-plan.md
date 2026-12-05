@@ -136,6 +136,22 @@ roadmap.md 把 Phase 5 分成 5-1（有界并发）、5-2（基准与优化）�
 4. 在真实终端里完整走一遍：添加、扫描、浏览、排序、刷新、取消、退出。
 5. 基准报告第 9 章列出的"修复后待重测"项已经重测。
 
+### 4.8 执行记录
+
+完成标志按原则 3 附证据。每个批次收口时在这里追加一段，记录提交、真实输出与遗留项。
+
+**5-0a 止血（已完成，2026-12-05）**
+
+| 评审项 | 提交 | 证据 |
+|---|---|---|
+| RV-01 | `92a4e82` | `cargo test -p dirscope-tui`：3 个新增/相关单测通过（含"服务存活时 1 秒内停止线程"）；伪终端实测空闲 `q`、扫描中 `q`+`y`、扫描中 Ctrl-C 三种情况退出码均为 0，输出含 `?1049l`、`?2004l`、`?25h` 表示终端已恢复 |
+| RV-02 | `da6aba5` | `App::refresh_scope("a/x") == ScanScope::Full`；README 与 spec 已标注暂按全量刷新 |
+| RV-03 | `12bea65` | 回归测试修复前失败（`Ok(Incomplete, 0, 1)` 覆盖快照），修复后 `cargo test -p dirscope-core` 全绿；`cargo clippy -p dirscope-core --all-targets -- -D warnings` 通过 |
+| RV-04 | `09d33af` | 回归测试修复前失败（合计 300，期望 100），修复后通过 |
+| RV-05 | `9855b81` | 两条测试修复前失败（摘要为空、`jobs` 改变摘要），修复后通过 |
+
+`cargo fmt --all --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace` 在 5-0a 收口时全部通过。RV-02 的根治留在 5-0d。
+
 ## 5. 回到原计划：5-1 至 5-3
 
 ### 5.1 有界并发（范围取决于第 3 章第 5 项）
