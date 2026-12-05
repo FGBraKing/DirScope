@@ -79,7 +79,7 @@ pub struct StorageConfig { pub data_dir: Option<PathBuf> }
 
 | 键 | 规则 | 违反时 |
 |---|---|---|
-| `scan.jobs` | 非负整数 | 错误 |
+| `scan.jobs` | 0 至 64 的整数，0 表示内置默认值（ADR-0015） | 错误 |
 | `scan.follow_symlinks` | 只接受 `false` | 错误，并说明 MVP 不支持跟随 |
 | `scan.same_filesystem`、`scan.include_hidden`、`scan.dedupe_hardlinks` | 布尔 | 错误 |
 | `exclude.patterns` | 每一项是合法的 glob | 错误，报出是哪一项 |

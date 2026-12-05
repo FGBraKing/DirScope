@@ -132,7 +132,7 @@
 
 ### 2.6 实测记录
 
-V-01 至 V-06 已于 2026-12-05 在 macOS/APFS 上完成，结论并入 2.2 与 2.3，原始数据在 [oq.md](./oq.md)。还剩两类没有测：Linux 上的对应行为（等 OQ-11 的环境），以及决定并发默认值的吞吐测量（V-07，等扫描引擎可用）。
+V-01 至 V-06 已于 2026-12-05 在 macOS/APFS 上完成，结论并入 2.2 与 2.3，原始数据在 [oq.md](./oq.md)。Linux 上的对应行为已于 2026-12-05 补测；并发默认值由基准定下，见 [ADR-0015](./decision/0015-bounded-concurrency.md)。
 ## 3. CLI
 
 命令名统一为 `dirscope`。task.md 列出的 `dirsScope` 视为笔误。
@@ -246,7 +246,7 @@ CLI 与 TUI 必须经过同一个应用服务层，不允许各自实现业务�
 
 ```toml
 [scan]
-jobs = 0                    # 0 表示使用内置默认值；1 为串行
+jobs = 0                    # 0 表示使用内置默认值（4 与逻辑核心数的较小者）；1 为串行
 include_hidden = true
 follow_symlinks = false     # MVP 只支持 false
 same_filesystem = true
@@ -277,7 +277,7 @@ data_dir = "/path/to/data"  # 省略时用平台默认位置
 
 | 键 | 默认值 | 说明 |
 |---|---|---|
-| `scan.jobs` | `0`（OQ-01） | 0 表示使用内置默认值；1 为串行 |
+| `scan.jobs` | `0` | 0 表示使用内置默认值，即 4 与逻辑核心数的较小者；1 为串行；大于 64 报错（ADR-0015） |
 | `scan.include_hidden` | `true` | 是否计入隐藏条目 |
 | `scan.follow_symlinks` | `false` | MVP 只支持 `false` |
 | `scan.same_filesystem` | `true`（D-04） | 不跨挂载点 |
@@ -353,7 +353,7 @@ same_filesystem = false
 
 - 监控目录之间串行排队（G-13）；单个目录内部使用有界并发。
 - 同一个监控目录同一时刻只有一个扫描；两个 DirScope 实例同时扫描同一目录时，后者得到"已在扫描中"。
-- 实现顺序：先串行，再加入可配置的有界并发，用基准决定默认值（D-05）。
+- 单个目录内部默认 4 个工作线程（与逻辑核心数取小），命令行 `scan --jobs` 与配置 `scan.jobs` 可以覆盖；线程数不影响结果（[ADR-0015](./decision/0015-bounded-concurrency.md)）。
 
 **遍历与聚合**
 
