@@ -1,0 +1,50 @@
+# OQ-22 内存剖析原始摘录（手工整理，命令输出原样保留）
+
+## 同一 perf.sh 下评审时二进制（main=049176b）的 dirs200k
+=== dirs200k (jobs=default) ===
+entries: 401001
+warmup            real=11.43s maxrss=87MiB
+scan#1            real=8.44s maxrss=114MiB
+du#1              real=8.00s maxrss=1MiB
+scan#2            real=8.62s maxrss=98MiB
+du#2              real=9.69s maxrss=1MiB
+scan#3            real=9.68s maxrss=133MiB
+du#3              real=8.54s maxrss=1MiB
+median scan 8.62s   median du 8.54s   ratio 1.01
+db 80MiB
+list              real=0.14s maxrss=86MiB
+report --depth 1  real=0.15s maxrss=86MiB
+report (full)     real=0.16s maxrss=86MiB
+
+## 当前二进制 --jobs 1 的 dirs200k
+warmup            real=7.24s maxrss=103MiB
+scan#1            real=8.46s maxrss=105MiB
+du#1              real=7.31s maxrss=1MiB
+scan#2            real=8.06s maxrss=110MiB
+du#2              real=7.11s maxrss=1MiB
+scan#3            real=7.69s maxrss=110MiB
+du#3              real=7.09s maxrss=1MiB
+median scan 8.06s   median du 7.11s   ratio 1.13
+
+## heap -s -H --showSizes（扫描 5 秒时）
+Physical footprint:         30.5M
+Physical footprint (peak):  30.5M
+All zones: 281516 nodes malloced - Sizes: 43008KB[1] 48KB[2] 32KB[1] 8KB[1] 5KB[22] 4KB[1] 2KB[4] 1.5KB[1] 1KB[3] 896[5] 768[1] 640[3] 448[1] 384[2] 320[8] 256[7] 224[7] 160[5] 128[25] 112[14] 96[42] 80[32] 64[53] 48[37] 32[207] 16[281031] 
+All zones: 281516 nodes (46.6M)
+
+## vmmap -summary（同一时刻）
+TOTAL                            386.9G   123.2M    30.8M       0K       0K       0K       0K      354 
+TOTAL, minus reserved VM space   386.9G   123.2M    30.8M       0K       0K       0K       0K      354 
+DefaultMallocZone_0x100c7c000      67.1M      29.7M      29.7M         0K     283780      46.6M         0K      0%      13
+TOTAL                              67.2M      29.8M      29.8M         0K     283916      46.6M         0K      0%      15
+
+## malloc_history -invert -callTree -consolidateAllBySymbol -fullStacks -noContent（MallocStackLogging=1，扫描 5 秒时，顶层分配）
+    252937 (27.1M) << TOTAL >>
+      125220 (24.8M) _malloc_zone_realloc  (in libsystem_malloc.dylib)
+      + ! 1 (21.0M) _RNvMs8_NtCsknDr5v74dwp_5alloc7raw_vecNtB5_11RawVecInner11finish_growCsecDItUPxbv9_13dirscope_core  (in dirscope)
+      + ! : 1 (21.0M) _RNvMs7_NtCsknDr5v74dwp_5alloc7raw_vecINtB5_6RawVecNtNtNtCsecDItUPxbv9_13dirscope_core4scan4node7DirNodeE8grow_oneBS_  (in dirscope)
+      + ! :         125200 (3.82M) _RNvMNtCsecDItUPxbv9_13dirscope_core4scanNtB2_10ScanEngine9visit_dir  (in dirscope)
+      127716 (2.24M) _malloc_zone_malloc_instrumented_or_legacy  (in libsystem_malloc.dylib)
+      + !   126200 (1.93M) _RNvMNtCsecDItUPxbv9_13dirscope_core4scanNtB2_10ScanEngine9visit_dir  (in dirscope)
+      + 1000 (15.6K) _RNvMNtCsecDItUPxbv9_13dirscope_core4scanNtB2_10ScanEngine9visit_dir  (in dirscope)
+      + ! : 1 (80 bytes) _RNvMNtCsecDItUPxbv9_13dirscope_core4scanNtB2_10ScanEngine9visit_dir  (in dirscope)
