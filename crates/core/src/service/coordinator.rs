@@ -335,6 +335,57 @@ mod tests {
         }
     }
 
+    struct BlockingExecutor {
+        gate: Arc<(Mutex<(bool, bool)>, Condvar)>,
+    }
+
+    impl ScanExecutor for BlockingExecutor {
+        fn execute(
+            &self,
+            _watch_id: &WatchId,
+            _scope: &ScanScope,
+            _cancel: &CancelToken,
+            _emit: &dyn Fn(ProgressSnapshot),
+        ) -> Result<CommitSummary, ServiceError> {
+            let (lock, cvar) = &*self.gate;
+            let mut state = lock.lock().unwrap_or_else(|e| e.into_inner());
+            state.0 = true;
+            cvar.notify_all();
+            while !state.1 {
+                state = cvar.wait(state).unwrap_or_else(|e| e.into_inner());
+            }
+            Err(ServiceError::Cancelled)
+        }
+    }
+
+    #[test]
+    fn shutdown_returns_false_within_timeout_when_worker_is_stuck() {
+        let gate = Arc::new((Mutex::new((false, false)), Condvar::new()));
+        let coordinator = ScanCoordinator::new(Arc::new(BlockingExecutor {
+            gate: Arc::clone(&gate),
+        }));
+        coordinator
+            .enqueue(WatchId::new(), ScanScope::Full)
+            .expect("enqueue");
+        {
+            let (lock, cvar) = &*gate;
+            let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+            while !guard.0 {
+                guard = cvar.wait(guard).unwrap_or_else(|e| e.into_inner());
+            }
+        }
+        let begin = Instant::now();
+        assert!(!coordinator.shutdown(Duration::from_millis(50)));
+        assert!(
+            begin.elapsed() < Duration::from_millis(500),
+            "shutdown must not wait beyond its timeout"
+        );
+        let (lock, cvar) = &*gate;
+        let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        guard.1 = true;
+        cvar.notify_all();
+    }
+
     #[test]
     fn coordinator_rejects_enqueue_after_shutdown() {
         let coordinator = ScanCoordinator::new(Arc::new(NoopExecutor));
