@@ -19,6 +19,7 @@
 | [ADR-0011](./0011-subtree-refresh-storage.md) | 子树刷新的存储语义 | 已确认（2026-12-05） | 原地替换，祖先重算 |
 | [ADR-0012](./0012-exclude-pattern-semantics.md) | 排除规则的匹配语义 | 已确认（2026-12-05） | 任意层级同名条目，`*` 跨分隔符 |
 | [ADR-0013](./0013-directory-inode-overhead.md) | 目录自身 inode 占用 | 已确认（2026-12-05） | D-08 计入；Linux 生效，APFS 等效为 0 |
+| [ADR-0014](./0014-path-accessibility.md) | 路径可访问性不做缓存 | 已确认（2026-12-05） | 查询时用规范路径实时派生 |
 
 ## 状态流转
 

@@ -77,15 +77,15 @@ pub trait FsBackend: Send + Sync {
 
 | 文件 | 内容 |
 |---|---|
-| `mod.rs` | `ScanEngine` 与 `run` |
+| `mod.rs` | `ScanEngine`、`run` 与处理单个目录的逻辑 |
 | `policy.rs` | `ScanPolicy` 的定义，以及从配置合成配置与摘要 |
 | `node.rs` | `DirNode` 与节点数组 |
-| `queue.rs` | 共享目录队列与终止协议 |
-| `worker.rs` | 处理单个目录的逻辑 |
-| `progress.rs` | 进度计数与节流 |
-| `cancel.rs` | 取消令牌 |
+| `queue.rs` | 目录队列深度优先的取放 |
+| `progress.rs` | 进度计数与 256 条/50 ms 的节流 |
 | `exclude.rs` | 排除规则 |
 | `error_class.rs` | 错误码到 `EntryErrorKind` 的映射 |
+
+取消令牌在 `domain/cancel.rs`（`CancelToken`），由服务层与扫描引擎共用。
 
 ```rust
 pub struct ScanPolicy {
@@ -144,9 +144,9 @@ run(root, scope, cancel, estimate_base, progress):
   1  root_dev = backend.stat_root(root)          失败则返回 RootInaccessible
   2  nodes = [ 根节点 ]
   3  pending = 1
-  4  启动 jobs 个工作线程；jobs 为 1 时在当前线程直接运行工作循环
-  5  调用线程每 50 毫秒发一次进度，直到全部工作线程结束
-  6  等待全部工作线程结束
+  4  串行路径在当前线程运行工作循环；5-1 才加入 jobs 个工作线程
+  5  工作循环每 256 条按 50 毫秒节流发一次进度
+  6  等待全部工作线程结束（串行路径即当前线程）
   7  若有致命错误则返回它；若已取消则返回 Cancelled
   8  accounting::aggregate(&mut nodes)
   9  组装 ScanOutcome：errors.total == 0 ? Complete : Incomplete
@@ -230,7 +230,7 @@ impl CancelToken { pub fn cancel(&self); pub fn is_set(&self) -> bool; }
 ## 7. 进度
 
 - 计数：已扫描条目数、字节数、错误数，都是原子整数；开始时间在 `run` 入口记录。
-- 节流：由调用线程每 50 毫秒发一次，也就是每秒 20 次。工作线程不调用回调。
+- 节流：工作循环每处理 256 条检查一次，距上次发送至少 50 毫秒才发，也就是最多每秒 20 次。串行路径上由工作循环直接调用回调；宽目录因此不会等到扫完才发第一次进度（RV-23）。
 - 估算：`estimate_base` 是上一份快照的条目数。有它时 `estimate = min(条目数 / estimate_base, 0.99)`；没有时为 `None`。界面给估算值加 `≈`。
 - 字节数按分配大小累计。
 
