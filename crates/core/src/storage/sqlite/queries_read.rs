@@ -83,7 +83,7 @@ pub(crate) fn load_scan_meta(
     };
     Ok(SnapshotMeta {
         scan_id,
-        watch_id: WatchId::from_hex(&watch_id).map_err(StorageError::Open)?,
+        watch_id: WatchId::from_hex(&watch_id).map_err(StorageError::Corrupt)?,
         status: status_from_str(&status),
         started_at: parse(started_at)?,
         finished_at: parse(finished_at)?,
@@ -173,6 +173,20 @@ pub(crate) fn watch_status(
     })
 }
 
+#[derive(Debug, thiserror::Error)]
+#[error("bad timestamp in dir_stats")]
+struct BadTimestamp;
+
+/// 把行解码错误里的损坏标记转成 `Corrupt`，其余保持为驱动错误。
+fn map_dir_error(error: rusqlite::Error) -> StorageError {
+    if let rusqlite::Error::FromSqlConversionFailure(_, _, source) = &error
+        && source.downcast_ref::<BadTimestamp>().is_some()
+    {
+        return StorageError::Corrupt(error.to_string());
+    }
+    StorageError::Sqlite(error)
+}
+
 fn dir_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<DirRecord> {
     let scanned_at: String = row.get(19)?;
     Ok(DirRecord {
@@ -199,9 +213,13 @@ fn dir_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<DirRecord> {
             subtree_errors: row.get(17)?,
         },
         flags: row.get(18)?,
-        scanned_at: scanned_at
-            .parse()
-            .map_err(|_| rusqlite::Error::InvalidQuery)?,
+        scanned_at: scanned_at.parse().map_err(|_| {
+            rusqlite::Error::FromSqlConversionFailure(
+                19,
+                rusqlite::types::Type::Text,
+                Box::new(BadTimestamp),
+            )
+        })?,
     })
 }
 
@@ -219,7 +237,7 @@ pub(crate) fn dir(
     connection
         .query_row(&sql, params![scan_id, path], dir_from_row)
         .optional()
-        .map_err(StorageError::from)
+        .map_err(map_dir_error)
 }
 
 pub(crate) fn children(
@@ -230,8 +248,7 @@ pub(crate) fn children(
     let sql = format!("SELECT {DIR_COLUMNS} FROM dir_stats WHERE scan_id = ?1 AND parent_id = ?2");
     let mut statement = connection.prepare(&sql)?;
     let rows = statement.query_map(params![scan_id, parent_id], dir_from_row)?;
-    rows.collect::<Result<Vec<_>, _>>()
-        .map_err(StorageError::from)
+    rows.collect::<Result<Vec<_>, _>>().map_err(map_dir_error)
 }
 
 pub(crate) fn errors(
@@ -280,6 +297,5 @@ pub(crate) fn directories_up_to_depth(
     );
     let mut statement = connection.prepare(&sql)?;
     let rows = statement.query_map(params![scan_id, max_depth], dir_from_row)?;
-    rows.collect::<Result<Vec<_>, _>>()
-        .map_err(StorageError::from)
+    rows.collect::<Result<Vec<_>, _>>().map_err(map_dir_error)
 }

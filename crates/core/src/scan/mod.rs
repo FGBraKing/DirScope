@@ -157,7 +157,8 @@ impl ScanEngine {
                                 if error_class::entry_vanished(&error) {
                                     vanished += 1;
                                 } else {
-                                    let path = join_path(&relative, "<unknown>");
+                                    let path =
+                                        join_path(&relative, &format!("<entry#{processed}>"));
                                     errors.push_at(&path, error.kind, &error.message);
                                     counter.add_entry(0, true);
                                 }

@@ -1,6 +1,6 @@
 //! SqliteStore 的 SQL 实现。所有语句参数化，不拼接用户输入。
 
-use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
 use crate::domain::{
     DirRecord, DirTotals, EntryErrorKind, ErrorEntry, ScanOutcome, ScanState, SnapshotMeta,
@@ -25,7 +25,7 @@ pub(crate) fn commit_full_scan(
     watch_id: &WatchId,
     outcome: &ScanOutcome,
 ) -> Result<SnapshotMeta, StorageError> {
-    let transaction = connection.transaction()?;
+    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let root = outcome.dirs.first().ok_or(StorageError::NotFound)?;
 
     // 先查状态并删除最旧的快照，让释放出的页在本事务内就能被新快照复用。
@@ -80,7 +80,7 @@ pub(crate) fn apply_subtree_refresh(
     watch_id: &WatchId,
     outcome: &ScanOutcome,
 ) -> Result<SnapshotMeta, StorageError> {
-    let transaction = connection.transaction()?;
+    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let current: Option<i64> = transaction
         .query_row(
             "SELECT current_scan_id FROM watch_state WHERE watch_id = ?1",

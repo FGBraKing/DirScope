@@ -116,10 +116,7 @@ impl AppService {
                 return Err(ServiceError::Message("no root in snapshot".to_owned()));
             }
         }
-        let dir = match found {
-            Some(dir) => dir,
-            None => unreachable!("loop exits only with Some"),
-        };
+        let dir = found.ok_or_else(|| ServiceError::Message("no root in snapshot".to_owned()))?;
         let basis = self.display_preferences().size_basis;
         let dir_size = basis_size(dir.totals, basis);
         let child_records = self.inner_store_children(current.scan_id, dir.dir_id)?;

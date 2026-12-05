@@ -1,6 +1,6 @@
 //! 维护操作：记录尝试、删除、重置。
 
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, TransactionBehavior, params};
 
 use crate::domain::{ScanState, Timestamp, WatchId};
 
@@ -13,7 +13,7 @@ pub(crate) fn record_attempt(
     message: Option<&str>,
     at: Timestamp,
 ) -> Result<(), StorageError> {
-    let transaction = connection.transaction()?;
+    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let status_text = match status {
         ScanState::Failed => "failed",
         ScanState::Cancelled => "cancelled",
@@ -38,7 +38,7 @@ pub(crate) fn delete_watch_data(
     connection: &mut Connection,
     watch_id: &WatchId,
 ) -> Result<(), StorageError> {
-    let transaction = connection.transaction()?;
+    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
     // watch_state 引用 scans，必须先删引用方。
     transaction.execute(
         "DELETE FROM watch_state WHERE watch_id = ?1",
@@ -56,7 +56,7 @@ pub(crate) fn delete_scans_not_in(
     connection: &mut Connection,
     watch_ids: &[WatchId],
 ) -> Result<u64, StorageError> {
-    let transaction = connection.transaction()?;
+    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
     // 用临时表承载保留的 id，避免拼接 SQL 占位符。
     transaction.execute(
         "CREATE TEMP TABLE keep_watches (watch_id TEXT PRIMARY KEY)",
@@ -88,7 +88,7 @@ pub(crate) fn delete_scans_not_in(
 }
 
 pub(crate) fn reset(connection: &mut Connection) -> Result<(), StorageError> {
-    let transaction = connection.transaction()?;
+    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
     // watch_state 引用 scans，必须先删引用方。
     for table in ["watch_state", "scan_errors", "dir_stats", "scans", "meta"] {
         transaction.execute(&format!("DELETE FROM {table}"), [])?;

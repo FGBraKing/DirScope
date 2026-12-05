@@ -1,6 +1,6 @@
 //! 数据库版本管理与迁移。
 
-use rusqlite::Connection;
+use rusqlite::{Connection, TransactionBehavior};
 
 use super::schema::{SCHEMA_SQL, SCHEMA_VERSION};
 use crate::storage::StorageError;
@@ -40,7 +40,7 @@ pub(crate) fn migrate(connection: &mut Connection) -> Result<u32, StorageError> 
         for (index, script) in scripts.iter().enumerate() {
             let target = version as usize + index + 1;
             let transaction = connection
-                .transaction()
+                .transaction_with_behavior(TransactionBehavior::Immediate)
                 .map_err(|error| StorageError::Open(error.to_string()))?;
             transaction
                 .execute_batch(script)
