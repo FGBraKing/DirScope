@@ -3,7 +3,7 @@
 | 项 | 内容 |
 |---|---|
 | 对应需求 | FR-W、FR-D、FR-O-07、NFR-R 系列 |
-| 关联决策 | [ADR-0003](../decision/0003-history-snapshot-scope.md)、[ADR-0008](../decision/0008-scan-engine-structure.md)、[ADR-0011](../decision/0011-subtree-refresh-storage.md) |
+| 关联决策 | [ADR-0003](../decision/0003-history-snapshot-scope.md)、[ADR-0008](../decision/0008-scan-engine-structure.md)、[ADR-0011](../decision/0011-subtree-refresh-storage.md)、[ADR-0020](../decision/0020-top-n-files.md) |
 | 位置 | `crates/core/src/domain/` |
 
 ## 1. 模块划分
@@ -12,7 +12,7 @@
 |---|---|
 | `watch.rs` | 监控条目与覆盖配置 |
 | `scan.rs` | 扫描状态、扫描范围、扫描结果、进度 |
-| `snapshot.rs` | 目录统计记录、快照元数据 |
+| `snapshot.rs` | 目录统计记录、Top-N 文件记录、快照元数据 |
 | `status.rs` | 界面上显示的派生状态 |
 | `error.rs` | 条目错误分类与扫描的致命错误 |
 | `time.rs` | `Timestamp`：固定格式 RFC 3339 时间点的表示与序列化 |
@@ -116,6 +116,17 @@ pub mod dir_flags {
     pub const TOTALS_PARTIAL: u8 = 1 << 2;
 }
 
+/// 一个直属常规文件的 Top-N 记录，对应 `top_files` 表的一行。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TopFile {
+    /// 相对所属目录的文件名。
+    pub name: String,
+    /// 用于排序和默认展示的分配大小。
+    pub allocated_size: u64,
+    /// 同时保留的逻辑大小。
+    pub logical_size: u64,
+}
+
 /// 聚合后一个目录的完整统计，对应 `dir_stats` 表的一行。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DirRecord {
@@ -130,6 +141,8 @@ pub struct DirRecord {
     pub totals: DirTotals,
     pub flags: u8,
     pub scanned_at: Timestamp,
+    /// 有界 Top-N，按 allocated size 降序、同大小按 name 升序。
+    pub top_files: Vec<TopFile>,
 }
 ```
 
@@ -207,7 +220,7 @@ pub enum ScanFatalError {
 }
 ```
 
-`ScanOutcome.dirs` 的顺序保证：任意节点的父节点排在它前面。聚合算法依赖这一点（不变量 I-2）。
+`ScanOutcome.dirs` 的顺序保证：任意节点的父节点排在它前面。聚合算法依赖这一点（不变量 I-2）。每个 `DirRecord.top_files` 是本次扫描的有界 Top-N；目录与符号链接不进入该列表。
 
 ## 6. 快照元数据（snapshot.rs）
 
@@ -281,6 +294,7 @@ pub struct WatchStatus {
 | I-5 | `ScanOutcome.status` 只在错误总数为零时是 `Complete` | scan | 扫描测试 |
 | I-6 | 带 `TOTALS_PARTIAL` 的行，其合计是估算值 | storage 的子树刷新 | 持久化测试 |
 | I-7 | 快照一旦提交就不再变化，子树刷新是唯一的例外 | storage 的事务边界 | 持久化测试 |
+| I-8 | 每目录 Top-N 不超过配置数，按 allocated size 降序、同大小按 name 升序；独立 inode 去重后允许少于 N 且不回补 | scan 的有界候选与遍历后去重 | 扫描与持久化测试 |
 
 ## 9. 时间
 

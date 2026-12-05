@@ -7,7 +7,18 @@ use crate::storage::StorageError;
 
 /// Each migration script upgrades the database from the version corresponding to its index to the next version.
 /// v1 is created by [`SCHEMA_SQL`], so slots here start from the second version.
-const MIGRATIONS: &[&str] = &[];
+const MIGRATIONS: &[&str] = &[r#"
+CREATE TABLE IF NOT EXISTS top_files (
+  scan_id        INTEGER NOT NULL REFERENCES scans(scan_id) ON DELETE CASCADE,
+  dir_id         INTEGER NOT NULL,
+  seq            INTEGER NOT NULL,
+  name           TEXT NOT NULL,
+  allocated_size INTEGER NOT NULL,
+  logical_size   INTEGER NOT NULL,
+  PRIMARY KEY (scan_id, dir_id, seq),
+  FOREIGN KEY (scan_id, dir_id) REFERENCES dir_stats(scan_id, dir_id) ON DELETE CASCADE
+);
+"#];
 
 /// Run migrations on open and return the post-migration version.
 pub(crate) fn migrate(connection: &mut Connection) -> Result<u32, StorageError> {
@@ -34,8 +45,11 @@ pub(crate) fn migrate(connection: &mut Connection) -> Result<u32, StorageError> 
         return Ok(SCHEMA_VERSION);
     }
     if version < SCHEMA_VERSION {
+        // MIGRATIONS[0] upgrades v1 -> v2; version 0 is initialized directly from SCHEMA_SQL.
+        let start = version as usize - 1;
+        let end = SCHEMA_VERSION as usize - 1;
         let scripts = MIGRATIONS
-            .get(version as usize..SCHEMA_VERSION as usize)
+            .get(start..end)
             .ok_or(StorageError::CannotMigrate)?;
         for (index, script) in scripts.iter().enumerate() {
             let target = version as usize + index + 1;

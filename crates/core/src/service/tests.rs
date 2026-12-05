@@ -71,6 +71,7 @@ fn outcome_at(finished_at: Timestamp) -> crate::domain::ScanOutcome {
             },
             flags: 0,
             scanned_at: finished_at,
+            top_files: Vec::new(),
         }],
         errors: crate::domain::ErrorList::default(),
         vanished: 0,
@@ -268,7 +269,7 @@ fn service_stale_status_uses_configured_threshold() {
         .commit_full_scan(&id, &outcome_at(older))
         .expect("seed");
 
-    let status = app.watch_details(&id).expect("details").status.display;
+    let status = app.watch_details(&id, "").expect("details").status.display;
     assert_eq!(status, crate::domain::DisplayStatus::Stale);
 }
 
@@ -302,7 +303,7 @@ fn service_symlink_root_status_is_not_missing() {
     app.scan_blocking(&id, ScanScope::Full, &mut |_| {})
         .expect("scan");
 
-    let status = app.watch_details(&id).expect("details").status.display;
+    let status = app.watch_details(&id, "").expect("details").status.display;
     assert_ne!(
         status,
         crate::domain::DisplayStatus::Missing,
@@ -384,7 +385,7 @@ fn service_scan_persists_config_digest() {
     app.scan_blocking(&id, ScanScope::Full, &mut |_| {})
         .expect("scan");
 
-    let details = app.watch_details(&id).expect("details");
+    let details = app.watch_details(&id, "").expect("details");
     let digest = details.current.expect("current snapshot").config_digest;
     assert_eq!(
         digest.len(),
@@ -412,6 +413,44 @@ fn service_explorer_reads_snapshot_without_scanning() {
     let child = app.explorer(&id, "sub", SortKey::default()).expect("child");
     assert_eq!(child.path, "sub");
     assert_eq!(child.watch.id, id);
+}
+
+#[test]
+fn service_explorer_and_top_files_use_configured_count() {
+    let fs = MemFs::builder()
+        .dir("/w")
+        .dir("/w/sub")
+        .sparse("/w/small", 50, 512)
+        .sparse("/w/big", 100, 1024)
+        .sparse("/w/sub/deep", 200, 2048)
+        .build();
+    let mut config = AppConfig::default();
+    config.top_files.count = 1;
+    let (app, _store, _dir) = service_with_store(fs, config);
+    let id = add(&app, "/w");
+    app.scan_blocking(&id, ScanScope::Full, &mut |_| {})
+        .expect("scan");
+
+    let view = app.explorer(&id, "", SortKey::default()).expect("explorer");
+    assert_eq!(view.top_files.len(), 1);
+    assert_eq!(view.top_files[0].name, "big");
+    assert_eq!(view.top_files[0].logical_size, 100);
+
+    let root_files = app.top_files(&id, "", 10).expect("top files");
+    assert_eq!(
+        root_files
+            .iter()
+            .map(|file| file.name.as_str())
+            .collect::<Vec<_>>(),
+        vec!["big"]
+    );
+    assert!(app.top_files(&id, "", 0).expect("empty limit").is_empty());
+    let sub_files = app.top_files(&id, "sub", 10).expect("sub top files");
+    assert_eq!(sub_files[0].name, "deep");
+
+    let details = app.watch_details(&id, "sub").expect("details");
+    assert_eq!(details.top_files_path, "sub");
+    assert_eq!(details.top_files[0].name, "deep");
 }
 
 #[test]
@@ -455,7 +494,7 @@ fn service_running_scan_without_progress_is_running() {
     }
     assert_eq!(fs.held_count(), 1, "scan must be executing");
 
-    let status = app.watch_details(&id).expect("details").status.display;
+    let status = app.watch_details(&id, "").expect("details").status.display;
     assert_eq!(
         status,
         crate::domain::DisplayStatus::Running,
@@ -557,6 +596,7 @@ fn service_reconcile_and_reset() {
             totals: crate::domain::DirTotals::default(),
             flags: 0,
             scanned_at: Timestamp::UNIX_EPOCH,
+            top_files: Vec::new(),
         }],
         errors: crate::domain::ErrorList::default(),
         vanished: 0,
@@ -629,6 +669,7 @@ fn explorer_dir(
         },
         flags: 0,
         scanned_at: at,
+        top_files: Vec::new(),
     }
 }
 

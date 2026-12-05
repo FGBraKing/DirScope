@@ -25,6 +25,7 @@
 | [ADR-0017](./0017-runtime-refresh.md) | 运行期刷新策略 | 已确认（2026-12-06） | 默认 5 分钟扫描、30 秒相对时间 |
 | [ADR-0018](./0018-breadcrumb-navigation.md) | 面包屑路径导航 | 已确认（2026-12-06） | `b` 进入选择，`h/l` 切层，Enter 跳转；不新增布局行 |
 | [ADR-0019](./0019-protected-path-hint.md) | 受保护路径的授权提示 | 已确认（2026-12-06） | 四处常见 macOS 路径，TUI 与 CLI 都提示；不改错误分类与 schema |
+| [ADR-0020](./0020-top-n-files.md) | Top-N 大文件 | 已确认（2026-12-06） | 每目录有界 Top-N，schema v2 单独存表，Top-N 去重独立于计量合计 |
 
 ## 状态流转
 

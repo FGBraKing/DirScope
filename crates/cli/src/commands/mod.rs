@@ -6,7 +6,9 @@ use std::path::{Path, PathBuf};
 use dirscope_core::domain::{
     DisplayStatus, EntryErrorKind, MAX_STORED_ERRORS, ScanFatalError, ScanScope, Watch,
 };
-use dirscope_core::service::{AppService, ServiceError, SortKey, is_known_privacy_protected_path};
+use dirscope_core::service::{
+    AppService, MAX_TOP_FILES, ServiceError, SortKey, TopFile, is_known_privacy_protected_path,
+};
 use serde::Serialize;
 
 use crate::Command;
@@ -31,7 +33,7 @@ pub fn dispatch(command: &Command, ctx: &Context) -> i32 {
         Command::List { sort, ascending } => list("list", sort.as_deref(), *ascending, ctx),
         Command::Scan { paths, all, .. } => scan(paths, *all, ctx),
         Command::Status => list("status", None, false, ctx),
-        Command::Report { path, depth } => report(path.as_deref(), *depth, ctx),
+        Command::Report { path, depth, top } => report(path.as_deref(), *depth, *top, ctx),
     }
 }
 
@@ -513,10 +515,19 @@ struct ReportWatch {
 }
 
 #[derive(Serialize)]
+struct ReportTopFile {
+    name: String,
+    allocated_size: u64,
+    logical_size: u64,
+}
+
+#[derive(Serialize)]
 struct ReportChild {
     path: String,
     depth: u32,
     allocated_size: u64,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    top_files: Vec<ReportTopFile>,
 }
 
 #[derive(Serialize)]
@@ -525,7 +536,19 @@ struct ReportData {
     watches: Vec<ReportWatch>,
 }
 
-fn report(path: Option<&std::path::Path>, depth: u32, ctx: &Context) -> i32 {
+fn report_top_files(
+    ctx: &Context,
+    watch: &dirscope_core::domain::Watch,
+    path: &str,
+    limit: usize,
+) -> Result<Vec<TopFile>, ServiceError> {
+    if limit == 0 {
+        return Ok(Vec::new());
+    }
+    ctx.service.top_files(&watch.id, path, limit)
+}
+
+fn report(path: Option<&std::path::Path>, depth: u32, top: Option<usize>, ctx: &Context) -> i32 {
     let id = match path {
         None => None,
         Some(path) => {
@@ -561,11 +584,39 @@ fn report(path: Option<&std::path::Path>, depth: u32, ctx: &Context) -> i32 {
             return exit::code_for(&error);
         }
     };
+    let top_limit = top.unwrap_or(0).min(MAX_TOP_FILES);
     if ctx.json {
-        let watches = report
-            .watches
-            .iter()
-            .map(|watch| ReportWatch {
+        let mut watches = Vec::new();
+        for watch in &report.watches {
+            let mut children = Vec::new();
+            for dir in &watch.dirs {
+                let top_files = match report_top_files(ctx, &watch.watch, &dir.path, top_limit) {
+                    Ok(files) => files
+                        .into_iter()
+                        .map(|file| ReportTopFile {
+                            name: file.name,
+                            allocated_size: file.allocated_size,
+                            logical_size: file.logical_size,
+                        })
+                        .collect(),
+                    Err(error) => {
+                        emit_error(
+                            "report",
+                            &error.to_string(),
+                            exit::code_for(&error),
+                            ctx.json,
+                        );
+                        return exit::code_for(&error);
+                    }
+                };
+                children.push(ReportChild {
+                    path: dir.path.clone(),
+                    depth: dir.depth,
+                    allocated_size: dir.totals.allocated_size,
+                    top_files,
+                });
+            }
+            watches.push(ReportWatch {
                 path: watch.watch.path.display().to_string(),
                 scanned: watch.snapshot.is_some(),
                 allocated_size: watch
@@ -578,17 +629,9 @@ fn report(path: Option<&std::path::Path>, depth: u32, ctx: &Context) -> i32 {
                     .as_ref()
                     .map(|s| s.totals.logical_size)
                     .unwrap_or(0),
-                children: watch
-                    .dirs
-                    .iter()
-                    .map(|dir| ReportChild {
-                        path: dir.path.clone(),
-                        depth: dir.depth,
-                        allocated_size: dir.totals.allocated_size,
-                    })
-                    .collect(),
-            })
-            .collect();
+                children,
+            });
+        }
         let data = ReportData {
             generated_at: report.generated_at.to_string(),
             watches,
@@ -619,11 +662,12 @@ fn report(path: Option<&std::path::Path>, depth: u32, ctx: &Context) -> i32 {
                 )
             );
             for dir in &watch.dirs {
+                let indent = "  ".repeat(dir.depth as usize + 1);
                 let _ = writeln!(
                     out,
                     "{}",
                     output::messages::report_dir(
-                        &"  ".repeat(dir.depth as usize + 1),
+                        &indent,
                         &dir.path,
                         &dirscope_core::service::format_size(
                             dir.totals.allocated_size,
@@ -632,6 +676,41 @@ fn report(path: Option<&std::path::Path>, depth: u32, ctx: &Context) -> i32 {
                         )
                     )
                 );
+                let top_files = match report_top_files(ctx, &watch.watch, &dir.path, top_limit) {
+                    Ok(files) => files,
+                    Err(error) => {
+                        let _ = out.flush();
+                        emit_error(
+                            "report",
+                            &error.to_string(),
+                            exit::code_for(&error),
+                            ctx.json,
+                        );
+                        return exit::code_for(&error);
+                    }
+                };
+                for file in top_files {
+                    let allocated = dirscope_core::service::format_size(
+                        file.allocated_size,
+                        prefs.units,
+                        prefs.precision,
+                    );
+                    let logical = dirscope_core::service::format_size(
+                        file.logical_size,
+                        prefs.units,
+                        prefs.precision,
+                    );
+                    let _ = writeln!(
+                        out,
+                        "{}",
+                        output::messages::report_top_file(
+                            &format!("{indent}  "),
+                            &file.name,
+                            &allocated,
+                            &logical
+                        )
+                    );
+                }
             }
         }
         let _ = out.flush();

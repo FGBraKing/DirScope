@@ -168,9 +168,15 @@ fn error_list_overlay_snapshot() {
 #[test]
 fn details_overlay_snapshot() {
     let dir = tempfile::tempdir().expect("temp dir");
-    let fs = MemFs::builder().dir("/w").file("/w/a.txt", 100).build();
+    let fs = MemFs::builder()
+        .dir("/w")
+        .sparse("/w/a.txt", 100, 4096)
+        .sparse("/w/b.txt", 200, 8192)
+        .build();
     let svc = service_with_fs(dir.path(), fs, "");
-    let _id = svc.add_watch("/w").expect("add");
+    let id = svc.add_watch("/w").expect("add");
+    svc.scan_blocking(&id.id, ScanScope::Full, &mut |_| {})
+        .expect("scan");
     let mut app = app(svc, (100, 24));
     app.overview_list.move_to(0, 1, 10);
     app.handle(key(KeyCode::Char('i')));
@@ -178,7 +184,45 @@ fn details_overlay_snapshot() {
     let mut term = terminal(100, 24);
     let text = render_text(&mut term, &app);
     assert!(text.contains("Watch details"), "{text}");
+    assert!(
+        text.contains(strings::LABEL_TOP_FILES.trim_end_matches(':')),
+        "{text}"
+    );
+    assert!(text.contains(strings::TOP_FILES_ROOT), "{text}");
+    assert!(text.contains("b.txt"), "{text}");
+    assert!(text.contains("a.txt"), "{text}");
     snapshot_support::assert_snapshot("details_overlay", &term);
+}
+
+#[test]
+fn details_overlay_uses_explorer_path_for_top_files() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let fs = MemFs::builder()
+        .dir("/w")
+        .dir("/w/sub")
+        .file("/w/root.txt", 10)
+        .sparse("/w/sub/child.txt", 20, 4096)
+        .build();
+    let svc = service_with_fs(dir.path(), fs, "");
+    let id = svc.add_watch("/w").expect("add");
+    svc.scan_blocking(&id.id, ScanScope::Full, &mut |_| {})
+        .expect("scan");
+    let mut app = app(svc, (100, 24));
+    app.overview_list.move_to(0, 1, 10);
+    app.handle(key(KeyCode::Enter));
+    app.handle(key(KeyCode::Down));
+    app.handle(key(KeyCode::Enter));
+    assert_eq!(
+        app.explorer.as_ref().map(|(_, path)| path.as_str()),
+        Some("sub")
+    );
+    app.handle(key(KeyCode::Char('i')));
+    let Some(UiOverlay::Details(details)) = &app.overlay else {
+        panic!("expected details overlay");
+    };
+    assert_eq!(details.top_files_path, "sub");
+    assert_eq!(details.top_files.len(), 1);
+    assert_eq!(details.top_files[0].name, "child.txt");
 }
 
 #[test]

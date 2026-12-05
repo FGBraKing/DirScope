@@ -147,6 +147,47 @@ fn remove_keep_data_and_report() {
 }
 
 #[test]
+fn report_top_json_and_text() {
+    let (_dir, config, data) = setup();
+    let target = tempfile::tempdir().expect("target dir");
+    let big: Vec<u8> = (0..8192).map(|index| (index % 251) as u8).collect();
+    std::fs::write(target.path().join("big.bin"), big).expect("big file");
+    std::fs::write(target.path().join("small.bin"), b"small").expect("small file");
+    let path = target.path().to_string_lossy();
+    run(&["add", &path], &config, &data);
+    run(&["scan", &path], &config, &data);
+
+    let output = run(&["report", "--top", "2", "--json"], &config, &data);
+    assert_eq!(output.status.code(), Some(0));
+    let json: serde_json::Value = serde_json::from_str(&stdout(&output)).expect("json");
+    let children = json["data"]["watches"][0]["children"]
+        .as_array()
+        .expect("children");
+    let root = children
+        .iter()
+        .find(|child| child["path"] == "")
+        .expect("root directory");
+    let files = root["top_files"].as_array().expect("top_files");
+    assert_eq!(files.len(), 2);
+    let names: Vec<_> = files
+        .iter()
+        .map(|file| file["name"].as_str().expect("name"))
+        .collect();
+    assert!(names.contains(&"big.bin"), "{names:?}");
+    assert!(names.contains(&"small.bin"), "{names:?}");
+    assert!(files.iter().all(|file| file["allocated_size"].is_u64()));
+    assert!(files.iter().all(|file| file["logical_size"].is_u64()));
+
+    let text_output = run(&["report", "--top", "2"], &config, &data);
+    assert_eq!(text_output.status.code(), Some(0));
+    let text = stdout(&text_output);
+    assert!(text.contains("big.bin"), "{text}");
+    assert!(text.contains("small.bin"), "{text}");
+    assert!(text.contains("allocated:"), "{text}");
+    assert!(text.contains("logical:"), "{text}");
+}
+
+#[test]
 fn scan_requires_path_or_all() {
     let (_dir, config, data) = setup();
     let output = run(&["scan"], &config, &data);

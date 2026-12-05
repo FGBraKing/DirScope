@@ -9,7 +9,9 @@ use crate::accounting::estimate::{Estimate, EstimateReason};
 use crate::accounting::overview::{
     DeltaUnavailable, SizeBasis, WatchSummary, aggregate_overview, delta, own_bytes,
 };
-use crate::domain::{DisplayStatus, EntryErrorKind, Watch, WatchId, WatchStatus, dir_flags};
+use crate::domain::{
+    DisplayStatus, EntryErrorKind, TopFile, Watch, WatchId, WatchStatus, dir_flags,
+};
 
 impl AppService {
     /// Build the overview view model.
@@ -141,6 +143,11 @@ impl AppService {
             current.finished_at,
             super::stale_threshold(self.inner_config()),
         );
+        let top_files = self.inner_store_top_files(
+            current.scan_id,
+            dir.dir_id,
+            self.inner_config().top_files.count,
+        )?;
         Ok(DirViewModel {
             watch,
             path: resolved,
@@ -150,7 +157,24 @@ impl AppService {
             own_percent,
             snapshot: current,
             stale,
+            top_files,
         })
+    }
+
+    /// Read the largest direct files of one directory in the current snapshot.
+    pub fn top_files(
+        &self,
+        id: &WatchId,
+        path: &str,
+        limit: usize,
+    ) -> Result<Vec<TopFile>, ServiceError> {
+        let (current, _) = self
+            .inner_store_snapshots(id)?
+            .ok_or_else(|| ServiceError::Message("no snapshot for watch".to_owned()))?;
+        let dir = self
+            .inner_store_dir(current.scan_id, path)?
+            .ok_or_else(|| ServiceError::Message("path not in snapshot".to_owned()))?;
+        self.inner_store_top_files(current.scan_id, dir.dir_id, limit)
     }
 
     /// Read a page of error details.

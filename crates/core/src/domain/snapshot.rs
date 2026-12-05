@@ -64,6 +64,17 @@ impl std::ops::AddAssign for DirTotals {
     }
 }
 
+/// One of the largest direct files in a directory (ADR-0020).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TopFile {
+    /// File name, relative to the directory that contains it.
+    pub name: String,
+    /// Allocated size in bytes, used for Top-N ranking.
+    pub allocated_size: u64,
+    /// Logical size in bytes, retained for display.
+    pub logical_size: u64,
+}
+
 /// Flag bits for directory rows.
 pub mod dir_flags {
     /// The directory itself is unreadable.
@@ -95,6 +106,8 @@ pub struct DirRecord {
     pub flags: u8,
     /// Time when this directory was scanned.
     pub scanned_at: Timestamp,
+    /// Largest direct files in this directory, ranked by allocated size.
+    pub top_files: Vec<TopFile>,
 }
 
 /// Metadata for a committed snapshot, corresponding to one row in the `scans` table.

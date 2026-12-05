@@ -7,7 +7,8 @@ pub(crate) mod sqlite;
 mod tests;
 
 use crate::domain::{
-    DirRecord, EntryErrorKind, ErrorEntry, ScanOutcome, ScanState, SnapshotMeta, Timestamp, WatchId,
+    DirRecord, EntryErrorKind, ErrorEntry, ScanOutcome, ScanState, SnapshotMeta, Timestamp,
+    TopFile, WatchId,
 };
 
 /// Direct mapping of a row in the `watch_state` table.
@@ -120,4 +121,12 @@ pub trait Store: Send + Sync {
         scan_id: i64,
         max_depth: u32,
     ) -> Result<Vec<DirRecord>, StorageError>;
+
+    /// Read the largest direct files of one directory, at most `limit` rows.
+    fn top_files(
+        &self,
+        scan_id: i64,
+        dir_id: u64,
+        limit: usize,
+    ) -> Result<Vec<TopFile>, StorageError>;
 }

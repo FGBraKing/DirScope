@@ -4,7 +4,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::domain::{
     DirOwn, DirRecord, DirTotals, EntryErrorKind, ErrorEntry, ScanState, SnapshotMeta, Timestamp,
-    WatchId,
+    TopFile, WatchId,
 };
 
 use super::super::{StorageError, WatchStatusRecord};
@@ -220,6 +220,7 @@ fn dir_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<DirRecord> {
                 Box::new(BadTimestamp),
             )
         })?,
+        top_files: Vec::new(),
     })
 }
 
@@ -298,4 +299,28 @@ pub(crate) fn directories_up_to_depth(
     let mut statement = connection.prepare(&sql)?;
     let rows = statement.query_map(params![scan_id, max_depth], dir_from_row)?;
     rows.collect::<Result<Vec<_>, _>>().map_err(map_dir_error)
+}
+
+pub(crate) fn top_files(
+    connection: &Connection,
+    scan_id: i64,
+    dir_id: u64,
+    limit: usize,
+) -> Result<Vec<TopFile>, StorageError> {
+    if limit == 0 {
+        return Ok(Vec::new());
+    }
+    let mut statement = connection.prepare(
+        "SELECT name, allocated_size, logical_size FROM top_files
+         WHERE scan_id = ?1 AND dir_id = ?2 ORDER BY seq LIMIT ?3",
+    )?;
+    let rows = statement.query_map(params![scan_id, dir_id, limit as u64], |row| {
+        Ok(TopFile {
+            name: row.get(0)?,
+            allocated_size: row.get(1)?,
+            logical_size: row.get(2)?,
+        })
+    })?;
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(StorageError::from)
 }

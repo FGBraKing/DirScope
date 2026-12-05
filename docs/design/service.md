@@ -3,7 +3,7 @@
 | 项 | 内容 |
 |---|---|
 | 对应需求 | FR-W 系列、FR-O 系列、FR-E 系列、FR-S-07、FR-S-10、FR-S-13、FR-K-03 |
-| 关联决策 | [ADR-0006](../decision/0006-no-async-runtime.md)、[ADR-0008](../decision/0008-scan-engine-structure.md)、[ADR-0011](../decision/0011-subtree-refresh-storage.md) |
+| 关联决策 | [ADR-0006](../decision/0006-no-async-runtime.md)、[ADR-0008](../decision/0008-scan-engine-structure.md)、[ADR-0011](../decision/0011-subtree-refresh-storage.md)、[ADR-0020](../decision/0020-top-n-files.md) |
 | 位置 | `crates/core/src/service/` |
 
 ## 1. 职责与结构
@@ -57,6 +57,7 @@ struct Inner {
 | UC-14 | 对账 | `reconcile` | 删除的扫描份数 | 清单不可用 | FR-D-08 |
 | UC-15 | 重置缓存 | `reset_cache` | 无 | 存储错误 | FR-D-08 |
 | UC-16 | 扫描状态 | `active_scans` | 各监控目录的进度 | 无 | FR-O-07 |
+| UC-17 | Top-N 大文件 | `top_files` | `Vec<TopFile>` | 没有快照、路径不在快照里 | FR-E-12、FR-K-01 |
 
 ## 3. 接口草图
 
@@ -70,7 +71,8 @@ impl AppService {
     pub fn add_watch(&self, input: &str) -> Result<Watch, ServiceError>;
     pub fn remove_watch(&self, id: &WatchId, keep_data: bool) -> Result<(), ServiceError>;
     pub fn watches(&self) -> Vec<Watch>;
-    pub fn watch_details(&self, id: &WatchId) -> Result<WatchDetails, ServiceError>;
+    /// `path` 是 Top-N 所属目录；总览传空字符串表示 watch 根，浏览器传当前 path。
+    pub fn watch_details(&self, id: &WatchId, path: &str) -> Result<WatchDetails, ServiceError>;
 
     // 扫描
     pub fn enqueue_scan(&self, id: &WatchId, scope: ScanScope) -> Result<(), ServiceError>;
@@ -88,6 +90,8 @@ impl AppService {
     pub fn overview(&self, sort: SortKey) -> OverviewModel;
     pub fn explorer(&self, id: &WatchId, path: &str, sort: SortKey)
         -> Result<DirViewModel, ServiceError>;
+    pub fn top_files(&self, id: &WatchId, path: &str, limit: usize)
+        -> Result<Vec<TopFile>, ServiceError>;
     pub fn errors(&self, id: &WatchId, offset: u32, limit: u32)
         -> Result<ErrorPage, ServiceError>;
     pub fn report(&self, id: Option<&WatchId>, depth: u32) -> Result<Report, ServiceError>;
@@ -208,13 +212,17 @@ pub struct DirViewModel {
     pub own_percent: Option<f32>,
     pub snapshot: SnapshotMeta,
     pub stale: bool,
+    /// 当前目录的 Top-N。
+    pub top_files: Vec<TopFile>,
 }
 ```
 
 拼装规则：
 
 - **总览**：对每个监控目录派生显示状态（design/domain-model.md 第 7 章），取当前快照的合计与扫描时间，计算增减量与重叠关系，再按 `SortKey` 排序。正在扫描的目录保留旧数据并带上进度。
-- **浏览器**：读取当前目录的行与直接子目录的行，计算每个子目录占父目录的比例，按 `SortKey` 排序。直属占用由 accounting 计算。
+- **浏览器**：读取当前目录的行与直接子目录的行，计算每个子目录占父目录的比例，按 `SortKey` 排序。直属占用由 accounting 计算。当前目录的 Top-N 用 `top_files(current.scan_id, dir.dir_id, config.top_files.count)` 读取，并放入 `DirViewModel.top_files`。
+- **详情**：`watch_details(id, path)` 把传入 path 记入 `WatchDetails.top_files_path`，并从当前快照读取该目录 Top-N。总览打开详情传 watch 根，也就是空 path；浏览器打开详情传当前 path。
+- **Top-N 查询**：`top_files(id, path, limit)` 先从当前快照定位目录，再按 `seq` 顺序读取最多 `limit` 条；没有快照或路径不在快照里时返回 `ServiceError`。
 - **估算标记的传播**：当前快照做过局部刷新时，带 `TOTALS_PARTIAL` 的行标记为估算；平台不提供分配大小时，所有分配大小都标记为估算。
 - **不在清单里的路径**：浏览器只能进入当前快照里存在的路径。路径在快照里不存在时返回"路径不在快照里"，界面退到最近仍然存在的祖先。
 
@@ -222,9 +230,9 @@ pub struct DirViewModel {
 
 | 类型 | 内容 |
 |---|---|
-| `WatchDetails` | 监控条目、生效的覆盖配置、显示状态、当前与上一份快照的元数据 |
+| `WatchDetails` | 监控条目、生效的覆盖配置、显示状态、当前与上一份快照的元数据，以及 `top_files_path` 与该目录的 `top_files` |
 | `ErrorPage` | 一页错误明细、错误总数、按类型的计数 |
-| `Report` | 生成时间，以及每个监控目录的合计与按深度截断的目录列表 |
+| `Report` | 生成时间，以及每个监控目录的合计与按深度截断的目录列表；CLI 按需补上各目录的 Top-N |
 
 ## 8. 维护用例
 

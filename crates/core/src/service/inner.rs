@@ -68,6 +68,7 @@ impl Inner {
             exclude,
             exclude_patterns: patterns,
             case_sensitive_exclude: cfg!(target_os = "linux"),
+            top_files: self.config.top_files.count,
         })
     }
 

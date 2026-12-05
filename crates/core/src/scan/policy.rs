@@ -20,6 +20,8 @@ pub struct ScanPolicy {
     pub exclude_patterns: Vec<String>,
     /// Whether exclusion rules are case-sensitive.
     pub case_sensitive_exclude: bool,
+    /// Maximum number of largest direct files retained per directory.
+    pub top_files: usize,
 }
 
 impl std::fmt::Debug for ScanPolicy {
@@ -32,6 +34,7 @@ impl std::fmt::Debug for ScanPolicy {
             .field("count_dir_overhead", &self.count_dir_overhead)
             .field("exclude_patterns", &self.exclude_patterns)
             .field("case_sensitive_exclude", &self.case_sensitive_exclude)
+            .field("top_files", &self.top_files)
             .finish()
     }
 }
@@ -42,6 +45,12 @@ pub const DEFAULT_JOBS: usize = 4;
 
 /// Maximum thread count allowed in the configuration and CLI. Larger values provide no benefit and only consume more memory and file descriptors.
 pub const MAX_JOBS: usize = 64;
+
+/// Built-in number of Top-N file records retained per directory.
+pub const DEFAULT_TOP_FILES: usize = 10;
+
+/// Upper bound for the configured number of Top-N file records per directory.
+pub const MAX_TOP_FILES: usize = 100;
 
 /// Built-in default: no more than the number of logical cores. On a single-core machine this is 1, the same as serial execution.
 pub fn default_jobs() -> usize {
@@ -73,6 +82,7 @@ impl Default for ScanPolicy {
             exclude: GlobSet::empty(),
             exclude_patterns: Vec::new(),
             case_sensitive_exclude: cfg!(target_os = "linux"),
+            top_files: DEFAULT_TOP_FILES,
         }
     }
 }

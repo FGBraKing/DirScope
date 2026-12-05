@@ -12,6 +12,7 @@ pub(crate) mod queue;
 #[cfg(test)]
 mod tests;
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -24,9 +25,9 @@ use crate::accounting::hardlink::HardLinkSet;
 use crate::domain::SystemClock;
 use crate::domain::{
     CancelToken, Clock, DirOwn, DirRecord, EntryErrorKind, ErrorListBuilder, ProgressSnapshot,
-    ScanFatalError, ScanOutcome, ScanScope, ScanState, Timestamp, dir_flags,
+    ScanFatalError, ScanOutcome, ScanScope, ScanState, Timestamp, TopFile, dir_flags,
 };
-use crate::fs::{DeviceId, EntryError, EntryStat, FsBackend};
+use crate::fs::{DeviceId, EntryError, EntryStat, FsBackend, InodeKey};
 
 use self::error_class::exhausted;
 use self::exclude::{is_excluded, join_path};
@@ -119,19 +120,16 @@ impl ScanEngine {
         };
 
         let jobs = self.worker_count();
-        let (mut nodes, state) = self.walk(
-            &WalkContext {
-                root,
-                root_dev,
-                cancel,
-                counter: ProgressCounter::new(started_at, estimate_base),
-                current: Mutex::new(None),
-                hardlinks: HardLinkSet::new(),
-            },
-            jobs,
-            root_node,
-            progress,
-        )?;
+        let walk_context = WalkContext {
+            root,
+            root_dev,
+            cancel,
+            counter: ProgressCounter::new(started_at, estimate_base),
+            current: Mutex::new(None),
+            hardlinks: HardLinkSet::new(),
+            top_file_inodes: Mutex::new(HashSet::new()),
+        };
+        let (mut nodes, state) = self.walk(&walk_context, jobs, root_node, progress)?;
         if cancel.is_set() {
             return Err(ScanFatalError::Cancelled);
         }
@@ -143,6 +141,8 @@ impl ScanEngine {
             hardlink_skipped_bytes,
             allocated_is_estimate,
         } = state;
+
+        finalize_top_files(&mut nodes, &walk_context);
 
         // Aggregate bottom-up: each node's totals equal its direct values plus the totals of its direct child directories.
         crate::accounting::aggregate::aggregate(&mut nodes);
@@ -172,6 +172,11 @@ impl ScanEngine {
                     totals: node.totals,
                     flags: node.flags,
                     scanned_at: finished_at,
+                    top_files: node
+                        .top_files
+                        .into_iter()
+                        .map(|candidate| candidate.file)
+                        .collect(),
                 })
                 .collect(),
             errors: errors.into_list(),
@@ -271,6 +276,7 @@ impl ScanEngine {
             let node = &mut nodes[index as usize];
             node.own = visit.own;
             node.flags |= visit.flags;
+            node.top_files = visit.top_files;
             for child in visit.children {
                 let child_index = nodes.len() as u32;
                 nodes.push(child.into_node(Some(index), parent_depth + 1));
@@ -434,6 +440,7 @@ impl ScanEngine {
                 let node = &mut nodes[index as usize];
                 node.own = visit.own;
                 node.flags |= visit.flags;
+                node.top_files = visit.top_files;
                 if !visit.children.is_empty() {
                     let mut queue = shared.queue.lock().unwrap_or_else(|e| e.into_inner());
                     for child in visit.children {
@@ -577,6 +584,22 @@ impl ScanEngine {
         match classify::classify(&stat) {
             Action::CountFile => {
                 visit.own.direct_files += 1;
+                let allocated_size = stat
+                    .blocks
+                    .map(|blocks| blocks.saturating_mul(512))
+                    .unwrap_or(stat.size);
+                retain_top_file(
+                    &mut visit.top_files,
+                    TopFileCandidate {
+                        file: TopFile {
+                            name: stat.name.clone(),
+                            allocated_size,
+                            logical_size: stat.size,
+                        },
+                        inode: stat.inode,
+                    },
+                    self.policy.top_files,
+                );
                 let mut count_size = true;
                 if self.policy.dedupe_hardlinks
                     && let (Some(inode), Some(nlink)) = (stat.inode, stat.nlink)
@@ -634,6 +657,55 @@ impl ScanEngine {
     }
 }
 
+/// A bounded Top-N candidate, carrying the inode needed for deterministic deduplication after traversal.
+#[derive(Clone, Debug)]
+pub(crate) struct TopFileCandidate {
+    file: TopFile,
+    inode: Option<InodeKey>,
+}
+
+/// Insert one candidate into a directory's bounded Top-N list.
+fn retain_top_file(
+    candidates: &mut Vec<TopFileCandidate>,
+    candidate: TopFileCandidate,
+    count: usize,
+) {
+    if count == 0 {
+        return;
+    }
+    let position = candidates.partition_point(|existing| {
+        existing.file.allocated_size > candidate.file.allocated_size
+            || (existing.file.allocated_size == candidate.file.allocated_size
+                && existing.file.name <= candidate.file.name)
+    });
+    if position >= count {
+        return;
+    }
+    candidates.insert(position, candidate);
+    candidates.truncate(count);
+}
+
+/// Deduplicate retained candidates in deterministic directory-path order.
+///
+/// Traversal can visit directories in different orders in serial and parallel scans. Applying the single-scan inode set only after traversal,
+/// over paths in lexicographic order, makes the stored Top-N identical while keeping memory bounded to `count` files per directory.
+fn finalize_top_files(nodes: &mut [DirNode], ctx: &WalkContext<'_>) {
+    let mut order: Vec<usize> = (0..nodes.len()).collect();
+    order.sort_by(|&left, &right| nodes[left].path.cmp(&nodes[right].path));
+    let mut seen = ctx
+        .top_file_inodes
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    for index in order {
+        let candidates = std::mem::take(&mut nodes[index].top_files);
+        let retained = candidates
+            .into_iter()
+            .filter(|candidate| candidate.inode.is_none_or(|inode| seen.insert(inode)))
+            .collect();
+        nodes[index].top_files = retained;
+    }
+}
+
 /// Read-only context shared by all threads in one traversal, plus thread-safe accumulators.
 struct WalkContext<'a> {
     /// Absolute path of the monitored directory root.
@@ -645,6 +717,8 @@ struct WalkContext<'a> {
     counter: ProgressCounter,
     /// Hardlink deduplication set, itself thread-safe.
     hardlinks: HardLinkSet,
+    /// Separate Top-N inode set; hardlink accounting and Top-N ownership are different rules.
+    top_file_inodes: Mutex<HashSet<InodeKey>>,
     /// Most recently registered directory from each thread during parallel traversal, used by the initiating thread to emit progress.
     current: Mutex<Option<Arc<Path>>>,
 }
@@ -679,6 +753,8 @@ struct DirVisit {
     flags: u8,
     /// Newly discovered subdirectories.
     children: Vec<Child>,
+    /// Bounded Top-N candidates for this directory.
+    top_files: Vec<TopFileCandidate>,
 }
 
 /// One newly discovered subdirectory.

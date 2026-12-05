@@ -13,7 +13,7 @@ pub use error::{
     EntryErrorKind, ErrorEntry, ErrorList, ErrorListBuilder, MAX_STORED_ERRORS, ScanFatalError,
 };
 pub use scan::{ProgressSnapshot, ScanOutcome, ScanScope, ScanState};
-pub use snapshot::{DirOwn, DirRecord, DirTotals, SnapshotMeta, dir_flags};
+pub use snapshot::{DirOwn, DirRecord, DirTotals, SnapshotMeta, TopFile, dir_flags};
 pub use status::{AttemptRecord, DisplayStatus, WatchStatus};
 #[cfg(any(test, feature = "test-util"))]
 pub use time::FixedClock;

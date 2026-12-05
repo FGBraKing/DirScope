@@ -190,6 +190,7 @@ fn app_config_defaults_match_spec() {
     assert_eq!(config.display.precision, 1);
     assert_eq!(config.display.stale_after, "24h");
     assert_eq!(config.display.color, "auto");
+    assert_eq!(config.top_files.count, 10);
 }
 
 #[test]
@@ -203,6 +204,8 @@ patterns = ["*.tmp"]
 [display]
 precision = 2
 size_basis = "logical"
+[top_files]
+count = 3
 "#;
     let (config, warnings) = load_config(text, std::path::Path::new("config.toml")).expect("load");
     assert_eq!(config.scan.jobs, 4);
@@ -210,6 +213,7 @@ size_basis = "logical"
     assert_eq!(config.exclude.patterns, vec!["*.tmp"]);
     assert_eq!(config.display.precision, 2);
     assert_eq!(config.display.size_basis, "logical");
+    assert_eq!(config.top_files.count, 3);
     // jobs is an effective configuration key and no longer produces a warning.
     assert!(warnings.is_empty(), "got {warnings:?}");
 }
@@ -286,6 +290,25 @@ fn app_config_accepts_refresh_duration_and_rejects_invalid() {
     )
     .expect_err("invalid schedule");
     assert!(matches!(err, ConfigError::InvalidValue { key, .. } if key == "refresh.schedule"));
+}
+
+#[test]
+fn app_config_rejects_invalid_top_files_count() {
+    for text in ["[top_files]\ncount = 0\n", "[top_files]\ncount = 101\n"] {
+        let err = load_config(text, std::path::Path::new("config.toml")).expect_err("invalid");
+        assert!(
+            matches!(err, ConfigError::InvalidValue { ref key, .. } if key == "top_files.count"),
+            "{text}: {err}"
+        );
+    }
+}
+
+#[test]
+fn app_config_warns_on_unknown_top_files_key() {
+    let text = "[top_files]\nlimit = 5\n";
+    let (_, warnings) = load_config(text, std::path::Path::new("config.toml")).expect("load");
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(warnings[0].key, "top_files.limit");
 }
 
 #[test]
@@ -395,6 +418,13 @@ fn config_digest_ignores_jobs_and_tracks_scan_behavior() {
         ..ScanPolicy::default()
     };
     assert_eq!(digest_a, config_digest(&more_jobs));
+
+    // Top-N retention does not change size totals and must not make snapshots incomparable.
+    let more_top_files = ScanPolicy {
+        top_files: 25,
+        ..ScanPolicy::default()
+    };
+    assert_eq!(digest_a, config_digest(&more_top_files));
 
     // Configuration that affects results must change the digest.
     let hidden = ScanPolicy {

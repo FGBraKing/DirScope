@@ -403,6 +403,91 @@ fn scan_sparse_file_uses_allocated_blocks() {
 }
 
 #[test]
+fn scan_top_files_are_bounded_sorted_and_per_directory() {
+    let fs = MemFs::builder()
+        .dir("/w")
+        .dir("/w/sub")
+        .sparse("/w/z", 30, 512)
+        .sparse("/w/a", 40, 512)
+        .sparse("/w/big", 100, 1024)
+        .sparse("/w/huge", 200, 2048)
+        .sparse("/w/sub/deep", 300, 4096)
+        .build();
+    let policy = ScanPolicy {
+        top_files: 3,
+        ..ScanPolicy::default()
+    };
+    let outcome = run(fs, "/w", ScanScope::Full, policy);
+    let root = &outcome.dirs[0];
+    let names: Vec<_> = root
+        .top_files
+        .iter()
+        .map(|file| file.name.as_str())
+        .collect();
+    assert_eq!(names, vec!["huge", "big", "a"]);
+    assert_eq!(root.top_files[0].allocated_size, 2048);
+    assert_eq!(root.top_files[0].logical_size, 200);
+    let sub = outcome
+        .dirs
+        .iter()
+        .find(|dir| dir.path == "sub")
+        .expect("sub");
+    assert_eq!(sub.top_files.len(), 1);
+    assert_eq!(sub.top_files[0].name, "deep");
+    assert_eq!(sub.top_files[0].logical_size, 300);
+}
+
+#[test]
+fn scan_top_files_dedupe_hardlinks_independently() {
+    let fs = MemFs::builder()
+        .dir("/w")
+        .hardlink("/w/h1", "/w/h2", 500)
+        .build();
+    let outcome = run(fs, "/w", ScanScope::Full, ScanPolicy::default());
+    assert_eq!(outcome.dirs[0].top_files.len(), 1);
+    assert_eq!(outcome.dirs[0].top_files[0].name, "h1");
+}
+
+#[test]
+fn scan_top_files_parallel_matches_serial_with_cross_directory_hardlinks() {
+    let fs = MemFs::builder()
+        .dir("/w")
+        .dir("/w/a")
+        .dir("/w/b")
+        .hardlink("/w/a/h", "/w/b/h", 500)
+        .sparse("/w/a/plain", 1, 512)
+        .build();
+    let scan = |jobs: usize| {
+        let mut engine = ScanEngine::new(Arc::new(fs.clone()), ScanPolicy::default());
+        if jobs > 1 {
+            engine = engine.with_jobs(jobs);
+        }
+        engine
+            .run(
+                Path::new("/w"),
+                ScanScope::Full,
+                &CancelToken::new(),
+                Timestamp::UNIX_EPOCH,
+                None,
+                &|_| {},
+            )
+            .expect("scan should finish")
+    };
+    assert_eq!(normalize(scan(1)), normalize(scan(4)));
+    let outcome = scan(1);
+    let a = outcome.dirs.iter().find(|dir| dir.path == "a").expect("a");
+    let b = outcome.dirs.iter().find(|dir| dir.path == "b").expect("b");
+    assert_eq!(
+        a.top_files
+            .iter()
+            .map(|file| file.name.as_str())
+            .collect::<Vec<_>>(),
+        vec!["h", "plain"]
+    );
+    assert!(b.top_files.is_empty());
+}
+
+#[test]
 fn scan_mount_skipped_when_same_filesystem() {
     let fs = MemFs::builder()
         .dir("/w")
@@ -622,6 +707,7 @@ fn probe_phase_timing() {
                 own: record.own,
                 totals: crate::domain::DirTotals::from_own(record.own),
                 flags: record.flags,
+                top_files: Vec::new(),
             })
             .collect();
         let aggregate_started = Instant::now();
@@ -642,6 +728,7 @@ fn probe_phase_timing() {
                 totals: node.totals,
                 flags: node.flags,
                 scanned_at: Timestamp::UNIX_EPOCH,
+                top_files: Vec::new(),
             })
             .collect();
         let build = build_started.elapsed();
@@ -708,23 +795,26 @@ fn mixed_tree() -> MemFs {
     builder.build()
 }
 
+type NormalizedDir = (
+    String,
+    Option<String>,
+    u32,
+    crate::domain::DirOwn,
+    crate::domain::DirTotals,
+    u8,
+    Vec<crate::domain::TopFile>,
+);
+
 /// Remove parts that vary with thread scheduling (node order and numbering) while keeping all statistics, to make the two traversal paths comparable.
 #[derive(Debug, PartialEq, Eq)]
 struct Normalized {
-    dirs: Vec<(
-        String,
-        Option<String>,
-        u32,
-        crate::domain::DirOwn,
-        crate::domain::DirTotals,
-        u8,
-    )>,
+    dirs: Vec<NormalizedDir>,
     errors: Vec<(String, String, String)>,
     scalars: (crate::domain::ScanState, u64, u64, u64, bool),
 }
 
 fn normalize(outcome: crate::domain::ScanOutcome) -> Normalized {
-    let mut records: Vec<(String, Option<String>, u32, _, _, u8)> = outcome
+    let mut records: Vec<NormalizedDir> = outcome
         .dirs
         .iter()
         .map(|record| {
@@ -738,6 +828,7 @@ fn normalize(outcome: crate::domain::ScanOutcome) -> Normalized {
                 record.own,
                 record.totals,
                 record.flags,
+                record.top_files.clone(),
             )
         })
         .collect();

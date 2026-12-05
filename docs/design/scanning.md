@@ -3,14 +3,14 @@
 | 项 | 内容 |
 |---|---|
 | 对应需求 | FR-S-01 至 FR-S-17、FR-E-07、FR-E-10 |
-| 关联决策 | [ADR-0006](../decision/0006-no-async-runtime.md)、[ADR-0008](../decision/0008-scan-engine-structure.md)、[ADR-0009](../decision/0009-filesystem-abstraction.md) |
+| 关联决策 | [ADR-0006](../decision/0006-no-async-runtime.md)、[ADR-0008](../decision/0008-scan-engine-structure.md)、[ADR-0009](../decision/0009-filesystem-abstraction.md)、[ADR-0020](../decision/0020-top-n-files.md) |
 | 位置 | `crates/core/src/fs/`、`crates/core/src/scan/` |
 | 前置条件 | oq.md 中标为阻塞 4-2 的问题已解决 |
 
 ## 1. 职责与边界
 
 - **输入**：扫描根目录、生效的扫描配置、扫描范围、取消令牌、进度回调。
-- **输出**：`ScanOutcome`；或者 `ScanFatalError`，只有根目录不可访问、被取消、内部错误三种。
+- **输出**：`ScanOutcome`，其中每个 `DirRecord` 带有界 Top-N；或者 `ScanFatalError`，只有根目录不可访问、被取消、内部错误三种。
 
 扫描引擎不写数据库、不调用界面、不修改任何用户文件。它只读取目录项的元数据，从不打开文件读取内容。
 
@@ -96,6 +96,8 @@ pub struct ScanPolicy {
     pub dedupe_hardlinks: bool,
     /// 是否把目录自身 inode 的块计入直属占用（D-08）。APFS 上目录恒为 0 块，这个开关只在 Linux 上有实际影响。
     pub count_dir_overhead: bool,
+    /// 每目录保留的 Top-N 数，默认 10，上限 100（ADR-0020）。
+    pub top_files: usize,
     pub exclude: GlobSet,
     pub case_sensitive_exclude: bool,
 }
@@ -117,7 +119,9 @@ impl ScanEngine {
 }
 ```
 
-**配置的合成**（`policy.rs`）：全局配置与监控目录的覆盖配置合并成 `ScanPolicy`。覆盖项为 `None` 时取全局值；`exclude` 是全局规则之后追加监控目录的规则。`jobs` 的取值优先级是命令行 `--jobs`、配置文件的 `scan.jobs`、内置默认值 `DEFAULT_JOBS`；配置里的 `0` 表示使用内置默认值。同一个函数还产出 `config_digest`（design/config.md）。
+`DEFAULT_TOP_FILES = 10`，`MAX_TOP_FILES = 100`；`ScanEngine` 使用合成后的 `ScanPolicy.top_files`，不直接读取配置文件（ADR-0020）。
+
+**配置的合成**（`policy.rs`）：全局配置与监控目录的覆盖配置合并成 `ScanPolicy`。覆盖项为 `None` 时取全局值；`exclude` 是全局规则之后追加监控目录的规则。`jobs` 的取值优先级是命令行 `--jobs`、配置文件的 `scan.jobs`、内置默认值 `DEFAULT_JOBS`；配置里的 `0` 表示使用内置默认值。`top_files` 来自全局 `[top_files] count`，不参与 per-watch 覆盖。同一个函数还产出 `config_digest`（design/config.md）。
 
 **扫描期间的目录节点**（`node.rs`）：
 
@@ -132,10 +136,14 @@ struct DirNode {
     own: DirOwn,
     totals: DirTotals,
     flags: u8,
+    /// 每目录有界候选，连同 inode 一起保留到遍历结束后去重。
+    top_files: Vec<TopFileCandidate>,
 }
 ```
 
 节点存放在一个按创建顺序排列的数组里，用下标互相引用。子节点在父节点被处理时创建，所以父节点的下标总小于子节点。聚合结束后，节点数组转换成 `ScanOutcome.dirs`，`dir_id` 就是数组下标。
+
+`TopFileCandidate` 携带 `TopFile` 与可选 `InodeKey`。候选按 allocated size 降序、同大小按 name 升序插入，并立刻截断到 `ScanPolicy.top_files`；遍历结束后再按目录 path 字典序用独立 inode 集合去重，得到最终 `DirRecord.top_files`（ADR-0020）。
 
 ## 4. 算法
 
@@ -147,6 +155,7 @@ run(root, scope, cancel, estimate_base, progress):
      jobs > 1：立刻启动 jobs 个工作线程，共享目录栈与节点数组（见终止协议）
   4  工作循环每 256 条按 50 毫秒节流发一次进度
   5  等待全部工作线程结束，把各线程本地的直属统计、错误与计数并回
+  6  finalize_top_files：按目录 path 字典序用独立 inode 集合去重并写回候选
   7  若有致命错误则返回它；若已取消则返回 Cancelled
   8  accounting::aggregate(&mut nodes)
   9  组装 ScanOutcome：errors.total == 0 ? Complete : Incomplete
@@ -185,6 +194,7 @@ match backend.read_dir(current_path):
 名称以 '.' 开头，且配置不含隐藏条目            -> 跳过
 命中排除规则                                    -> own.excluded += 1，跳过
 File    -> own.direct_files += 1
+           计算 allocated_size，并把这个文件作为有界候选插入当前目录的 Top-N
            若开启去重且 nlink > 1，且这个 inode 已经出现过
                 -> hardlink_skipped += 1，跳过大小累加
            own.logical_size += size
@@ -196,6 +206,8 @@ Dir     -> own.direct_dirs += 1
 Symlink -> own.symlinks += 1
 Other   -> own.others += 1
 ```
+
+Top-N 候选只在 `Action::CountFile` 分支产生；目录、符号链接与其他条目不会进入候选。候选的 hardlink 去重发生在遍历结束后的 `finalize_top_files`，与上面计量合计的 `hardlinks` 集合互不影响。
 
 **终止协议**：串行路径的目录栈是调用线程独占的 `DirQueue`（后进先出，深度优先）。并行路径的栈由一把互斥锁保护，另有一个原子计数 `active` 记录"手里正拿着一个目录的线程数"。
 
@@ -214,6 +226,7 @@ Other   -> own.others += 1
 | 目录栈 | 互斥锁 | 每个目录两段临界区：取目录一次，登记子目录一次 |
 | 节点数组 | 互斥锁 | 每个目录两次：读路径与深度，写回统计并追加子节点 |
 | 硬链接集合 | 互斥锁保护的哈希集合 | 只有多链接文件才访问 |
+| Top-N 独立 inode 集合 | 互斥锁保护的哈希集合 | 遍历结束后按目录 path 顺序访问 |
 | 进度计数 | 原子整数 | 每个条目 |
 | 当前路径 | 互斥锁，只存各线程最近登记的一个目录 | 每个目录一次 |
 | 错误列表与各计数 | 每个线程本地，遍历结束后合并 | 无锁 |
@@ -269,9 +282,11 @@ impl CancelToken { pub fn cancel(&self); pub fn is_set(&self) -> bool; }
 
 - 扫描根是监控目录路径拼上子树路径。根目录验证失败时返回 `RootInaccessible`，由应用服务决定回退为全量扫描。
 - 节点的 `path` 带上子树路径前缀，`depth` 从子树根的深度开始。
-- 硬链接集合只覆盖这棵子树（[ADR-0011](../decision/0011-subtree-refresh-storage.md)）。
+- 硬链接集合只覆盖这棵子树（[ADR-0011](../decision/0011-subtree-refresh-storage.md)）；Top-N 候选与独立 inode 集合也只覆盖这棵子树（ADR-0020）。
 
 ## 11. 内存
+
+以下基线来自 Phase 5；Top-N 默认每目录最多 10 条候选，上限 100，额外内存随目录数线性增长而不随文件数增长（ADR-0020）。
 
 实测（[基准报告](../reviews/2026-12-05-benchmark.md)第 13 章）：
 
@@ -292,6 +307,6 @@ impl CancelToken { pub fn cancel(&self); pub fn is_set(&self) -> bool; }
 - 内置默认值是 4 与逻辑核心数中的较小者（`default_jobs`）。超过 64 的值在加载配置时报错。
 - 依据见 [ADR-0015](../decision/0015-bounded-concurrency.md)：三种树形态上 8 线程比串行快 1.69 至 2.33 倍，4 线程不慢于 8 线程；半冷状态下并行也不比串行慢。
 - 单核机器上默认值是 1，与串行相同。Linux 上只跑过功能测试，没有做并发基准（验证机是单核）。
-- 线程数不影响扫描结果，所以配置摘要不包含它；并行的结果与串行逐目录一致，有测试保证。
+- 线程数不影响扫描结果，所以配置摘要不包含它；并行的结果与串行逐目录一致，有测试保证。`top_files` 的保留数量同样不进入摘要，因为它只改变展示候选条数，不改变计量合计。
 
 测试的形态与用例映射见 design/testing.md。

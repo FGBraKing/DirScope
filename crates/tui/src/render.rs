@@ -547,6 +547,29 @@ fn render_overlay(frame: &mut Frame<'_>, area: Rect, app: &App, overlay: &Overla
                 strings::LABEL_PREVIOUS,
                 details.previous.as_ref(),
             );
+            let top_path = if details.top_files_path.is_empty() {
+                strings::TOP_FILES_ROOT
+            } else {
+                &details.top_files_path
+            };
+            lines.push(format!("{} {}", strings::LABEL_TOP_FILES, top_path));
+            if details.top_files.is_empty() {
+                lines.push(strings::NO_TOP_FILES.to_owned());
+            }
+            for (index, file) in details.top_files.iter().enumerate() {
+                lines.push(fit(
+                    &format!(
+                        "  {}. {}  {} {}  {} {}",
+                        index + 1,
+                        file.name,
+                        strings::LABEL_ALLOCATED_SHORT,
+                        format_size(file.allocated_size, app.preferences),
+                        strings::LABEL_LOGICAL,
+                        format_size(file.logical_size, app.preferences),
+                    ),
+                    inner.width as usize,
+                ));
+            }
             lines.push(strings::CLOSE_HINT.to_owned());
             (strings::DETAILS_TITLE, lines.join("\n"))
         }

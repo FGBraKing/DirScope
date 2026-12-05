@@ -108,6 +108,13 @@ pub(crate) fn apply_subtree_refresh(
     let descendant_lower = format!("{subtree_path}/");
     let descendant_upper = format!("{subtree_path}0");
     transaction.execute(
+        "DELETE FROM top_files WHERE scan_id = ?1 AND dir_id IN (
+           SELECT dir_id FROM dir_stats
+           WHERE scan_id = ?1 AND (path = ?2 OR (path >= ?3 AND path < ?4))
+         )",
+        params![scan_id, subtree_path, descendant_lower, descendant_upper],
+    )?;
+    transaction.execute(
         "DELETE FROM dir_stats WHERE scan_id = ?1 AND path >= ?2 AND path < ?3",
         params![scan_id, descendant_lower, descendant_upper],
     )?;
@@ -424,6 +431,33 @@ fn insert_dirs_with_base(
             dir.flags,
             dir.scanned_at.to_string(),
         ])?;
+    }
+    insert_top_files(transaction, scan_id, dirs, base)?;
+    Ok(())
+}
+
+fn insert_top_files(
+    transaction: &Transaction<'_>,
+    scan_id: i64,
+    dirs: &[DirRecord],
+    base: i64,
+) -> Result<(), StorageError> {
+    let mut statement = transaction.prepare(
+        "INSERT INTO top_files (scan_id, dir_id, seq, name, allocated_size, logical_size)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+    )?;
+    for (index, dir) in dirs.iter().enumerate() {
+        let dir_id = base + index as i64 + 1;
+        for (seq, file) in dir.top_files.iter().enumerate() {
+            statement.execute(params![
+                scan_id,
+                dir_id,
+                seq as u32,
+                file.name,
+                file.allocated_size,
+                file.logical_size,
+            ])?;
+        }
     }
     Ok(())
 }

@@ -53,6 +53,10 @@ pub fn report_dir(indent: &str, path: &str, size: &str) -> String {
     format!("{indent}{path}  {size}")
 }
 
+pub fn report_top_file(indent: &str, name: &str, allocated: &str, logical: &str) -> String {
+    format!("{indent}{name}  allocated: {allocated}  logical: {logical}")
+}
+
 pub fn not_scanned(path: &std::path::Path) -> String {
     format!("{} (not scanned)", path.display())
 }

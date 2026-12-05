@@ -4,7 +4,7 @@
 |---|---|
 | 对应需求 | FR-D-01 至 FR-D-08、FR-O-09、FR-E-07、NFR-R 系列、NFR-D 系列 |
 | 关联规格 | spec.md 第 6 章 |
-| 关联决策 | [ADR-0003](../decision/0003-history-snapshot-scope.md)、[ADR-0007](../decision/0007-persistence-engine.md)、[ADR-0011](../decision/0011-subtree-refresh-storage.md) |
+| 关联决策 | [ADR-0003](../decision/0003-history-snapshot-scope.md)、[ADR-0007](../decision/0007-persistence-engine.md)、[ADR-0011](../decision/0011-subtree-refresh-storage.md)、[ADR-0020](../decision/0020-top-n-files.md) |
 | 位置 | `crates/core/src/storage/` |
 
 ## 1. 文件布局
@@ -18,7 +18,9 @@
 
 配置文件的位置见 design/config.md。
 
-## 2. 表结构（schema v1）
+## 2. 表结构（schema v2）
+
+v2 相对 v1 只新增 `top_files` 表，其余表保持不变。
 
 ```sql
 CREATE TABLE meta (
@@ -79,6 +81,18 @@ CREATE TABLE dir_stats (
 CREATE INDEX dir_stats_parent ON dir_stats (scan_id, parent_id);
 CREATE INDEX dir_stats_path   ON dir_stats (scan_id, path);
 
+-- 每目录的有界 Top-N 候选，按排序位置保存。
+CREATE TABLE top_files (
+  scan_id        INTEGER NOT NULL REFERENCES scans(scan_id) ON DELETE CASCADE,
+  dir_id         INTEGER NOT NULL,
+  seq            INTEGER NOT NULL,
+  name           TEXT NOT NULL,
+  allocated_size INTEGER NOT NULL,
+  logical_size   INTEGER NOT NULL,
+  PRIMARY KEY (scan_id, dir_id, seq),
+  FOREIGN KEY (scan_id, dir_id) REFERENCES dir_stats(scan_id, dir_id) ON DELETE CASCADE
+);
+
 CREATE TABLE scan_errors (
   scan_id INTEGER NOT NULL REFERENCES scans(scan_id) ON DELETE CASCADE,
   seq     INTEGER NOT NULL,
@@ -104,7 +118,8 @@ CREATE TABLE watch_state (
 - **直属部分单独存列**，而不是只存合计。子树刷新后重算祖先时，需要"自身直属值加子目录合计之和"，有了这两组列，一条 `UPDATE` 就能完成（不变量 I-1 的直接体现）。
 - **时间**是固定格式的 RFC 3339 UTC 文本（9 位小数），字典序等于时间序。
 - **`path` 存相对路径**，并且建索引。子树刷新要按路径前缀删除，浏览时要按路径定位。
-- **`meta`** 在 schema v1 里没有读写方；版本判断用 SQLite 的 `user_version` 而非这张表，建表是为后续扩展留位（见 [ADR-0007](../decision/0007-persistence-engine.md)）。
+- **`meta`** 在 schema v1 里就没有读写方；版本判断用 SQLite 的 `user_version` 而非这张表，建表是为后续扩展留位（见 [ADR-0007](../decision/0007-persistence-engine.md)）。
+- **`top_files.seq`** 是目录内排序位置；主键 `(scan_id, dir_id, seq)` 与到 `dir_stats`、`scans` 的级联删除保证快照清理和子树替换不会留下孤儿候选（ADR-0020）。
 
 ## 3. 存储接口
 
@@ -128,6 +143,8 @@ pub trait Store: Send + Sync {
     fn watch_status(&self, watch_id: &WatchId) -> Result<WatchStatusRecord, StorageError>;
     fn dir(&self, scan_id: i64, path: &str) -> Result<Option<DirRecord>, StorageError>;
     fn children(&self, scan_id: i64, parent_id: u64) -> Result<Vec<DirRecord>, StorageError>;
+    fn top_files(&self, scan_id: i64, dir_id: u64, limit: usize)
+        -> Result<Vec<TopFile>, StorageError>;
     fn errors(&self, scan_id: i64, offset: u32, limit: u32)
         -> Result<Vec<ErrorEntry>, StorageError>;
     fn directories_up_to_depth(&self, scan_id: i64, max_depth: u32)
@@ -150,6 +167,7 @@ pub trait Store: Send + Sync {
 BEGIN IMMEDIATE
   new_id = INSERT INTO scans (...) VALUES (...)          status 取自 outcome
   批量 INSERT INTO dir_stats                             预处理语句，每批 512 行
+  批量 INSERT INTO top_files                             每目录最多 N 行，seq 为候选顺序
   批量 INSERT INTO scan_errors                           最多 1000 条
   state = SELECT current_scan_id, previous_scan_id FROM watch_state WHERE watch_id
   INSERT OR UPDATE watch_state
@@ -173,11 +191,16 @@ BEGIN IMMEDIATE
   target = SELECT dir_id, parent_id FROM dir_stats
            WHERE scan_id = current AND path = 子树根路径
       不存在则返回 NotFound
+  DELETE FROM top_files WHERE scan_id = current AND dir_id IN (
+      SELECT dir_id FROM dir_stats
+      WHERE scan_id = current AND (path = 子树根路径 OR 路径在子树路径前缀内)
+  )
   DELETE FROM dir_stats
       WHERE scan_id = current AND path >= 子树根路径 || '/' AND path < 子树根路径 || '0'
   DELETE FROM dir_stats WHERE scan_id = current AND dir_id = (子树根的 dir_id)
   base = SELECT MAX(dir_id) FROM dir_stats WHERE scan_id = current
   批量 INSERT：outcome.dirs 的 dir_id 加上 base + 1；范围根的 parent_id 设为 target.parent_id
+  批量 INSERT INTO top_files：按新 dir_id 写入本轮候选
   沿祖先链重算：从 target.parent_id 开始，逐级向上直到根
       UPDATE dir_stats SET
         logical_size   = own_logical_size   + 子目录 logical_size 之和
@@ -198,6 +221,7 @@ COMMIT
 - **`dir_id` 接着分配**，保证快照内不重复（不变量 I-3）。
 - **祖先链**的长度就是子树根的深度，通常在十几层以内，每层一条 `UPDATE`。
 - 子树刷新不产生新的 `scans` 行，也不切换当前与上一份快照。
+- `top_files` 先按子树路径对应的 `dir_id` 显式删除再按新 `dir_id` 插入；不依赖级联删除，避免刷新后读到上一版候选（ADR-0020）。
 
 ### 4.3 删除与重置
 
@@ -220,13 +244,14 @@ COMMIT
 | `sqlite/schema.rs` | 建表语句 |
 | `sqlite/migrate.rs` | 版本管理与迁移 |
 | `sqlite/queries.rs` | 写操作的 SQL：提交、子树刷新、祖先重算 |
-| `sqlite/queries_read.rs` | 读操作的 SQL：快照、状态、目录行、错误明细、按类别统计整份快照的错误数 |
+| `sqlite/queries_read.rs` | 读操作的 SQL：快照、状态、目录行、Top-N 候选、错误明细、按类别统计整份快照的错误数 |
 | `sqlite/queries_maintenance.rs` | 维护操作的 SQL：尝试记录、删除、对账、重置 |
 
 ## 7. 迁移
 
-- schema 版本存在 `PRAGMA user_version` 里。
-- 迁移脚本是有序数组，每一项是一个版本的 SQL。打开数据库时按顺序执行比现有版本新的脚本，每个脚本一个事务。
+- schema 版本存在 `PRAGMA user_version` 里，当前版本是 2。
+- 迁移脚本是有序数组，每一项是一个版本的 SQL。`MIGRATIONS[0]` 对应 v1→v2，旧库打开时从 `version - 1` 开始取脚本；这修正了原先按数组下标直接当版本导致的 off-by-one。新库直接执行 `SCHEMA_SQL` 建到 v2，不重复跑迁移。
+- 每个脚本一个事务，结束后把 `user_version` 更新到目标版本。
 - 版本比程序认识的最大版本还大：返回 `StorageError::SchemaTooNew`。拒绝打开并提示升级程序，不动任何数据。
 - 版本较旧且没有可用的迁移脚本：返回 `StorageError::CannotMigrate`，调用方丢弃数据并重建。
 
@@ -255,6 +280,7 @@ COMMIT
 |---|---|---|
 | 列出直接子目录 | `WHERE scan_id = ? AND parent_id = ?` | `dir_stats_parent` |
 | 按路径定位目录 | `WHERE scan_id = ? AND path = ?` | `dir_stats_path` |
+| 读取目录 Top-N | `WHERE scan_id = ? AND dir_id = ? ORDER BY seq LIMIT ?` | 主键 |
 | 错误明细分页 | `WHERE scan_id = ? ORDER BY seq LIMIT ? OFFSET ?` | 主键 |
 | 报告按深度取目录 | `WHERE scan_id = ? AND depth <= ? ORDER BY path` | `dir_stats_path` |
 
@@ -262,7 +288,7 @@ COMMIT
 
 ## 11. 体积估算
 
-`dir_stats` 每行约 200 字节（含路径与两个索引）【经验值】。10 万个目录一份快照约 20 MB，两份约 40 MB，在 NFR-D-01 的预算内。
+`dir_stats` 每行约 200 字节（含路径与两个索引）【经验值】。10 万个目录一份快照约 20 MB，两份约 40 MB，在 NFR-D-01 的预算内。`top_files` 每目录最多 N 行，默认 N 为 10，上限 100；体积按目录数乘以 N 线性增长，不随文件总数增长。
 
 如果实测超出预算，备选方案是把重复出现的名称（`src`、`node_modules` 这类）归一化成整数 ID，放进单独的名称表。
 

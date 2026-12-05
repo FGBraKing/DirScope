@@ -1,5 +1,6 @@
 //! Directory nodes during a scan. Nodes are stored in creation order, so a parent always precedes its children.
 
+use super::TopFileCandidate;
 use crate::domain::{DirOwn, DirTotals};
 
 /// Direct statistics and parent-child relationships of a directory during a scan.
@@ -19,4 +20,6 @@ pub struct DirNode {
     pub totals: DirTotals,
     /// Flag bits.
     pub flags: u8,
+    /// Bounded Top-N candidates for this directory.
+    pub top_files: Vec<TopFileCandidate>,
 }

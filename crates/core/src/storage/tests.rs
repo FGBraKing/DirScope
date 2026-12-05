@@ -5,7 +5,7 @@
 
 use crate::domain::{
     DirOwn, DirRecord, DirTotals, ErrorList, ErrorListBuilder, ScanOutcome, ScanScope, ScanState,
-    SystemClock, Timestamp, WatchId, dir_flags,
+    SystemClock, Timestamp, TopFile, WatchId, dir_flags,
 };
 
 use super::sqlite::SqliteStore;
@@ -42,6 +42,11 @@ fn outcome(root_size: u64, status: ScanState) -> ScanOutcome {
                 },
                 flags: 0,
                 scanned_at: Timestamp::UNIX_EPOCH,
+                top_files: vec![TopFile {
+                    name: "root.bin".to_owned(),
+                    allocated_size: 80,
+                    logical_size: 40,
+                }],
             },
             DirRecord {
                 dir_id: 1,
@@ -63,6 +68,11 @@ fn outcome(root_size: u64, status: ScanState) -> ScanOutcome {
                 },
                 flags: 0,
                 scanned_at: Timestamp::UNIX_EPOCH,
+                top_files: vec![TopFile {
+                    name: "child.bin".to_owned(),
+                    allocated_size: 40,
+                    logical_size: 10,
+                }],
             },
         ],
         errors: ErrorList::default(),
@@ -88,6 +98,16 @@ fn storage_roundtrip() {
     assert!(previous.is_none());
     assert_eq!(store.children(current.scan_id, 0).unwrap().len(), 1);
     assert_eq!(store.dir(current.scan_id, "a").unwrap().unwrap().name, "a");
+    assert_eq!(
+        store.top_files(current.scan_id, 0, 10).unwrap(),
+        vec![TopFile {
+            name: "root.bin".to_owned(),
+            allocated_size: 80,
+            logical_size: 40,
+        }]
+    );
+    assert_eq!(store.top_files(current.scan_id, 1, 10).unwrap().len(), 1);
+    assert!(store.top_files(current.scan_id, 0, 0).unwrap().is_empty());
     assert_eq!(
         store
             .directories_up_to_depth(current.scan_id, 1)
@@ -117,14 +137,21 @@ fn storage_snapshot_retention_keeps_last_two() {
     let dir = tempfile::tempdir().unwrap();
     let id = WatchId::new();
     let store = store(&dir);
+    let mut scan_ids = Vec::new();
     for size in [100, 200, 300] {
-        store
+        let meta = store
             .commit_full_scan(&id, &outcome(size, ScanState::Complete))
             .unwrap();
+        scan_ids.push(meta.scan_id);
     }
     let (current, previous) = store.snapshots(&id).unwrap().unwrap();
     assert_eq!(current.totals.logical_size, 300);
     assert_eq!(previous.unwrap().totals.logical_size, 200);
+    assert!(
+        store.top_files(scan_ids[0], 0, 10).unwrap().is_empty(),
+        "evicting a snapshot must cascade to its top files"
+    );
+    assert_eq!(store.top_files(scan_ids[2], 0, 10).unwrap().len(), 1);
 }
 
 #[test]
@@ -295,8 +322,23 @@ fn storage_subtree_refresh_recomputes_ancestors() {
     refreshed.dirs[0].path = "a".to_owned();
     refreshed.dirs[0].depth = 1;
     refreshed.dirs[0].parent_id = Some(0);
+    refreshed.dirs[0].top_files = vec![TopFile {
+        name: "fresh.bin".to_owned(),
+        allocated_size: 16,
+        logical_size: 8,
+    }];
     store.apply_subtree_refresh(&id, &refreshed).unwrap();
 
+    let refreshed_dir = store.dir(current.scan_id, "a").unwrap().unwrap();
+    assert_eq!(
+        store
+            .top_files(current.scan_id, refreshed_dir.dir_id, 10)
+            .unwrap()
+            .iter()
+            .map(|file| file.name.as_str())
+            .collect::<Vec<_>>(),
+        vec!["fresh.bin"]
+    );
     let root = store.dir(current.scan_id, "").unwrap().unwrap();
     assert_ne!(root.flags & dir_flags::TOTALS_PARTIAL, 0);
     assert_eq!(root.totals.logical_size, 1099);
@@ -472,6 +514,40 @@ fn storage_errors_paged() {
         store.errors(meta.scan_id, 1, 1).unwrap()[0].message,
         "second"
     );
+}
+
+#[test]
+fn storage_migrates_v1_to_v2() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("dirscope.db");
+    {
+        let connection = rusqlite::Connection::open(&path).unwrap();
+        connection
+            .execute_batch(
+                "PRAGMA user_version = 1;
+                 CREATE TABLE scans (scan_id INTEGER PRIMARY KEY, watch_id TEXT NOT NULL);
+                 CREATE TABLE dir_stats (
+                   scan_id INTEGER NOT NULL REFERENCES scans(scan_id) ON DELETE CASCADE,
+                   dir_id INTEGER NOT NULL,
+                   PRIMARY KEY (scan_id, dir_id)
+                 );",
+            )
+            .unwrap();
+    }
+    let _store = store(&dir);
+    let connection = rusqlite::Connection::open(&path).unwrap();
+    let version: u32 = connection
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .unwrap();
+    assert_eq!(version, 2);
+    let tables: i64 = connection
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'top_files'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(tables, 1);
 }
 
 #[test]

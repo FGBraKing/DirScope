@@ -4,6 +4,7 @@
 |---|---|
 | 对应需求 | FR-T-01 至 FR-T-10、FR-O 系列、FR-E 系列、NFR-U 系列、NFR-P-01 至 NFR-P-03 |
 | 关联规格 | spec.md 第 4 章（布局、键位、尺寸降级是这里的硬性输入） |
+| 关联决策 | [ADR-0020](../decision/0020-top-n-files.md) |
 | 位置 | `crates/tui/src/` |
 
 ## 1. 结构
@@ -80,7 +81,7 @@ pub enum Overlay {
     ConfirmQuit,
     SortMenu(SortTarget),
     ErrorList(ErrorListState),
-    Details(WatchId),
+    Details(Box<WatchDetails>),
     Fatal(String),
 }
 ```
@@ -88,7 +89,7 @@ pub enum Overlay {
 | 状态 | 缓存的内容 |
 |---|---|
 | `OverviewState` | `OverviewModel`、当前排序、列表的光标与滚动位置 |
-| `ExplorerState` | 监控目录、当前路径、当前排序、列表位置、面包屑选择，以及访问过的各个路径的 `DirViewModel` |
+| `ExplorerState` | 监控目录、当前路径、当前排序、列表位置、面包屑选择，以及访问过的各个路径的 `DirViewModel`；其中含当前目录 Top-N |
 
 浏览器里每个访问过的路径都缓存它的视图模型，直到收到该监控目录的"已提交"事件，届时整个缓存作废并重新读取当前路径。返回父目录只是把当前路径截掉最后一段，不需要显式的导航栈。面包屑层级由当前路径按 `/` 切分得出；按 `b` 进入选择态，`Esc` 或 `b` 取消，`Enter` 跳转，不额外缓存路径链。
 
@@ -117,7 +118,7 @@ pub enum Overlay {
 | `a` | 打开添加弹层 | 同左 |
 | `d` | 打开移除确认 | 移除所属的监控目录，打开确认 |
 | `s` | 打开排序菜单 | 同左 |
-| `i` | 打开目录详情 | 同左 |
+| `i` | 打开目录详情，Top-N 取 watch 根 | 打开目录详情，Top-N 取当前 path |
 | `e` | 打开错误列表 | 同左 |
 | `?` | 打开帮助 | 同左 |
 | `q` | 进入退出流程 | 返回总览 |
@@ -145,6 +146,8 @@ pub enum Overlay {
 | 列表 | 名称、占用、占父目录比例、文件数、目录数 | 剩余全部 |
 | 状态行 | 有扫描时显示进度；否则显示选中项的完整路径 | 1 行 |
 | 帮助 | 键位提示 | 1 行 |
+
+Top-N 只在 `i` 打开的目录详情弹层里显示，浏览器与总览不新增常驻布局行。
 
 列宽按可用宽度分配：名称占剩余宽度；路径列截断时保留尾部；占用、增减量、文件数、目录数右对齐、定宽；状态列占剩余宽度。显示宽度按 Unicode 宽度计算，中日韩字符按两列计。
 
@@ -174,8 +177,10 @@ impl ListView {
 | 退出确认 | 扫描进行中，退出会丢弃未完成的结果 | `y` 确认，`n` 或 `Esc` 取消 |
 | 排序菜单 | 当前视图可用的排序项，标出当前项 | 上下选择，`Enter` 确认，`Esc` 取消 |
 | 错误列表 | 最近一次扫描的错误明细，按类型汇总后分页列出 | `PgUp` `PgDn`，`Esc` 关闭 |
-| 目录详情 | 路径、规范路径、生效的覆盖配置、上次扫描的起止与耗时、状态、错误数、配置摘要 | `Esc` 关闭 |
+| 目录详情 | 路径、规范路径、生效的覆盖配置、上次扫描的起止与耗时、状态、错误数、配置摘要，以及当前目录 Top-N | `Esc` 关闭 |
 | 阻断错误 | 配置或数据库损坏的说明与建议操作；数据库损坏时提供"重置缓存" | 按弹层内的提示 |
+
+目录详情的 Top-N 文案集中在 `strings.rs`：标题行是 `top files: watch root` 或 `top files: <当前 path>`；空列表显示 `no top files`；每行按 `  N. name  allocated: X  logical: Y` 输出，宽度不足时整行截断。总览传空 path，浏览器传当前 path，都由 `watch_details(id, path)` 读取（ADR-0020）。
 
 ## 8. 进度与状态行
 
@@ -210,4 +215,4 @@ impl ListView {
 
 ## 12. 可测试性
 
-视图的渲染不直接调用服务：数据全部来自 `App` 里缓存的视图模型。测试用脚本化的事件驱动 `App`，再用 `TestBackend` 把结果渲染成文本比对。机制见 design/testing.md。
+视图的渲染不直接调用服务：数据全部来自 `App` 里缓存的视图模型。测试用脚本化的事件驱动 `App`，再用 `TestBackend` 把结果渲染成文本比对。机制见 design/testing.md。`details_overlay` 快照覆盖 `top files: watch root` 与排序后的文件行；`details_overlay_uses_explorer_path_for_top_files` 覆盖从浏览器传当前 path 的行为（ADR-0020）。

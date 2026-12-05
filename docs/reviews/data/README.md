@@ -16,5 +16,6 @@
 | 2026-12-06-runtime-refresh-gates.txt | [验收记录](../2026-12-05-acceptance.md) 第 5 章 | 7-1 的格式、clippy、全量测试与文档校验输出 |
 | 2026-12-06-breadcrumb-gates.txt | [验收记录](../2026-12-05-acceptance.md) 第 6 章 | 7-2 的格式、clippy、全量测试与文档校验输出 |
 | 2026-12-06-protected-path-hint-gates.txt | [验收记录](../2026-12-05-acceptance.md) 第 7 章 | 7-3 的格式、clippy、全量测试与文档校验输出 |
+| 2026-12-06-top-n-gates.txt | [验收记录](../2026-12-05-acceptance.md) 第 8 章 | 7-4 的格式、clippy、全量测试与文档校验输出 |
 
 文件里的 `maxrss` 是进程峰值常驻内存，`real` 是真实时间（秒）。

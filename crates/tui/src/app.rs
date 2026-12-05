@@ -348,7 +348,7 @@ impl App {
             )));
         } else if key.code == crossterm::event::KeyCode::Char('i') {
             if let Some(watch) = self.selected_watch_id()
-                && let Ok(details) = self.service.watch_details(&watch)
+                && let Ok(details) = self.service.watch_details(&watch, "")
             {
                 self.overlay = Some(Overlay::Details(Box::new(details)));
             }
@@ -409,8 +409,8 @@ impl App {
                 self.explorer_sort,
             )));
         } else if key.code == crossterm::event::KeyCode::Char('i') {
-            if let Some((watch, _)) = &self.explorer
-                && let Ok(details) = self.service.watch_details(watch)
+            if let Some((watch, path)) = &self.explorer
+                && let Ok(details) = self.service.watch_details(watch, path)
             {
                 self.overlay = Some(Overlay::Details(Box::new(details)));
             }

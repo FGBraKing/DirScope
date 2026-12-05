@@ -90,3 +90,21 @@
 | 全量门禁 | 通过 | `cargo fmt --all --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace` 共 222 项通过、`node scripts/check-docs.mjs` 校验 50 个文档与 188 个编号 |
 
 未覆盖：真实 TCC 未授权目录的端到端扫描、外置卷、清单外的受保护位置；CLI 的提示复用同一 core 判定与既有 `reason` 字段，但没有真实 TCC 场景的端到端用例。
+
+## 8. 7-4 Top-N 大文件的自动化验收（2026-12-06）
+
+决策见 [ADR-0020](../decision/0020-top-n-files.md)：每目录只保留有界 Top-N，默认 10，`[top_files] count` 允许 `1..=100`；按 allocated size 降序、同大小按 name 升序，并记录 logical size；Top-N 去重独立于计量合计，按目录 path 字典序执行以保证并行与串行结果相同。Schema 升到 v2 并新增 `top_files` 表；`top_files.count` 不进入 config digest。原始门禁输出：[data/2026-12-06-top-n-gates.txt][top-n-gates]。
+
+| 项 | 自动化结果 | 证据 |
+|---|---|---|
+| 扫描保留与排序 | 通过 | `scan_top_files_are_bounded_sorted_and_per_directory` 断言每目录候选有界、按 allocated size 与 name 排序，并同时保留 logical size；目录与符号链接不进入候选 |
+| 硬链接去重与确定性 | 通过 | `scan_top_files_dedupe_hardlinks_independently` 断言 Top-N 与计量合计使用独立 inode 集合；`scan_top_files_parallel_matches_serial_with_cross_directory_hardlinks` 断言跨目录别名按目录 path 字典序处理后并行与串行结果相同 |
+| 持久化、迁移与子树刷新 | 通过 | `storage_roundtrip` 与 `storage_subtree_refresh_recomputes_ancestors` 覆盖候选写入和子树替换；`storage_migrates_v1_to_v2` 断言旧库升级后 `user_version` 为 2 且存在 `top_files` |
+| 配置与服务 | 通过 | `app_config_rejects_invalid_top_files_count` 断言 `0` 与 `101` 报 `top_files.count` 错误；`config_digest_ignores_jobs_and_tracks_scan_behavior` 断言数量变化不改摘要；`service_explorer_and_top_files_use_configured_count` 断言浏览器和 `top_files` 查询使用配置数量 |
+| CLI | 通过 | `report_top_json_and_text` 断言 `report --top 2 --json` 输出 `top_files`，每项含 `name`、`allocated_size`、`logical_size`，文本含 `allocated:` 与 `logical:`；未传 `--top` 的省略行为由 JSON 结构与文本分支保证，未单独做端到端断言 |
+| TUI | 通过 | `details_overlay_snapshot` 显示 `top files: watch root` 与排序后的文件行；[details_overlay.snap](../../crates/tui/tests/snapshots/details_overlay.snap) 已同步；`details_overlay_uses_explorer_path_for_top_files` 断言浏览器传当前 path |
+| 全量门禁 | 通过 | `cargo fmt --all --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace` 共 231 项通过（CLI 20、core 158、TUI lib 17、TUI 快照 34、CLI bin 2、doc-tests 0）、`node scripts/check-docs.mjs` 输出 `文档校验通过（51 个文档，188 个已定义的编号）` |
+
+未覆盖：真实终端里详情弹层 Top-N 的逐一手感与窄行截断；`top_files.count = 100` 的大目录内存基准；CLI 未传 `--top` 时省略字段的单独负向断言；真实 TCC 未授权目录与外置卷上的 Top-N 展示。这些不改变已确认的自动化验收结果。
+
+[top-n-gates]: ./data/2026-12-06-top-n-gates.txt

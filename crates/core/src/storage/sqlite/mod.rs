@@ -14,7 +14,7 @@ use rusqlite::Connection;
 
 use super::{
     DirRecord, EntryErrorKind, ErrorEntry, ScanOutcome, ScanState, SnapshotMeta, StorageError,
-    Store, Timestamp, WatchId, WatchStatusRecord,
+    Store, Timestamp, TopFile, WatchId, WatchStatusRecord,
 };
 use crate::domain::Clock;
 
@@ -177,5 +177,15 @@ impl Store for SqliteStore {
     ) -> Result<Vec<DirRecord>, StorageError> {
         let read = self.read.lock().unwrap_or_else(|e| e.into_inner());
         queries_read::directories_up_to_depth(&read, scan_id, max_depth)
+    }
+
+    fn top_files(
+        &self,
+        scan_id: i64,
+        dir_id: u64,
+        limit: usize,
+    ) -> Result<Vec<TopFile>, StorageError> {
+        let read = self.read.lock().unwrap_or_else(|e| e.into_inner());
+        queries_read::top_files(&read, scan_id, dir_id, limit)
     }
 }

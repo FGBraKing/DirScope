@@ -25,6 +25,8 @@ pub struct AppConfig {
     pub display: DisplayConfig,
     /// Storage configuration.
     pub storage: StorageConfig,
+    /// Top-N file configuration.
+    pub top_files: TopFilesConfig,
 }
 
 impl AppConfig {
@@ -108,6 +110,22 @@ pub struct StorageConfig {
     pub data_dir: Option<PathBuf>,
 }
 
+/// Top-N file configuration (ADR-0020).
+#[derive(Clone, Debug, Deserialize)]
+#[serde(default)]
+pub struct TopFilesConfig {
+    /// Number of largest direct files retained per directory.
+    pub count: usize,
+}
+
+impl Default for TopFilesConfig {
+    fn default() -> Self {
+        Self {
+            count: crate::scan::policy::DEFAULT_TOP_FILES,
+        }
+    }
+}
+
 impl Default for ScanConfig {
     fn default() -> Self {
         Self {
@@ -171,6 +189,7 @@ fn known_keys() -> BTreeSet<&'static str> {
         "display.stale_after",
         "display.color",
         "storage.data_dir",
+        "top_files.count",
     ]
     .into_iter()
     .collect()
@@ -183,7 +202,13 @@ pub fn collect_unknown_keys(text: &str) -> Vec<ConfigWarning> {
     };
     let known = known_keys();
     let sections = [
-        "scan", "exclude", "refresh", "history", "display", "storage",
+        "scan",
+        "exclude",
+        "refresh",
+        "history",
+        "display",
+        "storage",
+        "top_files",
     ];
     let mut warnings = Vec::new();
     for (name, value) in &root {
@@ -226,6 +251,15 @@ pub fn validate(config: &AppConfig) -> Result<Vec<ConfigWarning>, ConfigError> {
             message: format!(
                 "must be between 0 and {} (0 uses the built-in default)",
                 crate::scan::policy::MAX_JOBS
+            ),
+        });
+    }
+    if config.top_files.count == 0 || config.top_files.count > crate::scan::policy::MAX_TOP_FILES {
+        return Err(ConfigError::InvalidValue {
+            key: "top_files.count".to_owned(),
+            message: format!(
+                "must be between 1 and {}",
+                crate::scan::policy::MAX_TOP_FILES
             ),
         });
     }

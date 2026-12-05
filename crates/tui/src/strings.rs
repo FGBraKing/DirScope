@@ -167,3 +167,11 @@ pub const LABEL_CURRENT: &str = "current";
 pub const LABEL_PREVIOUS: &str = "previous";
 /// Label: scan finish time.
 pub const LABEL_FINISHED: &str = "finished:";
+/// Label: largest files in the current directory.
+pub const LABEL_TOP_FILES: &str = "top files:";
+/// Watch-root label used when details are opened from the overview.
+pub const TOP_FILES_ROOT: &str = "watch root";
+/// Empty Top-N list.
+pub const NO_TOP_FILES: &str = "no top files";
+/// Short allocated-size label in the Top-N list.
+pub const LABEL_ALLOCATED_SHORT: &str = "allocated:";
