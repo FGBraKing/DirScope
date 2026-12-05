@@ -15,5 +15,6 @@
 | 2026-12-05-pty-smoke.txt | [验收记录](../2026-12-05-acceptance.md) 第 4 章 | 扫描中 `q`/`y`、Ctrl-C/`y`、方向键与小窗口的伪终端冒烟输出，以及全量测试摘要 |
 | 2026-12-06-runtime-refresh-gates.txt | [验收记录](../2026-12-05-acceptance.md) 第 5 章 | 7-1 的格式、clippy、全量测试与文档校验输出 |
 | 2026-12-06-breadcrumb-gates.txt | [验收记录](../2026-12-05-acceptance.md) 第 6 章 | 7-2 的格式、clippy、全量测试与文档校验输出 |
+| 2026-12-06-protected-path-hint-gates.txt | [验收记录](../2026-12-05-acceptance.md) 第 7 章 | 7-3 的格式、clippy、全量测试与文档校验输出 |
 
 文件里的 `maxrss` 是进程峰值常驻内存，`real` 是真实时间（秒）。

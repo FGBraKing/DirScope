@@ -1,12 +1,16 @@
 //! Rendering: draws the App view model into a Ratatui buffer.
 
+use std::path::Path;
+
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::widgets::{Block, Borders, Clear, List, ListItem, Paragraph};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use dirscope_core::domain::{DisplayStatus, EntryErrorKind};
-use dirscope_core::service::{DisplayPreferences, format_absolute_time, format_relative_time};
+use dirscope_core::service::{
+    DisplayPreferences, format_absolute_time, format_relative_time, is_known_privacy_protected_path,
+};
 
 use crate::app::{App, Overlay, Screen, sort_keys};
 use crate::strings;
@@ -477,6 +481,12 @@ fn render_overlay(frame: &mut Frame<'_>, area: Rect, app: &App, overlay: &Overla
                 .watch_id
                 .as_ref()
                 .and_then(|id| app.service.errors(id, offset, state.page_size).ok());
+            let has_privacy_hint = page.as_ref().is_some_and(|page| {
+                let root = state.watch_path.as_deref().unwrap_or_else(|| Path::new(""));
+                page.entries.iter().any(|entry| {
+                    is_known_privacy_protected_path(entry.kind, &root.join(Path::new(&entry.path)))
+                })
+            });
             match page {
                 Some(page) if !page.entries.is_empty() => {
                     lines.push(format!(
@@ -504,6 +514,9 @@ fn render_overlay(frame: &mut Frame<'_>, area: Rect, app: &App, overlay: &Overla
                     }
                 }
                 _ => lines.push(strings::NO_ERRORS.to_owned()),
+            }
+            if has_privacy_hint {
+                lines.push(strings::PRIVACY_HINT.to_owned());
             }
             lines.push(strings::ERRORS_HINT.to_owned());
             (strings::ERRORS_TITLE, lines.join("\n"))

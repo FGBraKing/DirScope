@@ -263,7 +263,7 @@ impl CancelToken { pub fn cancel(&self); pub fn is_set(&self) -> bool; }
 | 根目录验证失败 | 任意 | 致命：`RootInaccessible` |
 
 - 错误明细最多保存 `MAX_STORED_ERRORS` 条，超出后只累加 `total` 与 `by_kind`。
-- macOS 的隐私保护对受保护目录返回 `EPERM`，走 `PermissionDenied`。
+- macOS 的隐私保护对受保护目录返回 `EPERM`，走 `PermissionDenied`；已知受保护路径的授权提示是展示派生值，见 ADR-0019。
 
 ## 10. 子树扫描
 

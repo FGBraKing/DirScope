@@ -24,6 +24,7 @@
 | [ADR-0016](./0016-mvp-review-remediation.md) | MVP 评审后的处理决定 | 已确认（2026-12-05） | 14 项，第 5 项由 ADR-0015 取代 |
 | [ADR-0017](./0017-runtime-refresh.md) | 运行期刷新策略 | 已确认（2026-12-06） | 默认 5 分钟扫描、30 秒相对时间 |
 | [ADR-0018](./0018-breadcrumb-navigation.md) | 面包屑路径导航 | 已确认（2026-12-06） | `b` 进入选择，`h/l` 切层，Enter 跳转；不新增布局行 |
+| [ADR-0019](./0019-protected-path-hint.md) | 受保护路径的授权提示 | 已确认（2026-12-06） | 四处常见 macOS 路径，TUI 与 CLI 都提示；不改错误分类与 schema |
 
 ## 状态流转
 

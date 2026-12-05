@@ -14,6 +14,7 @@ pub const PROVIDE_PATHS_OR_ALL: &str = "provide either paths or --all";
 pub const NO_MATCHING_WATCH: &str = "no matching watched directory";
 pub const WATCH_NOT_FOUND: &str = "watch not found";
 pub const NO_PREVIOUS_SNAPSHOT: &str = "no previous snapshot";
+pub const PRIVACY_HINT: &str = "grant access in System Settings > Privacy & Security";
 pub const CONFIG_CHANGED: &str = "config changed";
 
 pub fn added(id: &str, path: &str) -> String {

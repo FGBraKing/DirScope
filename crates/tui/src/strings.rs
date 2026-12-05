@@ -120,6 +120,8 @@ pub const ERROR_IO: &str = "I/O error";
 pub const ERROR_RESOURCE: &str = "resource exhausted";
 /// Error kind: other.
 pub const ERROR_OTHER: &str = "other";
+/// Hint for known macOS protected paths.
+pub const PRIVACY_HINT: &str = "grant access in System Settings > Privacy & Security";
 
 /// Ellipsis used for truncated text.
 pub const ELLIPSIS: &str = "…";

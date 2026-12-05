@@ -501,6 +501,30 @@ fn error_list_overlay_shows_real_entries_instead_of_placeholder() {
     assert!(text.contains("blocked"), "{text}");
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn error_list_shows_protected_path_hint() {
+    let home = PathBuf::from(std::env::var_os("HOME").expect("HOME"));
+    let protected = home.join("Documents/protected");
+    let config = tempfile::tempdir().expect("config dir");
+    let fs = MemFs::builder()
+        .dir(protected.to_string_lossy().as_ref())
+        .denied(protected.join("blocked").to_string_lossy().as_ref())
+        .build();
+    let svc = service_with_fs(config.path(), fs, "");
+    let id = svc
+        .add_watch(&protected.to_string_lossy())
+        .expect("add watch");
+    svc.scan_blocking(&id.id, ScanScope::Full, &mut |_| {})
+        .expect("scan");
+    let mut app = app(svc, (100, 24));
+    app.overview_list.move_to(0, 1, 10);
+    app.handle(key(KeyCode::Char('e')));
+    let mut term = terminal(100, 24);
+    let text = render_text(&mut term, &app);
+    assert!(text.contains(strings::PRIVACY_HINT), "{text}");
+}
+
 #[test]
 fn explorer_empty_state_is_explicit() {
     let config = tempfile::tempdir().expect("config dir");
@@ -527,6 +551,30 @@ fn finished_error_is_rendered_with_reason() {
     let text = render_text(&mut term, &app);
     assert!(text.contains(strings::SCAN_FAILED), "{text}");
     assert!(text.contains("disk offline"), "{text}");
+    assert!(!text.contains(strings::PRIVACY_HINT), "{text}");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn protected_root_failure_notice_shows_hint() {
+    let home = PathBuf::from(std::env::var_os("HOME").expect("HOME"));
+    let protected = home.join("Desktop/protected");
+    let config = tempfile::tempdir().expect("config dir");
+    let fs = MemFs::builder()
+        .dir(protected.to_string_lossy().as_ref())
+        .build();
+    let svc = service_with_fs(config.path(), fs, "");
+    let id = svc
+        .add_watch(&protected.to_string_lossy())
+        .expect("add watch");
+    let mut app = app(svc, (100, 24));
+    app.handle(UiEvent::Scan(ScanEvent::Finished {
+        watch_id: id.id,
+        result: Err("Operation not permitted (os error 1)".to_owned()),
+    }));
+    let mut term = terminal(100, 24);
+    let text = render_text(&mut term, &app);
+    assert!(text.contains("grant access in System Settings"), "{text}");
 }
 
 #[test]

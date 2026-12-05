@@ -938,3 +938,31 @@ fn service_subtree_refresh_falls_back_when_path_not_in_snapshot() {
     let (after, _) = store.snapshots(&id).expect("snapshots").expect("current");
     assert_eq!(after.totals.logical_size, 50);
 }
+
+#[test]
+fn privacy_hint_matches_known_macos_paths() {
+    let home = PathBuf::from(std::env::var_os("HOME").expect("HOME"));
+    let expected = cfg!(target_os = "macos");
+    assert_eq!(
+        super::is_known_privacy_protected_path(
+            EntryErrorKind::PermissionDenied,
+            &home.join("Desktop/subdir")
+        ),
+        expected
+    );
+    assert_eq!(
+        super::is_known_privacy_protected_path(
+            EntryErrorKind::PermissionDenied,
+            &home.join("Library/Mail")
+        ),
+        expected
+    );
+    assert!(!super::is_known_privacy_protected_path(
+        EntryErrorKind::PermissionDenied,
+        &home.join("DesktopBackup")
+    ));
+    assert!(!super::is_known_privacy_protected_path(
+        EntryErrorKind::Io,
+        &home.join("Documents")
+    ));
+}

@@ -1,10 +1,12 @@
 //! Implementations of the six non-interactive subcommands.
 
 use std::io::{BufWriter, IsTerminal, Write as _};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use dirscope_core::domain::{DisplayStatus, ScanScope};
-use dirscope_core::service::{AppService, SortKey};
+use dirscope_core::domain::{
+    DisplayStatus, EntryErrorKind, MAX_STORED_ERRORS, ScanFatalError, ScanScope, Watch,
+};
+use dirscope_core::service::{AppService, ServiceError, SortKey, is_known_privacy_protected_path};
 use serde::Serialize;
 
 use crate::Command;
@@ -332,6 +334,28 @@ struct ScanData {
     failed: u32,
 }
 
+fn privacy_hint_for_watch(service: &AppService, watch: &Watch) -> bool {
+    let root = if watch.canonical_path.as_os_str().is_empty() {
+        &watch.path
+    } else {
+        &watch.canonical_path
+    };
+    if is_known_privacy_protected_path(EntryErrorKind::PermissionDenied, root) {
+        return true;
+    }
+    let limit = u32::try_from(MAX_STORED_ERRORS).unwrap_or(u32::MAX);
+    let Ok(page) = service.errors(&watch.id, 0, limit) else {
+        return false;
+    };
+    page.entries.iter().any(|entry| {
+        entry.kind == EntryErrorKind::PermissionDenied
+            && is_known_privacy_protected_path(
+                EntryErrorKind::PermissionDenied,
+                &root.join(Path::new(&entry.path)),
+            )
+    })
+}
+
 fn scan(paths: &[PathBuf], all: bool, ctx: &Context) -> i32 {
     if paths.is_empty() != all {
         emit_error(
@@ -398,6 +422,13 @@ fn scan(paths: &[PathBuf], all: bool, ctx: &Context) -> i32 {
                 } else {
                     dirscope_core::domain::DisplayStatus::Complete
                 };
+                let reason = if display == DisplayStatus::Incomplete
+                    && privacy_hint_for_watch(&ctx.service, &watch)
+                {
+                    Some(output::messages::PRIVACY_HINT.to_owned())
+                } else {
+                    None
+                };
                 results.push(ScanResult {
                     id: watch.id.to_string(),
                     path: watch.path.display().to_string(),
@@ -407,7 +438,7 @@ fn scan(paths: &[PathBuf], all: bool, ctx: &Context) -> i32 {
                     logical_size: summary.totals.logical_size,
                     error_count: summary.errors_total,
                     duration_ms: summary.duration.as_millis() as u64,
-                    reason: None,
+                    reason,
                 });
             }
             Err(error) => {
@@ -416,6 +447,15 @@ fn scan(paths: &[PathBuf], all: bool, ctx: &Context) -> i32 {
                     eprintln!();
                 }
                 let _ = last_progress;
+                let root_hint = matches!(
+                    &error,
+                    ServiceError::Scan(ScanFatalError::RootInaccessible(_))
+                ) && privacy_hint_for_watch(&ctx.service, &watch);
+                let reason = if root_hint {
+                    format!("{}; {}", error, output::messages::PRIVACY_HINT)
+                } else {
+                    error.to_string()
+                };
                 results.push(ScanResult {
                     id: watch.id.to_string(),
                     path: watch.path.display().to_string(),
@@ -425,7 +465,7 @@ fn scan(paths: &[PathBuf], all: bool, ctx: &Context) -> i32 {
                     logical_size: 0,
                     error_count: 0,
                     duration_ms: 0,
-                    reason: Some(error.to_string()),
+                    reason: Some(reason),
                 });
             }
         }

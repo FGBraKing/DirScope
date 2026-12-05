@@ -1,11 +1,13 @@
 //! Application state and event handling. UI state is modified only on the main thread.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 
 use crossterm::event::KeyEvent;
-use dirscope_core::domain::{ProgressSnapshot, Timestamp, WatchId};
+use dirscope_core::domain::{EntryErrorKind, ProgressSnapshot, Timestamp, Watch, WatchId};
 use dirscope_core::service::{
     AppService, DirViewModel, DisplayPreferences, OverviewModel, ScanEvent, SortKey, WatchDetails,
+    is_known_privacy_protected_path,
 };
 
 use crate::event::UiEvent;
@@ -68,6 +70,8 @@ pub struct ErrorListState {
     pub page_size: u32,
     /// Watch directory to which the errors belong.
     pub watch_id: Option<WatchId>,
+    /// Absolute watch root used for privacy-hint detection.
+    pub watch_path: Option<PathBuf>,
 }
 
 /// State of the sort menu.
@@ -273,7 +277,12 @@ impl App {
             UiEvent::Scan(ScanEvent::Finished { watch_id, result }) => {
                 self.scan_progress.remove(&watch_id);
                 if let Err(reason) = result {
-                    self.notice = Some(format!("{}: {}", strings::SCAN_FAILED, reason));
+                    let mut text = format!("{}: {}", strings::SCAN_FAILED, reason);
+                    if Self::privacy_hint_for_failure(&self.service, &watch_id, &reason) {
+                        text.push_str(" — ");
+                        text.push_str(strings::PRIVACY_HINT);
+                    }
+                    self.notice = Some(text);
                 }
                 self.explorer_cache.clear();
                 self.refresh_overview();
@@ -604,15 +613,50 @@ impl App {
     }
 
     fn error_list_state(&self) -> ErrorListState {
-        let watch_id = match self.screen {
-            Screen::Overview => self.selected_watch_id(),
-            Screen::Explorer => self.explorer.as_ref().map(|(watch, _)| watch.clone()),
+        let selected = match self.screen {
+            Screen::Overview => self
+                .overview
+                .watches
+                .get(self.overview_list.cursor())
+                .map(|view| view.watch.clone()),
+            Screen::Explorer => self.explorer.as_ref().and_then(|(watch, _)| {
+                self.service
+                    .watches()
+                    .into_iter()
+                    .find(|candidate| &candidate.id == watch)
+            }),
         };
         ErrorListState {
             page: 0,
             page_size: 10,
-            watch_id,
+            watch_id: selected.as_ref().map(|watch| watch.id.clone()),
+            watch_path: selected.map(|watch| Self::watch_root(&watch)),
         }
+    }
+
+    fn watch_root(watch: &Watch) -> PathBuf {
+        if watch.canonical_path.as_os_str().is_empty() {
+            watch.path.clone()
+        } else {
+            watch.canonical_path.clone()
+        }
+    }
+
+    fn privacy_hint_for_failure(service: &AppService, id: &WatchId, reason: &str) -> bool {
+        let reason = reason.to_ascii_lowercase();
+        if !reason.contains("permission denied") && !reason.contains("operation not permitted") {
+            return false;
+        }
+        service
+            .watches()
+            .into_iter()
+            .find(|watch| &watch.id == id)
+            .is_some_and(|watch| {
+                is_known_privacy_protected_path(
+                    EntryErrorKind::PermissionDenied,
+                    &Self::watch_root(&watch),
+                )
+            })
     }
 
     fn selected_watch_id(&self) -> Option<WatchId> {

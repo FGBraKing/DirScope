@@ -77,3 +77,16 @@
 | 全量门禁 | 通过 | `cargo fmt --all --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace` 共 219 项通过、`node scripts/check-docs.mjs` 校验 49 个文档与 188 个编号 |
 
 未覆盖：窄终端下极长路径的选中级被截断后的定位；真实终端里 `b`、`h/l`、Enter 的手感与按键延迟。
+
+## 7. 7-3 受保护路径授权提示的自动化验收（2026-12-06）
+
+决策见 [ADR-0019](../decision/0019-protected-path-hint.md)：macOS 上 `~/Desktop`、`~/Documents`、`~/Downloads`、`~/Library/Mail` 或其子路径的权限错误追加授权提示。原始门禁输出：[data/2026-12-06-protected-path-hint-gates.txt](./data/2026-12-06-protected-path-hint-gates.txt)。
+
+| 项 | 自动化结果 | 证据 |
+|---|---|---|
+| core 判定 | 通过 | `privacy_hint_matches_known_macos_paths` 在 macOS 对 `Desktop` 子路径与 `Library/Mail` 返回真，对 `DesktopBackup` 与非权限错误返回假；非 macOS 全部为假 |
+| TUI 条目错误 | 通过 | `error_list_shows_protected_path_hint` 用 MemFs 在 `~/Documents/protected/blocked` 制造权限错误，错误列表出现 `grant access in System Settings` |
+| TUI 扫描根失败 | 通过 | `protected_root_failure_notice_shows_hint` 对 `~/Desktop/protected` 的 `Operation not permitted` 失败追加提示；`finished_error_is_rendered_with_reason` 确认非受保护路径不追加 |
+| 全量门禁 | 通过 | `cargo fmt --all --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace` 共 222 项通过、`node scripts/check-docs.mjs` 校验 50 个文档与 188 个编号 |
+
+未覆盖：真实 TCC 未授权目录的端到端扫描、外置卷、清单外的受保护位置；CLI 的提示复用同一 core 判定与既有 `reason` 字段，但没有真实 TCC 场景的端到端用例。
