@@ -17,7 +17,9 @@ pub mod theme;
 pub mod widgets;
 
 use std::io::{self, stdout};
-use std::sync::mpsc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
 
 use crossterm::execute;
@@ -46,15 +48,10 @@ pub fn run(service: AppService, color: bool) -> Result<(), Box<dyn std::error::E
     let size = terminal.size()?;
     let app = App::new(service.clone(), (size.width, size.height));
 
-    let (tx, rx) = mpsc::channel::<UiEvent>();
-    let input = spawn_input_thread(tx.clone());
-    let scan_rx = service.subscribe();
-    let scan = spawn_scan_bridge(scan_rx, tx.clone());
+    let (threads, rx) = spawn_ui_threads(&service);
 
     let result = event_loop(&mut terminal, app, rx);
-    let _ = tx.send(UiEvent::Tick);
-    let _ = input.join();
-    let _ = scan.join();
+    threads.stop();
 
     disable_raw_mode()?;
     execute!(
@@ -64,6 +61,42 @@ pub fn run(service: AppService, color: bool) -> Result<(), Box<dyn std::error::E
     )?;
     terminal.show_cursor()?;
     result
+}
+
+/// 界面启动的两个辅助线程。退出由标志位控制，不依赖通道关闭。
+pub(crate) struct UiThreads {
+    tx: Sender<UiEvent>,
+    input: std::thread::JoinHandle<()>,
+    scan: std::thread::JoinHandle<()>,
+    stop: Arc<AtomicBool>,
+}
+
+impl UiThreads {
+    /// 置退出标志并等待两个线程返回。
+    pub(crate) fn stop(self) {
+        self.stop.store(true, Ordering::SeqCst);
+        let _ = self.tx.send(UiEvent::Tick);
+        let _ = self.input.join();
+        let _ = self.scan.join();
+    }
+}
+
+/// 启动界面辅助线程，返回控制句柄与主线程要消费的事件通道。
+/// 不碰终端，可在测试中直接调用。
+pub(crate) fn spawn_ui_threads(service: &AppService) -> (UiThreads, Receiver<UiEvent>) {
+    let (tx, rx) = mpsc::channel::<UiEvent>();
+    let stop = Arc::new(AtomicBool::new(false));
+    let input = spawn_input_thread(tx.clone(), Arc::clone(&stop));
+    let scan = spawn_scan_bridge(service.subscribe(), tx.clone(), Arc::clone(&stop));
+    (
+        UiThreads {
+            tx,
+            input,
+            scan,
+            stop,
+        },
+        rx,
+    )
 }
 
 fn event_loop<B: ratatui::backend::Backend>(
@@ -126,4 +159,34 @@ pub fn install_panic_hook() {
         let _ = execute!(io::stdout(), LeaveAlternateScreen);
         original(info);
     }));
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::expect_used, clippy::unwrap_used)]
+
+    use super::*;
+    use dirscope_core::service::{AppPaths, RunOverrides};
+    use std::time::Instant;
+
+    #[test]
+    fn ui_threads_stop_within_a_second_while_service_is_alive() {
+        // 服务持有扫描事件发送端：旧实现会卡在桥接线程的 recv() 上。
+        let dir = tempfile::tempdir().expect("temp dir");
+        let paths = AppPaths::new(
+            dir.path().join("config.toml"),
+            dir.path().join("watchlist.toml"),
+            dir.path().to_path_buf(),
+        );
+        let (service, _) = AppService::open(paths, &RunOverrides::default()).expect("service");
+        let (threads, _rx) = spawn_ui_threads(&service);
+
+        let started = Instant::now();
+        threads.stop();
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "ui threads must stop within 1s, took {:?}",
+            started.elapsed()
+        );
+    }
 }
