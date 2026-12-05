@@ -477,22 +477,18 @@ fn service_enqueue_and_cancel() {
 
 #[test]
 fn service_enqueue_rejects_duplicate_scan() {
-    let fs = MemFs::builder().dir("/w").file("/w/a", 1).build();
-    let (app, _dir) = service(fs);
+    let fs = MemFs::builder().dir("/w").file("/w/a", 1).hold(1).build();
+    let (app, _dir) = service(fs.clone());
     let id = add(&app, "/w");
-    // 用 hold 让第一次扫描保持活跃。
-    let app_clone = app.clone();
-    let id_clone = id.clone();
-    let done = std::thread::spawn(move || {
-        app_clone
-            .enqueue_scan(&id_clone, ScanScope::Full)
-            .expect("first enqueue");
-    });
-    done.join().expect("enqueue thread");
-    std::thread::sleep(std::time::Duration::from_millis(50));
-    // 队列可能已被消费，这里只断言不 panic；重复入队的冲突由协调器检查。
-    let _ = app.enqueue_scan(&id, ScanScope::Full);
-    app.cancel(&id);
+    app.enqueue_scan(&id, ScanScope::Full)
+        .expect("first enqueue");
+    // 协调器在入队时就登记 id；hold 让扫描停在读取目录处，重复入队必须被拒绝。
+    let second = app.enqueue_scan(&id, ScanScope::Full);
+    assert!(
+        matches!(second, Err(ServiceError::AlreadyScanning(_))),
+        "second enqueue must be rejected, got {second:?}"
+    );
+    fs.release();
     app.shutdown(std::time::Duration::from_millis(100));
 }
 

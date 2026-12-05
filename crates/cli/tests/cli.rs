@@ -93,8 +93,48 @@ fn duplicate_add_exits_partial() {
 fn remove_keep_data_and_report() {
     let (_dir, config, data) = setup();
     let target = tempfile::tempdir().expect("target dir");
+    let nested = target.path().join("a").join("b");
+    std::fs::create_dir_all(&nested).expect("nested dir");
+    std::fs::write(nested.join("f.txt"), b"hello").expect("file");
     let path = target.path().to_string_lossy();
     run(&["add", &path], &config, &data);
+    run(&["scan", &path], &config, &data);
+
+    // 报告断言必须在 remove 之前：此时清单里还有监控目录。
+    let shallow = run(&["report", "--depth", "1", "--json"], &config, &data);
+    assert_eq!(shallow.status.code(), Some(0));
+    let shallow: serde_json::Value = serde_json::from_str(&stdout(&shallow)).expect("json");
+    let shallow_depths: Vec<u32> = shallow["data"]["watches"][0]["children"]
+        .as_array()
+        .expect("children")
+        .iter()
+        .map(|child| child["depth"].as_u64().expect("depth") as u32)
+        .collect();
+    assert!(
+        shallow_depths.contains(&1),
+        "depth 1 must include level 1: {shallow_depths:?}"
+    );
+    assert!(
+        shallow_depths.iter().all(|depth| *depth <= 1),
+        "depth 1 must not include deeper levels: {shallow_depths:?}"
+    );
+
+    let deep = run(&["report", "--depth", "2", "--json"], &config, &data);
+    assert_eq!(deep.status.code(), Some(0));
+    let deep: serde_json::Value = serde_json::from_str(&stdout(&deep)).expect("json");
+    assert_eq!(deep["command"], "report");
+    assert!(deep["data"]["generated_at"].is_string());
+    let deep_depths: Vec<u32> = deep["data"]["watches"][0]["children"]
+        .as_array()
+        .expect("children")
+        .iter()
+        .map(|child| child["depth"].as_u64().expect("depth") as u32)
+        .collect();
+    assert!(
+        deep_depths.contains(&2),
+        "depth 2 must include level 2: {deep_depths:?}"
+    );
+
     let removed = run(&["remove", &path, "--keep-data", "--json"], &config, &data);
     assert_eq!(
         removed.status.code(),
@@ -104,12 +144,6 @@ fn remove_keep_data_and_report() {
     );
     let json: serde_json::Value = serde_json::from_str(&stdout(&removed)).expect("json");
     assert_eq!(json["data"]["data_deleted"], false);
-
-    let report = run(&["report", "--depth", "2", "--json"], &config, &data);
-    assert_eq!(report.status.code(), Some(0));
-    let json: serde_json::Value = serde_json::from_str(&stdout(&report)).expect("json");
-    assert_eq!(json["command"], "report");
-    assert!(json["data"]["generated_at"].is_string());
 }
 
 #[test]
