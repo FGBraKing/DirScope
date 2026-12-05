@@ -12,7 +12,7 @@
 | 全部测试 | `cargo test --workspace` |
 | 只测 core | `cargo test -p dirscope-core` |
 | 更新界面快照 | `UPDATE_SNAPSHOTS=1 cargo test -p dirscope-tui` |
-| 基准 | `cargo bench -p dirscope-core --bench scan` |
+| 基准 | 仓库没有 `benches/`，按 [基准报告](../reviews/2026-12-05-benchmark.md) 第 11 章用 `/usr/bin/time` 加进程内探针；脚本整理进仓库属于 5-2 |
 | 核对依赖 | `cargo tree --workspace --depth 1` |
 | 文档校验 | `node scripts/check-docs.mjs` |
 | 发布构建 | `cargo build --release` |
