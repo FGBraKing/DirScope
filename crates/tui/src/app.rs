@@ -15,6 +15,9 @@ use crate::theme::Theme;
 use crate::widgets::list_view::ListView;
 use crate::widgets::text_input::TextInput;
 
+/// The input thread sends one tick per second; relative time refresh every 30 seconds (ADR-0017).
+pub const RELATIVE_TIME_REFRESH_TICKS: u32 = 30;
+
 /// Current screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Screen {
@@ -140,6 +143,8 @@ pub struct App {
     pub scan_progress: HashMap<WatchId, ProgressSnapshot>,
     /// Current time.
     pub now: Timestamp,
+    /// One-second ticks since the last relative-time refresh.
+    pub tick_count: u32,
     /// Whether a redraw is needed.
     pub dirty: bool,
     /// Whether to quit.
@@ -179,6 +184,7 @@ impl App {
             explorer_list: ListView::default(),
             scan_progress: HashMap::new(),
             now: clock_now,
+            tick_count: 0,
             dirty: true,
             quit: false,
             size,
@@ -235,8 +241,11 @@ impl App {
                 self.dirty = true;
             }
             UiEvent::Tick => {
-                self.now = self.service.now_for_ui();
-                self.dirty = true;
+                self.tick_count = self.tick_count.wrapping_add(1);
+                if self.tick_count.is_multiple_of(RELATIVE_TIME_REFRESH_TICKS) {
+                    self.now = self.service.now_for_ui();
+                    self.dirty = true;
+                }
             }
             UiEvent::Scan(ScanEvent::Progress { watch_id, progress }) => {
                 self.scan_progress.insert(watch_id, progress);
@@ -664,7 +673,8 @@ use crossterm::event::KeyCode;
 mod tests {
     #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-    use super::{App, Screen, SortMenuState, sort_keys};
+    use super::{App, RELATIVE_TIME_REFRESH_TICKS, Screen, SortMenuState, sort_keys};
+    use crate::event::UiEvent;
     use dirscope_core::domain::ScanScope;
     use dirscope_core::service::{AppPaths, AppService, RunOverrides, SortKey};
 
@@ -698,6 +708,33 @@ mod tests {
         assert_eq!(app.list_height(), 20);
         app.screen = Screen::Explorer;
         assert_eq!(app.list_height(), 18);
+    }
+
+    #[test]
+    fn relative_time_refreshes_every_thirty_ticks() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let paths = AppPaths::new(
+            temp.path().join("config.toml"),
+            temp.path().join("watchlist.toml"),
+            temp.path().to_path_buf(),
+        );
+        let (service, _) = AppService::open(paths, &RunOverrides::default()).expect("service");
+        let preferences = service.display_preferences();
+        let mut app = App::new(
+            service,
+            (100, 24),
+            preferences,
+            crate::theme::Theme::plain(),
+        );
+        app.dirty = false;
+        for _ in 0..RELATIVE_TIME_REFRESH_TICKS - 1 {
+            app.handle(UiEvent::Tick);
+        }
+        assert_eq!(app.tick_count, RELATIVE_TIME_REFRESH_TICKS - 1);
+        assert!(!app.dirty, "one-second ticks must not repaint every second");
+        app.handle(UiEvent::Tick);
+        assert_eq!(app.tick_count, RELATIVE_TIME_REFRESH_TICKS);
+        assert!(app.dirty, "the 30th tick refreshes relative time");
     }
 
     #[test]

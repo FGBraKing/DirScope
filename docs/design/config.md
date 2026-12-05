@@ -83,7 +83,7 @@ pub struct StorageConfig { pub data_dir: Option<PathBuf> }
 | `scan.follow_symlinks` | 只接受 `false` | 错误，并说明 MVP 不支持跟随 |
 | `scan.same_filesystem`、`scan.include_hidden`、`scan.dedupe_hardlinks` | 布尔 | 错误 |
 | `exclude.patterns` | 每一项是合法的 glob | 错误，报出是哪一项 |
-| `refresh.schedule` | MVP 只接受 `never` | 警告：其余取值被忽略 |
+| `refresh.schedule` | `never` 或正时间段（`s`/`m`/`h`/`d`，见 ADR-0017） | 错误：非法或零值 |
 | `history.enabled`、`history.retain` | MVP 固定为 `true` 与 `2` | 警告：其余取值被忽略 |
 | `display.size_basis` | `allocated` 或 `logical` | 错误 |
 | `display.units` | `binary` 或 `decimal` | 错误 |

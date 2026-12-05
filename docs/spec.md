@@ -257,7 +257,7 @@ patterns = []               # 全局排除规则，glob
 
 [refresh]
 on_startup = false          # 启动时不自动扫描
-schedule = "never"          # P1 实现
+schedule = "5m"             # 运行期每 5 分钟扫描一次（never 关闭）
 
 [history]
 enabled = true              # MVP 固定为 true：保留上一份快照用于对比
@@ -284,7 +284,7 @@ data_dir = "/path/to/data"  # 省略时用平台默认位置
 | `scan.dedupe_hardlinks` | `true` | 单次扫描内按 inode 去重 |
 | `exclude.patterns` | `[]` | 全局排除规则 |
 | `refresh.on_startup` | `false` | 启动时不自动扫描 |
-| `refresh.schedule` | `"never"` | P1 实现 |
+| `refresh.schedule` | `"5m"` | 运行期定时扫描间隔；`never` 关闭（ADR-0017） |
 | `history.enabled` | `true`（MVP 固定） | 保留上一份快照，用于增减量对比 |
 | `history.retain` | `2`（MVP 固定） | 每个目录保留的快照数：当前加上一份；完整历史属于 P1 |
 | `display.size_basis` | `"allocated"` | 显示口径 |
@@ -347,7 +347,7 @@ same_filesystem = false
 
 ## 7. 扫描引擎行为
 
-**触发源**：TUI 按键、CLI 子命令；P1 增加定时器。
+**触发源**：TUI 按键、CLI 子命令，以及 TUI 运行期间的定时器（默认 5 分钟，见 ADR-0017）。定时触发与手动触发共用同一队列，已在扫描中的目录会被跳过。
 
 **调度**
 

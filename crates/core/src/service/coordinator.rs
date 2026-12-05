@@ -31,6 +31,9 @@ pub enum ScanEvent {
     },
 }
 
+/// Supplies the watched directories to enqueue on each scheduled refresh.
+pub type WatchProvider = Arc<dyn Fn() -> Vec<WatchId> + Send + Sync>;
+
 /// Contract for running actual scans, provided by `AppService` and replaceable with test doubles.
 pub trait ScanExecutor: Send + Sync {
     /// Run one scan task.
@@ -60,6 +63,22 @@ pub struct ScanCoordinator {
     subscribers: Arc<Mutex<Vec<Sender<ScanEvent>>>>,
     stop: Arc<AtomicBool>,
     worker: Arc<Mutex<Option<JoinHandle<()>>>>,
+    scheduler: Arc<Mutex<Option<JoinHandle<()>>>>,
+}
+
+fn join_within(handle: Option<JoinHandle<()>>, timeout: Duration) -> bool {
+    let Some(handle) = handle else {
+        return true;
+    };
+    let deadline = Instant::now() + timeout;
+    while Instant::now() < deadline {
+        if handle.is_finished() {
+            let _ = handle.join();
+            return true;
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    false
 }
 
 impl ScanCoordinator {
@@ -71,7 +90,26 @@ impl ScanCoordinator {
             subscribers: Arc::new(Mutex::new(Vec::new())),
             stop: Arc::new(AtomicBool::new(false)),
             worker: Arc::new(Mutex::new(None)),
+            scheduler: Arc::new(Mutex::new(None)),
         }
+    }
+
+    /// Start periodic full scans. Repeated calls have no effect; shutdown stops the timer.
+    pub fn start_refresh(&self, provider: WatchProvider, interval: Duration) {
+        if interval.is_zero() || self.stop.load(Ordering::SeqCst) {
+            return;
+        }
+        let mut scheduler = self
+            .scheduler
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if scheduler.is_some() {
+            return;
+        }
+        let coordinator = self.clone();
+        *scheduler = Some(thread::spawn(move || {
+            coordinator.run_scheduler(provider, interval)
+        }));
     }
 
     /// Subscribe to scan events.
@@ -208,20 +246,12 @@ impl ScanCoordinator {
         let (_, condvar) = &*self.state;
         condvar.notify_all();
         let worker = self.worker.lock().unwrap_or_else(|e| e.into_inner()).take();
-        match worker {
-            Some(handle) => {
-                let deadline = Instant::now() + timeout;
-                while Instant::now() < deadline {
-                    if handle.is_finished() {
-                        let _ = handle.join();
-                        return true;
-                    }
-                    thread::sleep(Duration::from_millis(5));
-                }
-                false
-            }
-            None => true,
-        }
+        let scheduler = self
+            .scheduler
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        join_within(worker, timeout) && join_within(scheduler, timeout)
     }
 
     /// Total number of enqueued tasks, for test assertions.
@@ -239,6 +269,35 @@ impl ScanCoordinator {
         let coordinator = self.clone();
         let handle = thread::spawn(move || coordinator.run_loop());
         *worker = Some(handle);
+    }
+
+    /// Wake on the shared condition variable so shutdown is immediate, then enqueue a full scan
+    /// for each watched directory. Duplicate enqueues are rejected by `enqueue` itself.
+    fn run_scheduler(&self, provider: WatchProvider, interval: Duration) {
+        let mut next = Instant::now() + interval;
+        loop {
+            {
+                let (lock, condvar) = &*self.state;
+                let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+                while !self.stop.load(Ordering::SeqCst) {
+                    let now = Instant::now();
+                    if now >= next {
+                        break;
+                    }
+                    let (waiting, _) = condvar
+                        .wait_timeout(guard, next - now)
+                        .unwrap_or_else(|e| e.into_inner());
+                    guard = waiting;
+                }
+                if self.stop.load(Ordering::SeqCst) {
+                    return;
+                }
+                next = Instant::now() + interval;
+            }
+            for id in provider() {
+                let _ = self.enqueue(id, ScanScope::Full);
+            }
+        }
     }
 
     fn run_loop(&self) {
@@ -423,6 +482,28 @@ mod tests {
             worker.is_finished(),
             "worker must exit once the queue is empty"
         );
+    }
+
+    #[test]
+    fn refresh_timer_enqueues_and_stops_on_shutdown() {
+        let coordinator = ScanCoordinator::new(Arc::new(NoopExecutor));
+        let id = WatchId::new();
+        let provider: WatchProvider = Arc::new(move || vec![id.clone()]);
+        coordinator.start_refresh(provider, Duration::from_millis(40));
+
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while coordinator.queued_count() < 2 && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(
+            coordinator.queued_count() >= 2,
+            "timer must enqueue repeatedly"
+        );
+
+        assert!(coordinator.shutdown(Duration::from_secs(1)));
+        let stopped_at = coordinator.queued_count();
+        thread::sleep(Duration::from_millis(100));
+        assert_eq!(coordinator.queued_count(), stopped_at, "timer must stop");
     }
 
     #[test]

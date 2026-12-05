@@ -13,5 +13,6 @@
 | 2026-12-05-default-jobs-baseline.txt | 14 | 默认线程数与串行的七形态基线，每棵树预热一次后交替测 3 轮（`perf.sh`，`JOBS` 开关） |
 | 2026-12-05-heap-dirs200k.txt | 15 | 评审时与当前二进制的内存对照、`heap`/`vmmap`/`malloc_history` 摘录（手工整理） |
 | 2026-12-05-pty-smoke.txt | [验收记录](../2026-12-05-acceptance.md) 第 4 章 | 扫描中 `q`/`y`、Ctrl-C/`y`、方向键与小窗口的伪终端冒烟输出，以及全量测试摘要 |
+| 2026-12-06-runtime-refresh-gates.txt | [验收记录](../2026-12-05-acceptance.md) 第 5 章 | 7-1 的格式、clippy、全量测试与文档校验输出 |
 
 文件里的 `maxrss` 是进程峰值常驻内存，`real` 是真实时间（秒）。

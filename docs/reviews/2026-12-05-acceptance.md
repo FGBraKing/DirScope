@@ -51,3 +51,16 @@
 | 6. `r`/`R` 与“含局部刷新”提示 | `explorer_refresh_uses_subtree_except_at_root`、`explorer_marks_partial_refresh_totals` 通过 | 真实终端里观察头部提示 |
 | 7. 小终端不截断、仍能退出 | `small_terminal_degrades` 通过；`30×8` 伪终端退出码 0 且终端恢复 | 真实窗口 resize 中的重绘 |
 | 8. 无权目录的错误列表与 `no access` 标记 | `explorer_distinguishes_empty_and_inaccessible_children` 与 CLI 端到端退出码 3 通过；先前真实 `chmod 000` 实验见第 1 章 | 无 |
+
+## 5. 7-1 定时刷新的自动化验收（2026-12-06）
+
+决策见 [ADR-0017](../decision/0017-runtime-refresh.md)：默认每 5 分钟把全部监控目录入队一次全量扫描，相对时间每 30 秒更新一次。原始门禁输出：[data/2026-12-06-runtime-refresh-gates.txt](./data/2026-12-06-runtime-refresh-gates.txt)。
+
+| 项 | 自动化结果 | 证据 |
+|---|---|---|
+| 配置默认值与校验 | 通过 | `app_config_defaults_match_spec` 断言默认 `5m` 等于 300 秒；`app_config_accepts_refresh_duration_and_rejects_invalid` 断言 `1h30m` 等于 5400 秒，`daily` 报 `refresh.schedule` 配置错误 |
+| 定时扫描入队与收口 | 通过 | `refresh_timer_enqueues_and_stops_on_shutdown` 以 40 ms 间隔验证队列至少两次入队，`shutdown` 后 100 ms 内队列数量不再增长 |
+| 相对时间刷新 | 通过 | `relative_time_refreshes_every_thirty_ticks`：前 29 个 Tick 不标记 dirty，第 30 个 Tick 更新时间并标记 dirty |
+| 全量门禁 | 通过 | `cargo fmt --all --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace` 共 217 项通过、`node scripts/check-docs.mjs` 校验 48 个文档与 188 个编号 |
+
+未覆盖：长时间运行下的调度漂移、休眠唤醒后的首次到期时刻、真实终端里观察第 30 秒的重绘；CLI 的一次性命令不启动调度线程（ADR-0017 的设计）。

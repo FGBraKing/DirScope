@@ -27,6 +27,17 @@ pub struct AppConfig {
     pub storage: StorageConfig,
 }
 
+impl AppConfig {
+    /// Runtime refresh interval; `None` when scheduled refresh is disabled.
+    pub fn refresh_interval(&self) -> Option<Duration> {
+        if self.refresh.schedule == "never" {
+            None
+        } else {
+            parse_duration(&self.refresh.schedule).filter(|duration| !duration.is_zero())
+        }
+    }
+}
+
 /// Scan configuration.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(default)]
@@ -57,7 +68,7 @@ pub struct ExcludeConfig {
 pub struct RefreshConfig {
     /// Whether to scan automatically at startup.
     pub on_startup: bool,
-    /// The MVP accepts only never.
+    /// `never` or a duration such as `5m` (ADR-0017).
     pub schedule: String,
 }
 
@@ -113,7 +124,7 @@ impl Default for RefreshConfig {
     fn default() -> Self {
         Self {
             on_startup: false,
-            schedule: "never".to_owned(),
+            schedule: "5m".to_owned(),
         }
     }
 }
@@ -224,10 +235,12 @@ pub fn validate(config: &AppConfig) -> Result<Vec<ConfigWarning>, ConfigError> {
             message: "startup scanning is not supported in the MVP; value ignored".to_owned(),
         });
     }
-    if config.refresh.schedule != "never" {
-        warnings.push(ConfigWarning {
+    if config.refresh.schedule != "never"
+        && parse_duration(&config.refresh.schedule).is_none_or(|duration| duration.is_zero())
+    {
+        return Err(ConfigError::InvalidValue {
             key: "refresh.schedule".to_owned(),
-            message: "only 'never' is supported in the MVP; value ignored".to_owned(),
+            message: "must be 'never' or a positive duration such as 5m".to_owned(),
         });
     }
     if !config.history.enabled {

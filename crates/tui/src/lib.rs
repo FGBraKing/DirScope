@@ -53,6 +53,7 @@ pub fn run(service: AppService, color: bool) -> Result<(), Box<dyn std::error::E
         preferences,
         theme,
     );
+    service.start_refresh();
 
     let (threads, rx) = spawn_ui_threads(&service);
 

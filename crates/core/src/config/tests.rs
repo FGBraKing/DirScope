@@ -178,7 +178,11 @@ fn app_config_defaults_match_spec() {
     assert!(!config.scan.follow_symlinks);
     assert!(config.scan.same_filesystem);
     assert!(config.scan.dedupe_hardlinks);
-    assert_eq!(config.refresh.schedule, "never");
+    assert_eq!(config.refresh.schedule, "5m");
+    assert_eq!(
+        config.refresh_interval(),
+        Some(std::time::Duration::from_secs(300))
+    );
     assert!(config.history.enabled);
     assert_eq!(config.history.retain, 2);
     assert_eq!(config.display.size_basis, "allocated");
@@ -257,10 +261,31 @@ fn app_config_jobs_one_does_not_warn() {
 
 #[test]
 fn app_config_warns_on_non_mvp_values() {
-    let text = "[refresh]\nschedule = \"daily\"\n[history]\nretain = 5\n";
+    let text = "[refresh]\non_startup = true\n[history]\nretain = 5\n";
     let (_, warnings) = load_config(text, std::path::Path::new("config.toml")).expect("load");
-    assert!(warnings.iter().any(|w| w.key == "refresh.schedule"));
+    assert!(warnings.iter().any(|w| w.key == "refresh.on_startup"));
     assert!(warnings.iter().any(|w| w.key == "history.retain"));
+}
+
+#[test]
+fn app_config_accepts_refresh_duration_and_rejects_invalid() {
+    let (config, warnings) = load_config(
+        "[refresh]\nschedule = \"1h30m\"\n",
+        std::path::Path::new("config.toml"),
+    )
+    .expect("valid schedule");
+    assert_eq!(
+        config.refresh_interval(),
+        Some(std::time::Duration::from_secs(5400))
+    );
+    assert!(warnings.is_empty());
+
+    let err = load_config(
+        "[refresh]\nschedule = \"daily\"\n",
+        std::path::Path::new("config.toml"),
+    )
+    .expect_err("invalid schedule");
+    assert!(matches!(err, ConfigError::InvalidValue { key, .. } if key == "refresh.schedule"));
 }
 
 #[test]

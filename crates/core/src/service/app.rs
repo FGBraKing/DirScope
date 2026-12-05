@@ -281,6 +281,24 @@ impl AppService {
         })
     }
 
+    /// Start the runtime refresh timer. CLI commands never call this; the TUI does at startup.
+    pub fn start_refresh(&self) {
+        let Some(interval) = self.inner.config.refresh_interval() else {
+            return;
+        };
+        let inner = self.inner.clone();
+        let provider: super::coordinator::WatchProvider = Arc::new(move || {
+            inner
+                .watchlist
+                .read()
+                .unwrap_or_else(|error| error.into_inner())
+                .iter()
+                .map(|watch| watch.id.clone())
+                .collect()
+        });
+        self.coordinator.start_refresh(provider, interval);
+    }
+
     /// Enqueue a scan task.
     pub fn enqueue_scan(&self, id: &WatchId, scope: ScanScope) -> Result<(), ServiceError> {
         let exists = self
