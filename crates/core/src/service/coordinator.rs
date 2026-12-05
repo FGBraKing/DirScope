@@ -154,6 +154,16 @@ impl ScanCoordinator {
         }
     }
 
+    /// 指定监控目录是否正在执行扫描，不含已入队但未开始的。
+    pub fn is_running(&self, watch_id: &WatchId) -> bool {
+        let (lock, _) = &*self.state;
+        let state = lock.lock().unwrap_or_else(|e| e.into_inner());
+        state
+            .active
+            .as_ref()
+            .is_some_and(|(id, _, _)| id == watch_id)
+    }
+
     /// 当前正在扫描或已入队的任务及其进度。
     pub fn active_scans(&self) -> Vec<(WatchId, Option<ProgressSnapshot>)> {
         let (lock, _) = &*self.state;

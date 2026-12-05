@@ -208,11 +208,13 @@ impl AppService {
 
 impl AppService {
     pub(super) fn derive_status(&self, watch: &Watch) -> Result<WatchStatus, ServiceError> {
-        let active = self.coordinator.active_scans();
-        if active.iter().any(|(id, _)| id == &watch.id) {
-            let running = active
-                .iter()
-                .any(|(id, progress)| id == &watch.id && progress.is_some());
+        let running = self.coordinator.is_running(&watch.id);
+        let queued = self
+            .coordinator
+            .active_scans()
+            .iter()
+            .any(|(id, _)| id == &watch.id);
+        if running || queued {
             return Ok(WatchStatus {
                 display: if running {
                     DisplayStatus::Running

@@ -442,6 +442,34 @@ fn service_errors_and_report() {
 }
 
 #[test]
+fn service_running_scan_without_progress_is_running() {
+    let fs = MemFs::builder()
+        .dir("/w")
+        .file("/w/a", 1)
+        .hold(1)
+        .build();
+    let (app, _dir) = service(fs.clone());
+    let id = add(&app, "/w");
+    app.enqueue_scan(&id, ScanScope::Full).expect("enqueue");
+    for _ in 0..100 {
+        if fs.held_count() > 0 {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(fs.held_count(), 1, "scan must be executing");
+
+    let status = app.watch_details(&id).expect("details").status.display;
+    assert_eq!(
+        status,
+        crate::domain::DisplayStatus::Running,
+        "executing without a progress snapshot must not appear queued"
+    );
+    fs.release();
+    app.shutdown(std::time::Duration::from_secs(1));
+}
+
+#[test]
 fn service_enqueue_and_cancel() {
     let fs = MemFs::builder().dir("/w").file("/w/a", 1).build();
     let (app, _dir) = service(fs);
