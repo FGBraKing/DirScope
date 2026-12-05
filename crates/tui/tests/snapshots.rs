@@ -551,6 +551,21 @@ fn overview_shows_status_total_estimate_errors_and_overlap() {
 }
 
 #[test]
+fn wide_dir_render_stays_within_a_frame_budget() {
+    let app = many_children_app(50000);
+    let mut term = terminal(120, 40);
+    let begin = std::time::Instant::now();
+    for _ in 0..20 {
+        render_text(&mut term, &app);
+    }
+    let per_frame = begin.elapsed() / 20;
+    assert!(
+        per_frame < std::time::Duration::from_millis(16),
+        "one frame must stay under 16 ms, got {per_frame:?}"
+    );
+}
+
+#[test]
 fn missing_watch_keeps_last_snapshot_number_with_historical_label() {
     let dir = tempfile::tempdir().expect("config dir");
     let fs = MemFs::builder().dir("/w").file("/w/a.txt", 100).build();
