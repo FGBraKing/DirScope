@@ -95,6 +95,44 @@ fn scan_exclude_dir_prunes_and_file_skips() {
 }
 
 #[test]
+fn scan_root_depth_is_zero() {
+    let fs = MemFs::builder()
+        .dir("/w")
+        .dir("/w/a")
+        .file("/w/a/f", 1)
+        .build();
+    let outcome = run(fs, "/w", ScanScope::Full, ScanPolicy::default());
+    assert_eq!(outcome.dirs[0].depth, 0);
+    let child = outcome.dirs.iter().find(|d| d.path == "a").expect("child");
+    assert_eq!(child.depth, 1);
+}
+
+#[test]
+fn scan_exclude_matches_nested_entries() {
+    let fs = MemFs::builder()
+        .dir("/w")
+        .dir("/w/a")
+        .dir("/w/a/node_modules")
+        .file("/w/a/node_modules/lib.js", 500)
+        .file("/w/a/deep.pyc", 30)
+        .file("/w/keep.txt", 40)
+        .build();
+    let policy = ScanPolicy {
+        exclude: build_exclude(&["node_modules".to_owned(), "*.pyc".to_owned()], true)
+            .expect("valid patterns"),
+        ..ScanPolicy::default()
+    };
+    let outcome = run(fs, "/w", ScanScope::Full, policy);
+    assert!(
+        !outcome.dirs.iter().any(|d| d.path.contains("node_modules")),
+        "nested node_modules must be pruned"
+    );
+    assert_eq!(outcome.dirs[0].own.direct_files, 1, "keep.txt only");
+    let excluded: u64 = outcome.dirs.iter().map(|d| d.own.excluded).sum();
+    assert_eq!(excluded, 2);
+}
+
+#[test]
 fn scan_permission_denied_marks_inaccessible() {
     let fs = MemFs::builder().dir("/w").denied("/w/secret").build();
     let outcome = run(fs, "/w", ScanScope::Full, ScanPolicy::default());

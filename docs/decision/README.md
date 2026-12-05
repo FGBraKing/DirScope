@@ -17,6 +17,7 @@
 | [ADR-0009](./0009-filesystem-abstraction.md) | 文件系统抽象层 | 已确认（2026-12-05） | `FsBackend` trait，真实与内存两种实现 |
 | [ADR-0010](./0010-config-layout.md) | 配置文件形态 | 已确认（2026-12-05） | 两个 TOML 文件 |
 | [ADR-0011](./0011-subtree-refresh-storage.md) | 子树刷新的存储语义 | 已确认（2026-12-05） | 原地替换，祖先重算 |
+| [ADR-0012](./0012-exclude-pattern-semantics.md) | 排除规则的匹配语义 | 已确认（2026-12-05） | 任意层级同名条目，`*` 跨分隔符 |
 
 ## 状态流转
 

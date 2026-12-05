@@ -72,7 +72,11 @@ impl ScanEngine {
             }
             ScanScope::Subtree { path } => path.clone(),
         };
-        let root_depth = subtree_prefix.split('/').count() as u32;
+        let root_depth = if subtree_prefix.is_empty() {
+            0
+        } else {
+            subtree_prefix.split('/').count() as u32
+        };
         let root_name = Path::new(&subtree_prefix)
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())

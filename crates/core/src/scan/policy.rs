@@ -55,9 +55,15 @@ impl Default for ScanPolicy {
 pub(crate) fn build_exclude(patterns: &[String], case_sensitive: bool) -> Result<GlobSet, String> {
     let mut builder = GlobSetBuilder::new();
     for pattern in patterns {
-        let glob = GlobBuilder::new(pattern)
+        // 决策（RV-16）：不带斜杠的模式匹配任意层级的同名条目，`*` 可跨越分隔符。
+        let effective = if pattern.contains('/') {
+            pattern.clone()
+        } else {
+            format!("**/{pattern}")
+        };
+        let glob = GlobBuilder::new(&effective)
             .case_insensitive(!case_sensitive)
-            .literal_separator(true)
+            .literal_separator(false)
             .build()
             .map_err(|e| format!("invalid exclude pattern {pattern:?}: {e}"))?;
         builder.add(glob);
