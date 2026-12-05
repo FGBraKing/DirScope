@@ -85,7 +85,8 @@ fn duplicate_add_exits_partial() {
     let first = run(&["add", &path], &config, &data);
     assert_eq!(first.status.code(), Some(0));
     let second = run(&["add", &path], &config, &data);
-    assert_eq!(second.status.code(), Some(3));
+    // 全部路径都失败时按规格返回用法错误；部分成功才是 3。
+    assert_eq!(second.status.code(), Some(2));
 }
 
 #[test]
@@ -160,6 +161,86 @@ fn invalid_config_exits_two() {
     let data = dir.path().join("data");
     let output = run(&["list"], &config, &data);
     assert_eq!(output.status.code(), Some(2));
+}
+
+#[test]
+fn status_contract_and_sort_validation() {
+    let (dir, config, data) = setup();
+    let alpha = dir.path().join("alpha");
+    let beta = dir.path().join("beta");
+    std::fs::create_dir(&alpha).expect("alpha");
+    std::fs::create_dir(&beta).expect("beta");
+    run(
+        &["add", alpha.to_str().unwrap(), beta.to_str().unwrap()],
+        &config,
+        &data,
+    );
+    assert_eq!(
+        run(&["scan", "--all"], &config, &data).status.code(),
+        Some(0)
+    );
+
+    let status = run(&["status", "--json"], &config, &data);
+    assert_eq!(status.status.code(), Some(0));
+    let json: serde_json::Value = serde_json::from_slice(&status.stdout).expect("status json");
+    assert_eq!(json["command"], "status");
+    assert!(json["data"]["aggregate"].is_object());
+    assert!(json["data"]["watches"][0]["delta"].is_object());
+    assert!(json["data"]["watches"][0]["overlap"].is_array());
+
+    let invalid = run(&["list", "--sort", "bogus"], &config, &data);
+    assert_eq!(invalid.status.code(), Some(2));
+
+    let ascending = run(
+        &["list", "--sort", "name", "--ascending", "--json"],
+        &config,
+        &data,
+    );
+    assert_eq!(ascending.status.code(), Some(0));
+    let json: serde_json::Value = serde_json::from_slice(&ascending.stdout).expect("list json");
+    assert_eq!(
+        json["data"]["watches"][0]["path"].as_str(),
+        Some(alpha.to_string_lossy().as_ref())
+    );
+}
+
+#[test]
+fn scan_accepts_unnormalized_path() {
+    let (dir, config, data) = setup();
+    let target = dir.path().join("tree");
+    std::fs::create_dir(&target).expect("tree");
+    assert_eq!(
+        run(&["add", target.to_str().unwrap()], &config, &data)
+            .status
+            .code(),
+        Some(0)
+    );
+
+    let unnormalized = target.join("..").join("tree");
+    let output = run(&["scan", unnormalized.to_str().unwrap()], &config, &data);
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn report_prints_watch_path_and_unscanned_marker() {
+    let (dir, config, data) = setup();
+    let target = dir.path().join("tree");
+    std::fs::create_dir(&target).expect("tree");
+    run(&["add", target.to_str().unwrap()], &config, &data);
+
+    let output = run(&["report"], &config, &data);
+    assert_eq!(output.status.code(), Some(0));
+    let text = stdout(&output);
+    assert!(
+        text.contains(&target.to_string_lossy().into_owned()),
+        "{text}"
+    );
+    assert!(text.contains("not scanned"), "{text}");
 }
 
 #[test]

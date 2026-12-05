@@ -35,7 +35,7 @@ pub use app::AppService;
 pub use coordinator::ScanEvent;
 pub use preferences::{ColorMode, DisplayPreferences};
 // 展示层共用的口径与格式化函数，由内部模块重新导出。
-pub use crate::accounting::overview::SizeBasis;
+pub use crate::accounting::overview::{Delta, DeltaUnavailable, SizeBasis};
 pub use crate::config::format::{
     Units, format_absolute_time, format_duration, format_relative_time, format_size,
 };

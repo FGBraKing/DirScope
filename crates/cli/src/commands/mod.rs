@@ -26,9 +26,9 @@ pub fn dispatch(command: &Command, ctx: &Context) -> i32 {
     match command {
         Command::Add { paths } => add(paths, ctx),
         Command::Remove { path, keep_data } => remove(path, *keep_data, ctx),
-        Command::List { sort, ascending } => list(sort.as_deref(), *ascending, ctx),
+        Command::List { sort, ascending } => list("list", sort.as_deref(), *ascending, ctx),
         Command::Scan { paths, all, .. } => scan(paths, *all, ctx),
-        Command::Status => list(None, false, ctx),
+        Command::Status => list("status", None, false, ctx),
         Command::Report { path, depth } => report(path.as_deref(), *depth, ctx),
     }
 }
@@ -83,7 +83,13 @@ fn add(paths: &[PathBuf], ctx: &Context) -> i32 {
             eprintln!("failed  {}  {}", item.path, item.reason);
         }
     }
-    if partial { exit::PARTIAL } else { exit::OK }
+    if data.added.is_empty() && !data.failed.is_empty() {
+        exit::USAGE
+    } else if partial {
+        exit::PARTIAL
+    } else {
+        exit::OK
+    }
 }
 
 #[derive(Serialize)]
@@ -134,6 +140,17 @@ fn remove(path: &std::path::Path, keep_data: bool, ctx: &Context) -> i32 {
 }
 
 #[derive(Serialize)]
+struct DeltaJson {
+    state: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reason: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    allocated: Option<i128>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    logical: Option<i128>,
+}
+
+#[derive(Serialize)]
 struct WatchRow {
     id: String,
     path: String,
@@ -147,30 +164,46 @@ struct WatchRow {
     total_files: u64,
     total_dirs: u64,
     scanned_at: Option<String>,
+    delta: DeltaJson,
+    overlap: Vec<String>,
     estimated: bool,
     error_count: u32,
 }
 
 #[derive(Serialize)]
-struct ListData {
-    watches: Vec<WatchRow>,
+struct AggregateJson {
+    allocated_size: u64,
+    logical_size: u64,
+    total_files: u64,
+    total_dirs: u64,
+    estimated: bool,
 }
 
-fn list(sort: Option<&str>, ascending: bool, ctx: &Context) -> i32 {
-    let sort_key = match sort.unwrap_or("size") {
-        "name" => SortKey::NameAsc,
-        "files" => SortKey::FilesDesc,
-        _ => SortKey::SizeDesc,
-    };
-    let sort_key = if ascending {
-        match sort_key {
-            SortKey::SizeDesc => SortKey::SizeAsc,
-            SortKey::NameAsc => SortKey::NameDesc,
-            SortKey::FilesDesc => SortKey::FilesAsc,
-            other => other,
+#[derive(Serialize)]
+struct ListData {
+    watches: Vec<WatchRow>,
+    aggregate: Option<AggregateJson>,
+}
+
+fn parse_sort(sort: &str, ascending: bool) -> Result<SortKey, String> {
+    match (sort, ascending) {
+        ("size", false) => Ok(SortKey::SizeDesc),
+        ("size", true) => Ok(SortKey::SizeAsc),
+        ("name", false) => Ok(SortKey::NameAsc),
+        ("name", true) => Ok(SortKey::NameAsc),
+        ("files", false) => Ok(SortKey::FilesDesc),
+        ("files", true) => Ok(SortKey::FilesAsc),
+        _ => Err(format!("invalid sort key: {sort}")),
+    }
+}
+
+fn list(command: &str, sort: Option<&str>, ascending: bool, ctx: &Context) -> i32 {
+    let sort_key = match parse_sort(sort.unwrap_or("size"), ascending) {
+        Ok(key) => key,
+        Err(message) => {
+            emit_error(command, &message, exit::USAGE, ctx.json);
+            return exit::USAGE;
         }
-    } else {
-        sort_key
     };
     let model = ctx.service.overview(sort_key);
     let prefs = ctx.service.display_preferences();
@@ -200,15 +233,46 @@ fn list(sort: Option<&str>, ascending: bool, ctx: &Context) -> i32 {
                 total_files: totals.total_files,
                 total_dirs: totals.total_dirs,
                 scanned_at: view.scanned_at.map(|t| t.to_string()),
+                delta: match view.delta {
+                    Ok(delta) => DeltaJson {
+                        state: "ok",
+                        reason: None,
+                        allocated: Some(delta.allocated),
+                        logical: Some(delta.logical),
+                    },
+                    Err(dirscope_core::service::DeltaUnavailable::NoPrevious) => DeltaJson {
+                        state: "unavailable",
+                        reason: Some("no previous snapshot"),
+                        allocated: None,
+                        logical: None,
+                    },
+                    Err(dirscope_core::service::DeltaUnavailable::ConfigChanged) => DeltaJson {
+                        state: "unavailable",
+                        reason: Some("config changed"),
+                        allocated: None,
+                        logical: None,
+                    },
+                },
+                overlap: view.covered_by.iter().map(|id| id.to_string()).collect(),
                 estimated: view.estimated.estimated,
                 error_count: view.errors_total,
             }
         })
         .collect();
+    let aggregate = model.aggregate.totals.map(|totals| AggregateJson {
+        allocated_size: totals.allocated_size,
+        logical_size: totals.logical_size,
+        total_files: totals.total_files,
+        total_dirs: totals.total_dirs,
+        estimated: model.aggregate.estimated.estimated,
+    });
     if ctx.json {
         output::json::print(&output::json::success(
-            "list",
-            &ListData { watches: rows },
+            command,
+            &ListData {
+                watches: rows,
+                aggregate,
+            },
             Vec::new(),
         ));
     } else {
@@ -224,6 +288,23 @@ fn list(sort: Option<&str>, ascending: bool, ctx: &Context) -> i32 {
             })
             .collect();
         println!("{}", output::text::watch_table(&lines));
+        if let Some(total) = &aggregate {
+            println!(
+                "TOTAL  {}  {}  files: {}  dirs: {}",
+                dirscope_core::service::format_size(
+                    total.allocated_size,
+                    prefs.units,
+                    prefs.precision
+                ),
+                dirscope_core::service::format_size(
+                    total.logical_size,
+                    prefs.units,
+                    prefs.precision
+                ),
+                total.total_files,
+                total.total_dirs
+            );
+        }
     }
     exit::OK
 }
@@ -263,13 +344,15 @@ fn scan(paths: &[PathBuf], all: bool, ctx: &Context) -> i32 {
     let selected: Vec<_> = if all {
         watches
     } else {
+        let normalized: Vec<_> = paths
+            .iter()
+            .map(|path| dirscope_core::service::normalize_for_cli(&path.to_string_lossy()))
+            .collect();
         watches
             .into_iter()
             .filter(|watch| {
-                paths.iter().any(|path| {
-                    watch.path == *path
-                        || watch.canonical_path == *path
-                        || path.to_string_lossy() == watch.path.display().to_string()
+                normalized.iter().any(|path| {
+                    path == &watch.canonical_path || path.as_path() == watch.path.as_path()
                 })
             })
             .collect()
@@ -375,6 +458,7 @@ fn scan(paths: &[PathBuf], all: bool, ctx: &Context) -> i32 {
 #[derive(Serialize)]
 struct ReportWatch {
     path: String,
+    scanned: bool,
     allocated_size: u64,
     logical_size: u64,
     children: Vec<ReportChild>,
@@ -429,6 +513,7 @@ fn report(path: Option<&std::path::Path>, depth: u32, ctx: &Context) -> i32 {
         .iter()
         .map(|watch| ReportWatch {
             path: watch.watch.path.display().to_string(),
+            scanned: watch.snapshot.is_some(),
             allocated_size: watch
                 .snapshot
                 .as_ref()
@@ -462,21 +547,32 @@ fn report(path: Option<&std::path::Path>, depth: u32, ctx: &Context) -> i32 {
             .watches
             .iter()
             .flat_map(|watch| {
-                watch
-                    .children
-                    .iter()
-                    .map(|child| {
-                        (
-                            child.depth,
-                            child.path.clone(),
-                            dirscope_core::service::format_size(
-                                child.allocated_size,
-                                prefs.units,
-                                prefs.precision,
-                            ),
-                        )
-                    })
-                    .collect::<Vec<_>>()
+                let label = if watch.scanned {
+                    watch.path.clone()
+                } else {
+                    format!("{} (not scanned)", watch.path)
+                };
+                let mut lines = vec![(
+                    0,
+                    label,
+                    dirscope_core::service::format_size(
+                        watch.allocated_size,
+                        prefs.units,
+                        prefs.precision,
+                    ),
+                )];
+                lines.extend(watch.children.iter().map(|child| {
+                    (
+                        child.depth + 1,
+                        child.path.clone(),
+                        dirscope_core::service::format_size(
+                            child.allocated_size,
+                            prefs.units,
+                            prefs.precision,
+                        ),
+                    )
+                }));
+                lines
             })
             .collect();
         println!("{}", output::text::report_tree(&lines));
