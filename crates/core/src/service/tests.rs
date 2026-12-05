@@ -10,7 +10,7 @@ use super::app::AppService;
 use super::views::SortKey;
 use super::{AppPaths, FixedClock, ServiceError};
 use crate::config::app_config::AppConfig;
-use crate::domain::{ScanScope, ScanState, Timestamp, WatchId};
+use crate::domain::{ScanFatalError, ScanScope, ScanState, Timestamp, WatchId};
 use crate::fs::mem::MemFs;
 use crate::storage::Store;
 use crate::storage::sqlite::SqliteStore;
@@ -98,6 +98,36 @@ fn service_scan_blocking_commits_snapshot() {
     assert_eq!(overview.watches.len(), 1);
     assert!(overview.watches[0].totals.is_some());
     assert!(overview.aggregate.totals.is_some());
+}
+
+#[test]
+fn service_root_read_failure_keeps_previous_snapshot() {
+    // 第一次读目录成功；第二次（根目录读取）注入权限错误，模拟事后失去读权限。
+    let fs = MemFs::builder()
+        .dir("/w")
+        .file("/w/a.txt", 100)
+        .fail_after(2)
+        .build();
+    let (app, _dir) = service(fs);
+    let id = add(&app, "/w");
+    app.scan_blocking(&id, ScanScope::Full, &mut |_| {})
+        .expect("first scan");
+    let before = app.overview(SortKey::default()).watches[0].totals;
+    assert!(before.is_some());
+
+    let second = app.scan_blocking(&id, ScanScope::Full, &mut |_| {});
+    assert!(
+        matches!(
+            second,
+            Err(ServiceError::Scan(ScanFatalError::RootInaccessible(_)))
+        ),
+        "root read failure must be fatal, got {second:?}"
+    );
+    let after = app.overview(SortKey::default()).watches[0].totals;
+    assert_eq!(
+        after, before,
+        "a failed scan must not overwrite the snapshot"
+    );
 }
 
 #[test]

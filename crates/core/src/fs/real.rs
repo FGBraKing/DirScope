@@ -21,6 +21,8 @@ impl FsBackend for RealFs {
                 format!("not a directory: {}", path.display()),
             ));
         }
+        // 契约要求根目录可读；实际打开一次，避免权限位判断漏掉 ACL 等情况。
+        fs::read_dir(path).map_err(|e| EntryError::from_io(&e))?;
         Ok(DeviceId(meta.dev()))
     }
 

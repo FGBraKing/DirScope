@@ -139,6 +139,10 @@ impl ScanEngine {
                     }
                 }
                 Err(error) => {
+                    if index == 0 {
+                        // 根目录读不到就没有任何数据可交付；返回致命错误，避免覆盖上一份快照。
+                        return Err(ScanFatalError::RootInaccessible(error.message));
+                    }
                     let node = &mut nodes[index as usize];
                     node.flags |= dir_flags::INACCESSIBLE;
                     node.own.errors_here = 1;
