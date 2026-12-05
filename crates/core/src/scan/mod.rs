@@ -13,7 +13,9 @@ pub(crate) mod queue;
 mod tests;
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use crate::accounting::classify::{self, Action};
@@ -299,13 +301,35 @@ impl ScanEngine {
             queue: Mutex::new(vec![0]),
             nodes: Mutex::new(vec![root_node]),
             abort: Mutex::new(None),
+            active: AtomicUsize::new(0),
         };
         let mut states = Vec::new();
 
         std::thread::scope(|scope| {
             let mut workers = Vec::with_capacity(jobs);
-            for _ in 0..jobs {
-                workers.push(scope.spawn(|| self.walk_worker(ctx, &shared)));
+            for worker_index in 0..jobs {
+                // `scope.spawn` 是惰性启动：要等当前线程让出才会真正开始跑，
+                // 而本线程接下来只是短暂睡眠，工作线程会迟迟不启动。
+                // `Builder::spawn_scoped` 立刻启动。
+                match std::thread::Builder::new()
+                    .name(format!("dirscope-scan-{worker_index}"))
+                    .spawn_scoped(scope, || self.walk_worker(ctx, &shared))
+                {
+                    Ok(worker) => workers.push(worker),
+                    Err(error) => {
+                        // 起不了线程：记下原因，已启动的线程看到之后自行退出。
+                        shared
+                            .abort
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .get_or_insert_with(|| {
+                                ScanFatalError::Internal(format!(
+                                    "cannot start scan thread: {error}"
+                                ))
+                            });
+                        break;
+                    }
+                }
             }
             // 进度回调只在本线程发出：按节流间隔取各线程最近登记的目录。
             while !workers.iter().all(|worker| worker.is_finished()) {
@@ -385,7 +409,9 @@ impl ScanEngine {
             {
                 return Ok(());
             }
-            let Some(index) = shared.queue.lock().unwrap_or_else(|e| e.into_inner()).pop() else {
+            // 栈空不等于没事可做：别的线程手里可能还有没登记完的子目录。
+            // 只有栈空且没有线程在处理目录时才算遍历结束。
+            let Some(index) = self.take_dir(ctx, shared) else {
                 return Ok(());
             };
             let (relative, parent_depth) = {
@@ -394,7 +420,14 @@ impl ScanEngine {
                 (node.path.clone(), node.depth)
             };
             let current_path = self.absolute_path(ctx.root, &relative);
-            let visit = self.visit_dir(ctx, index, &relative, &current_path, state, None)?;
+            let visit = match self.visit_dir(ctx, index, &relative, &current_path, state, None) {
+                Ok(visit) => visit,
+                Err(error) => {
+                    // 出错的线程也要交还 `active`，否则等待的线程等不到"全部做完"。
+                    shared.active.fetch_sub(1, Ordering::SeqCst);
+                    return Err(error);
+                }
+            };
 
             {
                 let mut nodes = shared.nodes.lock().unwrap_or_else(|e| e.into_inner());
@@ -413,9 +446,40 @@ impl ScanEngine {
                     }
                 }
             }
+            // 子目录已全部登记，本线程不再持有目录。
+            shared.active.fetch_sub(1, Ordering::SeqCst);
             // 工作线程不调用进度回调，只登记当前目录；回调由发起线程发出。
             *ctx.current.lock().unwrap_or_else(|e| e.into_inner()) =
                 Some(std::sync::Arc::from(current_path));
+        }
+    }
+
+    /// 从共享栈取一个目录；栈暂时为空时等待，确认全部做完才返回 `None`。
+    ///
+    /// 取到目录的线程先把自己计入 `active`，登记完子目录再减回去。
+    /// 所以"栈空且 `active` 为 0"时不会再有新目录入栈。
+    fn take_dir(&self, ctx: &WalkContext<'_>, shared: &SharedWalk) -> Option<u32> {
+        loop {
+            let popped = shared.queue.lock().unwrap_or_else(|e| e.into_inner()).pop();
+            if let Some(index) = popped {
+                shared.active.fetch_add(1, Ordering::SeqCst);
+                return Some(index);
+            }
+            if shared.active.load(Ordering::SeqCst) == 0 {
+                return None;
+            }
+            // 取消或有线程出错时不必再等：错误由当事线程报告。
+            if ctx.cancel.is_set()
+                || shared
+                    .abort
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .is_some()
+            {
+                return None;
+            }
+            // 等待的时长远小于一次目录读取，又不会空转占满核心。
+            std::thread::park_timeout(Duration::from_micros(100));
         }
     }
 
@@ -651,4 +715,6 @@ struct SharedWalk {
     nodes: Mutex<Vec<DirNode>>,
     /// 第一个致命错误；一旦有值，各线程尽快退出。
     abort: Mutex<Option<ScanFatalError>>,
+    /// 正在处理目录的线程数，用来判断遍历是否真的结束。
+    active: AtomicUsize,
 }

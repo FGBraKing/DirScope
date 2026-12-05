@@ -588,8 +588,15 @@ fn probe_phase_timing() {
         .ok()
         .and_then(|value| value.parse().ok())
         .unwrap_or(3);
-    let engine = ScanEngine::new(Arc::new(crate::fs::real::RealFs), ScanPolicy::default());
-    println!("probe_phase_timing tree={tree} runs={runs}");
+    let jobs: usize = std::env::var("PROBE_JOBS")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(1);
+    let mut engine = ScanEngine::new(Arc::new(crate::fs::real::RealFs), ScanPolicy::default());
+    if jobs > 1 {
+        engine = engine.with_jobs(jobs);
+    }
+    println!("probe_phase_timing tree={tree} runs={runs} jobs={jobs}");
     for run in 0..=runs {
         let started = Instant::now();
         let outcome = engine
@@ -833,16 +840,21 @@ fn parallel_cancel_during_scan_returns_cancelled() {
     let token = CancelToken::new();
     let worker_token = token.clone();
 
+    // 用通道而不是 join：工作线程如果卡在"等待其他线程交还目录"上，
+    // join 会永远等下去，测试表现为挂起而不是失败。这里 5 秒内必须拿到结果。
+    let (sender, receiver) = std::sync::mpsc::channel();
     let handle = thread::spawn(move || {
         let engine = ScanEngine::new(Arc::new(fs), ScanPolicy::default()).with_jobs(4);
-        engine.run(
+        let result = engine.run(
             Path::new("/w"),
             ScanScope::Full,
             &worker_token,
             Timestamp::UNIX_EPOCH,
             None,
             &|_| {},
-        )
+        );
+        let _ = sender.send(());
+        result
     });
 
     let deadline = Instant::now() + Duration::from_secs(2);
@@ -855,6 +867,11 @@ fn parallel_cancel_during_scan_returns_cancelled() {
     );
     token.cancel();
     observer.release();
+    assert_eq!(
+        receiver.recv_timeout(Duration::from_secs(5)),
+        Ok(()),
+        "a cancelled parallel scan must return, not wait forever for other threads"
+    );
     let result = handle.join().expect("scan thread");
     assert!(matches!(result, Err(ScanFatalError::Cancelled)));
 }
