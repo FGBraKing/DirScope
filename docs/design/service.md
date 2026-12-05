@@ -3,7 +3,7 @@
 | 项 | 内容 |
 |---|---|
 | 对应需求 | FR-W 系列、FR-O 系列、FR-E 系列、FR-S-07、FR-S-10、FR-S-13、FR-K-03 |
-| 关联决策 | [ADR-0006](../decision/0006-no-async-runtime.md)、[ADR-0008](../decision/0008-scan-engine-structure.md)、[ADR-0011](../decision/0011-subtree-refresh-storage.md)、[ADR-0020](../decision/0020-top-n-files.md) |
+| 关联决策 | [ADR-0006](../decision/0006-no-async-runtime.md)、[ADR-0008](../decision/0008-scan-engine-structure.md)、[ADR-0011](../decision/0011-subtree-refresh-storage.md)、[ADR-0020](../decision/0020-top-n-files.md)、[ADR-0021](../decision/0021-history-snapshots-and-trend.md) |
 | 位置 | `crates/core/src/service/` |
 
 ## 1. 职责与结构
@@ -45,7 +45,7 @@ struct Inner {
 | UC-02 | 添加监控目录 | `add_watch` | `Watch` | 不存在、不是目录、不可读、重复 | FR-W-01、FR-W-06 |
 | UC-03 | 移除监控目录 | `remove_watch` | 无 | 找不到条目 | FR-W-02 |
 | UC-04 | 列出监控目录 | `watches` | `Vec<Watch>` | 无 | FR-W-03 |
-| UC-05 | 监控目录详情 | `watch_details` | `WatchDetails` | 找不到条目 | FR-W-04 |
+| UC-05 | 监控目录详情（含有界历史） | `watch_details` | `WatchDetails`（`history` 新→旧，最多 `history.retain` 份） | 找不到条目 | FR-W-04、FR-D-05、FR-O-09 |
 | UC-06 | 入队扫描 | `enqueue_scan`、`enqueue_all` | 入队的条目 | 找不到条目、已在扫描 | FR-S-10、FR-O-05、FR-O-06、FR-E-07 |
 | UC-07 | 取消扫描 | `cancel`、`cancel_all` | 是否取消成功 | 无 | FR-S-07 |
 | UC-08 | 订阅扫描事件 | `subscribe` | 事件接收端 | 无 | FR-S-08 |
@@ -153,7 +153,7 @@ pub struct CommitSummary {
 1. 取文件锁 `<data_dir>/locks/<watch_id>.lock`，用 `File::try_lock()`。取不到说明另一个进程正在扫描它，直接发 `Finished` 报"已在扫描中"。
 2. 重新计算 `canonical_path` 并写回清单。
 3. 合成 `ScanPolicy`，构造 `ScanEngine`，调用 `run`，进度回调把事件发进通道。
-4. `run` 成功后调用 storage：全量用 `commit_full_scan`，子树用 `apply_subtree_refresh`。
+4. `run` 成功后调用 storage：全量用 `commit_full_scan(watch_id, outcome, config.history.retain)`，子树用 `apply_subtree_refresh`（不产生新快照，不做保留清理）。保留份数只在全量提交时传入，主列表 delta 仍由 `watch_state.current/previous` 决定（ADR-0021）。
 5. 把这次尝试的结果记入 `watch_state`，刷新路径可访问性的缓存。
 6. 发 `Finished`，释放文件锁。
 
@@ -221,7 +221,7 @@ pub struct DirViewModel {
 
 - **总览**：对每个监控目录派生显示状态（design/domain-model.md 第 7 章），取当前快照的合计与扫描时间，计算增减量与重叠关系，再按 `SortKey` 排序。正在扫描的目录保留旧数据并带上进度。
 - **浏览器**：读取当前目录的行与直接子目录的行，计算每个子目录占父目录的比例，按 `SortKey` 排序。直属占用由 accounting 计算。当前目录的 Top-N 用 `top_files(current.scan_id, dir.dir_id, config.top_files.count)` 读取，并放入 `DirViewModel.top_files`。
-- **详情**：`watch_details(id, path)` 把传入 path 记入 `WatchDetails.top_files_path`，并从当前快照读取该目录 Top-N。总览打开详情传 watch 根，也就是空 path；浏览器打开详情传当前 path。
+- **详情**：`watch_details(id, path)` 把传入 path 记入 `WatchDetails.top_files_path`，并从当前快照读取该目录 Top-N；同时调用 `snapshot_history(id, config.history.retain)` 填充 `WatchDetails.history`（新→旧）。总览打开详情传 watch 根，也就是空 path；浏览器打开详情传当前 path。这是一次性读取：界面打开弹层时取数据，扫描事件只刷新总览与浏览器缓存，不会重取详情（ADR-0021）。
 - **Top-N 查询**：`top_files(id, path, limit)` 先从当前快照定位目录，再按 `seq` 顺序读取最多 `limit` 条；没有快照或路径不在快照里时返回 `ServiceError`。
 - **估算标记的传播**：当前快照做过局部刷新时，带 `TOTALS_PARTIAL` 的行标记为估算；平台不提供分配大小时，所有分配大小都标记为估算。
 - **不在清单里的路径**：浏览器只能进入当前快照里存在的路径。路径在快照里不存在时返回"路径不在快照里"，界面退到最近仍然存在的祖先。
@@ -230,7 +230,7 @@ pub struct DirViewModel {
 
 | 类型 | 内容 |
 |---|---|
-| `WatchDetails` | 监控条目、生效的覆盖配置、显示状态、当前与上一份快照的元数据，以及 `top_files_path` 与该目录的 `top_files` |
+| `WatchDetails` | 监控条目、生效的覆盖配置、显示状态、当前与上一份快照的元数据、有界历史 `history`（新→旧），以及 `top_files_path` 与该目录的 `top_files` |
 | `ErrorPage` | 一页错误明细、错误总数、按类型的计数 |
 | `Report` | 生成时间，以及每个监控目录的合计与按深度截断的目录列表；CLI 按需补上各目录的 Top-N |
 

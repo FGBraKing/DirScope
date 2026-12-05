@@ -3,8 +3,13 @@
 mod snapshot_support;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use dirscope_core::domain::{ProgressSnapshot, ScanScope, Timestamp, WatchId};
-use dirscope_core::service::{AppService, ColorMode, ScanEvent, SortKey, format_absolute_time};
+use dirscope_core::domain::{
+    DirTotals, DisplayStatus, ProgressSnapshot, ScanScope, ScanState, SnapshotMeta, Timestamp,
+    Watch, WatchId, WatchOverrides, WatchStatus,
+};
+use dirscope_core::service::{
+    AppService, ColorMode, ScanEvent, SizeBasis, SortKey, WatchDetails, format_absolute_time,
+};
 use dirscope_core::test_util::{MemFs, service_with_memfs};
 use dirscope_tui::app::{App, Overlay as UiOverlay, Screen};
 use dirscope_tui::event::UiEvent;
@@ -49,6 +54,56 @@ fn render_text(term: &mut Terminal<TestBackend>, app: &App) -> String {
 
 fn key(code: KeyCode) -> UiEvent {
     UiEvent::Key(KeyEvent::new(code, KeyModifiers::empty()))
+}
+
+/// Builds details with snapshots in the same newest-first order as `Store::snapshot_history`.
+fn details_with_history(entries: &[(u64, u64, &str)]) -> WatchDetails {
+    let id = WatchId::new();
+    let history: Vec<SnapshotMeta> = entries
+        .iter()
+        .enumerate()
+        .map(|(index, (allocated, logical, digest))| SnapshotMeta {
+            scan_id: (entries.len() - index) as i64,
+            watch_id: id.clone(),
+            status: ScanState::Complete,
+            started_at: Timestamp::UNIX_EPOCH,
+            finished_at: Timestamp::UNIX_EPOCH,
+            totals: DirTotals {
+                logical_size: *logical,
+                allocated_size: *allocated,
+                total_files: 1,
+                total_dirs: 1,
+                ..DirTotals::default()
+            },
+            vanished: 0,
+            hardlink_skipped: 0,
+            hardlink_skipped_bytes: 0,
+            errors_total: 0,
+            config_digest: (*digest).to_owned(),
+            partial_refresh_count: 0,
+            last_partial_at: None,
+        })
+        .collect();
+    let current = history.first().cloned();
+    WatchDetails {
+        watch: Watch {
+            id,
+            path: PathBuf::from("/w"),
+            canonical_path: PathBuf::from("/w"),
+            overrides: WatchOverrides::default(),
+            added_at: Timestamp::UNIX_EPOCH,
+        },
+        status: WatchStatus {
+            display: DisplayStatus::Complete,
+            last_attempt: None,
+            data_from: current.clone(),
+        },
+        current,
+        previous: history.get(1).cloned(),
+        history,
+        top_files_path: String::new(),
+        top_files: Vec::new(),
+    }
 }
 
 #[test]
@@ -192,6 +247,87 @@ fn details_overlay_snapshot() {
     assert!(text.contains("b.txt"), "{text}");
     assert!(text.contains("a.txt"), "{text}");
     snapshot_support::assert_snapshot("details_overlay", &term);
+}
+
+#[test]
+fn details_overlay_shows_sparkline_and_size_basis_change() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let mut app = app(service(dir.path()), (100, 24));
+    app.overlay = Some(UiOverlay::Details(Box::new(details_with_history(&[
+        (400, 160, "d"),
+        (300, 130, "d"),
+        (200, 200, "d"),
+        (100, 100, "d"),
+    ]))));
+    let mut term = terminal(100, 24);
+    let text = render_text(&mut term, &app);
+    assert!(text.contains("trend: ▁▃▅█"), "{text}");
+    assert!(text.contains("change: +300 B"), "{text}");
+
+    app.preferences.size_basis = SizeBasis::Logical;
+    let text = render_text(&mut term, &app);
+    assert!(text.contains("trend: ▁█▃▅"), "{text}");
+    assert!(text.contains("change: +60 B"), "{text}");
+}
+
+#[test]
+fn details_overlay_trend_placeholders_for_short_or_incomparable_history() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let mut app = app(service(dir.path()), (100, 24));
+    let mut term = terminal(100, 24);
+
+    for empty in [&[][..], &[(100, 100, "d")][..]] {
+        app.overlay = Some(UiOverlay::Details(Box::new(details_with_history(empty))));
+        let text = render_text(&mut term, &app);
+        assert!(text.contains("trend: -"), "{text}");
+        assert!(text.contains("change: new"), "{text}");
+    }
+
+    app.overlay = Some(UiOverlay::Details(Box::new(details_with_history(&[
+        (200, 200, "b"),
+        (100, 100, "a"),
+    ]))));
+    let text = render_text(&mut term, &app);
+    assert!(text.contains("trend: ▁█"), "{text}");
+    assert!(text.contains("change: -"), "{text}");
+    assert!(!text.contains("change: +100 B"), "{text}");
+}
+
+#[test]
+fn details_overlay_keeps_the_snapshot_taken_when_it_opened() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let fs = MemFs::builder().dir("/w").file("/w/a.txt", 10).build();
+    let svc = service_with_fs(dir.path(), fs, "");
+    let watch = svc.add_watch("/w").expect("add watch");
+    svc.scan_blocking(&watch.id, ScanScope::Full, &mut |_| {})
+        .expect("first scan");
+    let mut app = app(svc, (100, 24));
+    app.overview_list.move_to(0, 1, 10);
+    app.handle(key(KeyCode::Char('i')));
+    let opened = match &app.overlay {
+        Some(UiOverlay::Details(details)) => details.current.as_ref().map(|meta| meta.scan_id),
+        _ => panic!("expected details overlay"),
+    };
+
+    app.service
+        .scan_blocking(&watch.id, ScanScope::Full, &mut |_| {})
+        .expect("second scan");
+    app.handle(UiEvent::Scan(ScanEvent::Progress {
+        watch_id: watch.id.clone(),
+        progress: ProgressSnapshot {
+            entries: 1,
+            bytes: 10,
+            errors: 0,
+            started_at: app.service.now_for_ui(),
+            current_path: PathBuf::from("/w"),
+            estimate: None,
+        },
+    }));
+    let still_open = match &app.overlay {
+        Some(UiOverlay::Details(details)) => details.current.as_ref().map(|meta| meta.scan_id),
+        _ => panic!("details overlay was replaced"),
+    };
+    assert_eq!(opened, still_open, "details are read once when opened");
 }
 
 #[test]

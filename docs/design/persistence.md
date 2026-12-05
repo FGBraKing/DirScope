@@ -4,7 +4,7 @@
 |---|---|
 | 对应需求 | FR-D-01 至 FR-D-08、FR-O-09、FR-E-07、NFR-R 系列、NFR-D 系列 |
 | 关联规格 | spec.md 第 6 章 |
-| 关联决策 | [ADR-0003](../decision/0003-history-snapshot-scope.md)、[ADR-0007](../decision/0007-persistence-engine.md)、[ADR-0011](../decision/0011-subtree-refresh-storage.md)、[ADR-0020](../decision/0020-top-n-files.md) |
+| 关联决策 | [ADR-0003](../decision/0003-history-snapshot-scope.md)、[ADR-0007](../decision/0007-persistence-engine.md)、[ADR-0011](../decision/0011-subtree-refresh-storage.md)、[ADR-0020](../decision/0020-top-n-files.md)、[ADR-0021](../decision/0021-history-snapshots-and-trend.md) |
 | 位置 | `crates/core/src/storage/` |
 
 ## 1. 文件布局
@@ -126,7 +126,7 @@ CREATE TABLE watch_state (
 ```rust
 pub trait Store: Send + Sync {
     // 写入
-    fn commit_full_scan(&self, watch_id: &WatchId, outcome: &ScanOutcome)
+    fn commit_full_scan(&self, watch_id: &WatchId, outcome: &ScanOutcome, retain: u32)
         -> Result<SnapshotMeta, StorageError>;
     fn apply_subtree_refresh(&self, watch_id: &WatchId, outcome: &ScanOutcome)
         -> Result<SnapshotMeta, StorageError>;
@@ -140,6 +140,9 @@ pub trait Store: Send + Sync {
     /// 返回（当前快照，上一份快照）。
     fn snapshots(&self, watch_id: &WatchId)
         -> Result<Option<(SnapshotMeta, Option<SnapshotMeta>)>, StorageError>;
+    /// 返回最多 limit 份快照，新→旧（ADR-0021）。
+    fn snapshot_history(&self, watch_id: &WatchId, limit: u32)
+        -> Result<Vec<SnapshotMeta>, StorageError>;
     fn watch_status(&self, watch_id: &WatchId) -> Result<WatchStatusRecord, StorageError>;
     fn dir(&self, scan_id: i64, path: &str) -> Result<Option<DirRecord>, StorageError>;
     fn children(&self, scan_id: i64, parent_id: u64) -> Result<Vec<DirRecord>, StorageError>;
@@ -165,21 +168,25 @@ pub trait Store: Send + Sync {
 
 ```
 BEGIN IMMEDIATE
-  new_id = INSERT INTO scans (...) VALUES (...)          status 取自 outcome
-  批量 INSERT INTO dir_stats                             预处理语句，每批 512 行
-  批量 INSERT INTO top_files                             每目录最多 N 行，seq 为候选顺序
-  批量 INSERT INTO scan_errors                           最多 1000 条
   state = SELECT current_scan_id, previous_scan_id FROM watch_state WHERE watch_id
+  ids = SELECT scan_id FROM scans WHERE watch_id ORDER BY scan_id DESC
+  对 ids 末尾超出 retain 的旧 id：
+      UPDATE watch_state 解除 current/previous 对它的引用
+      DELETE FROM scans WHERE scan_id = 旧 id                  级联删除明细
+  new_id = INSERT INTO scans (...) VALUES (...)                  status 取自 outcome
+  批量 INSERT INTO dir_stats                                     预处理语句，每批 512 行
+  批量 INSERT INTO top_files                                     每目录最多 N 行，seq 为候选顺序
+  批量 INSERT INTO scan_errors                                   最多 1000 条
   INSERT OR UPDATE watch_state
       SET previous_scan_id = state.current_scan_id
           current_scan_id  = new_id
           last_attempt_*  = 本次结果
-  DELETE FROM scans WHERE scan_id = state.previous_scan_id   级联删除明细
 COMMIT
 ```
 
 - 任何一步失败都回滚，旧快照不受影响。
 - 首次扫描时 `current_scan_id` 为空，`previous_scan_id` 保持为空。
+- `state.current_scan_id` 在清理前读取；即使触发清理，它也不会被删除（`retain >= 2`），因此仍可作为新的 `previous`。
 - 事务在扫描线程上执行，不在界面线程上（design/service.md）。
 
 ### 4.2 子树刷新
@@ -233,7 +240,9 @@ COMMIT
 
 ## 5. 保留策略
 
-每个监控目录最多两份：当前快照与上一份快照。清理发生在提交新快照的同一个事务里，且**先解除 `watch_state.previous_scan_id` 引用并删除最旧快照，再插入新快照**：反过来做会让释放的页来不及复用，库文件涨到三份快照的页数。将来扩展到更多份时，只需要改 `commit_full_scan` 里的清理逻辑。
+每个监控目录最多 `history.retain` 份（默认 5、允许 2..=20；ADR-0021）。清理发生在提交新快照的同一个事务里，且**先解除 `watch_state.current/previous_scan_id` 对旧快照的引用并删除最旧快照，再插入新快照**：反过来做会让释放的页来不及复用，库文件涨到 `retain+1` 份的页数。删除数量是 `已有份数 + 1 - retain`（下限 0）；`retain >= 2` 保证刚提交的快照和成为新 `previous` 的旧 `current` 不会被删。`watch_state` 的两列仍只描述主列表 delta，与保留份数无关。
+
+`snapshot_history(watch_id, limit)` 按 `scan_id` 倒序返回元数据，先查 `scans` 的 id 列表再逐条复用 `load_scan_meta`；`scans(watch_id, scan_id DESC)` 索引已追加到 v2 的 `SCHEMA_SQL` 与 `MIGRATIONS[0]`，不新增 schema 版本。
 
 ## 6. 模块划分
 
@@ -244,7 +253,7 @@ COMMIT
 | `sqlite/schema.rs` | 建表语句 |
 | `sqlite/migrate.rs` | 版本管理与迁移 |
 | `sqlite/queries.rs` | 写操作的 SQL：提交、子树刷新、祖先重算 |
-| `sqlite/queries_read.rs` | 读操作的 SQL：快照、状态、目录行、Top-N 候选、错误明细、按类别统计整份快照的错误数 |
+| `sqlite/queries_read.rs` | 读操作的 SQL：当前/上一份快照、历史快照列表、状态、目录行、Top-N 候选、错误明细、按类别统计整份快照的错误数 |
 | `sqlite/queries_maintenance.rs` | 维护操作的 SQL：尝试记录、删除、对账、重置 |
 
 ## 7. 迁移
@@ -288,7 +297,7 @@ COMMIT
 
 ## 11. 体积估算
 
-`dir_stats` 每行约 200 字节（含路径与两个索引）【经验值】。10 万个目录一份快照约 20 MB，两份约 40 MB，在 NFR-D-01 的预算内。`top_files` 每目录最多 N 行，默认 N 为 10，上限 100；体积按目录数乘以 N 线性增长，不随文件总数增长。
+`dir_stats` 每行约 200 字节（含路径与两个索引）【经验值】。10 万个目录一份快照约 20 MB，两份约 40 MB，在 NFR-D-01 的预算内；按 ADR-0021 保留 5 份时约 100 MB，20 份时约 400 MB，超出 NFR-D-01 的单份口径，是配置上限的已知代价。`top_files` 每目录最多 N 行，默认 N 为 10，上限 100；体积按目录数乘以保留份数再乘以 N 增长，不随文件总数增长。
 
 如果实测超出预算，备选方案是把重复出现的名称（`src`、`node_modules` 这类）归一化成整数 ID，放进单独的名称表。
 

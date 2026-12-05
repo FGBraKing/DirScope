@@ -57,11 +57,12 @@ pub enum StorageError {
 
 /// Persistence layer contract.
 pub trait Store: Send + Sync {
-    /// Commit a full scan and switch the current and previous snapshots in one transaction.
+    /// Commit a full scan, switch the current and previous snapshots, and keep at most `retain` snapshots in one transaction.
     fn commit_full_scan(
         &self,
         watch_id: &WatchId,
         outcome: &ScanOutcome,
+        retain: u32,
     ) -> Result<SnapshotMeta, StorageError>;
 
     /// Replace a subtree and recompute totals along the ancestor chain in one transaction.
@@ -94,6 +95,13 @@ pub trait Store: Send + Sync {
         &self,
         watch_id: &WatchId,
     ) -> Result<Option<(SnapshotMeta, Option<SnapshotMeta>)>, StorageError>;
+
+    /// Read at most `limit` snapshots for a watch, newest first (ADR-0021).
+    fn snapshot_history(
+        &self,
+        watch_id: &WatchId,
+        limit: u32,
+    ) -> Result<Vec<SnapshotMeta>, StorageError>;
 
     /// Read the status record for a watched directory.
     fn watch_status(&self, watch_id: &WatchId) -> Result<WatchStatusRecord, StorageError>;

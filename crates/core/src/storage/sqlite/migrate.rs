@@ -8,6 +8,8 @@ use crate::storage::StorageError;
 /// Each migration script upgrades the database from the version corresponding to its index to the next version.
 /// v1 is created by [`SCHEMA_SQL`], so slots here start from the second version.
 const MIGRATIONS: &[&str] = &[r#"
+CREATE INDEX IF NOT EXISTS scans_watch_id_scan_id ON scans (watch_id, scan_id DESC);
+
 CREATE TABLE IF NOT EXISTS top_files (
   scan_id        INTEGER NOT NULL REFERENCES scans(scan_id) ON DELETE CASCADE,
   dir_id         INTEGER NOT NULL,

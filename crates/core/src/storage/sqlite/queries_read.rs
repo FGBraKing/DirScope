@@ -126,6 +126,27 @@ pub(crate) fn snapshots(
     Ok(Some((current_meta, previous_meta)))
 }
 
+/// Snapshots of one watch, newest first (ADR-0021).
+pub(crate) fn snapshot_history(
+    connection: &Connection,
+    watch_id: &WatchId,
+    limit: u32,
+) -> Result<Vec<SnapshotMeta>, StorageError> {
+    if limit == 0 {
+        return Ok(Vec::new());
+    }
+    let ids: Vec<i64> = {
+        let mut statement = connection.prepare(
+            "SELECT scan_id FROM scans WHERE watch_id = ?1 ORDER BY scan_id DESC LIMIT ?2",
+        )?;
+        let rows = statement.query_map(params![watch_id.as_str(), limit], |row| row.get(0))?;
+        rows.collect::<Result<Vec<_>, _>>()?
+    };
+    ids.into_iter()
+        .map(|id| load_scan_meta(connection, id))
+        .collect()
+}
+
 pub(crate) fn watch_status(
     connection: &Connection,
     watch_id: &WatchId,

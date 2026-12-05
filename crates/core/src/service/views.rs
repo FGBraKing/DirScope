@@ -102,6 +102,8 @@ pub struct WatchDetails {
     pub current: Option<SnapshotMeta>,
     /// Previous snapshot.
     pub previous: Option<SnapshotMeta>,
+    /// Retained snapshots, newest first, for the details trend (ADR-0021).
+    pub history: Vec<SnapshotMeta>,
     /// Directory whose Top-N files are listed.
     pub top_files_path: String,
     /// Largest direct files in `top_files_path`.

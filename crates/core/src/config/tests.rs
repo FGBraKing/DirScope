@@ -184,7 +184,7 @@ fn app_config_defaults_match_spec() {
         Some(std::time::Duration::from_secs(300))
     );
     assert!(config.history.enabled);
-    assert_eq!(config.history.retain, 2);
+    assert_eq!(config.history.retain, 5);
     assert_eq!(config.display.size_basis, "allocated");
     assert_eq!(config.display.units, "binary");
     assert_eq!(config.display.precision, 1);
@@ -265,10 +265,49 @@ fn app_config_jobs_one_does_not_warn() {
 
 #[test]
 fn app_config_warns_on_non_mvp_values() {
-    let text = "[refresh]\non_startup = true\n[history]\nretain = 5\n";
+    let text = "[refresh]\non_startup = true\n[history]\nenabled = false\n";
     let (_, warnings) = load_config(text, std::path::Path::new("config.toml")).expect("load");
     assert!(warnings.iter().any(|w| w.key == "refresh.on_startup"));
-    assert!(warnings.iter().any(|w| w.key == "history.retain"));
+    assert!(warnings.iter().any(|w| w.key == "history.enabled"));
+}
+
+#[test]
+fn app_config_accepts_valid_history_retain() {
+    for retain in [2, 5, 20] {
+        let text = format!("[history]\nretain = {retain}\n");
+        let (config, warnings) =
+            load_config(&text, std::path::Path::new("config.toml")).expect("valid retain");
+        assert_eq!(config.history.retain, retain);
+        assert!(warnings.is_empty(), "retain={retain}: {warnings:?}");
+    }
+}
+
+#[test]
+fn app_config_rejects_history_retain_outside_range() {
+    for retain in [1, 21] {
+        let text = format!("[history]\nretain = {retain}\n");
+        let err = load_config(&text, std::path::Path::new("config.toml")).expect_err("invalid");
+        assert!(
+            matches!(err, ConfigError::InvalidValue { ref key, .. } if key == "history.retain")
+        );
+    }
+}
+
+#[test]
+fn app_config_warns_and_ignores_disabled_history() {
+    let (config, warnings) = load_config(
+        "[history]\nenabled = false\n",
+        std::path::Path::new("config.toml"),
+    )
+    .expect("load");
+    // "Ignored" means no code path disables retention; the parsed value is kept but only a warning is emitted.
+    assert!(!config.history.enabled);
+    assert_eq!(config.history.retain, 5);
+    let warning = warnings
+        .iter()
+        .find(|w| w.key == "history.enabled")
+        .expect("warning");
+    assert!(warning.message.contains("ignored"));
 }
 
 #[test]

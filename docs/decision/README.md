@@ -8,7 +8,7 @@
 |---|---|---|---|
 | [ADR-0001](./0001-tech-stack.md) | 技术栈选型 | 已确认 | Rust + Ratatui |
 | [ADR-0002](./0002-target-platforms.md) | MVP 目标平台 | 已确认 | macOS 与 Linux |
-| [ADR-0003](./0003-history-snapshot-scope.md) | 历史快照的范围 | 已确认 | 只保留上一份 |
+| [ADR-0003](./0003-history-snapshot-scope.md) | 历史快照的范围 | 已确认（P1 部分由 ADR-0021 取代） | MVP 只保留上一份 |
 | [ADR-0004](./0004-requirement-rulings.md) | 需求裁决汇总 | 已确认 | G、A、D 三类共 36 条 |
 | [ADR-0005](./0005-crate-layout.md) | crate 结构 | 已确认（2026-12-05） | core、tui、cli 三个 crate |
 | [ADR-0006](./0006-no-async-runtime.md) | 不引入异步运行时 | 已确认（2026-12-05） | 线程加通道 |
@@ -26,6 +26,7 @@
 | [ADR-0018](./0018-breadcrumb-navigation.md) | 面包屑路径导航 | 已确认（2026-12-06） | `b` 进入选择，`h/l` 切层，Enter 跳转；不新增布局行 |
 | [ADR-0019](./0019-protected-path-hint.md) | 受保护路径的授权提示 | 已确认（2026-12-06） | 四处常见 macOS 路径，TUI 与 CLI 都提示；不改错误分类与 schema |
 | [ADR-0020](./0020-top-n-files.md) | Top-N 大文件 | 已确认（2026-12-06） | 每目录有界 Top-N，schema v2 单独存表，Top-N 去重独立于计量合计 |
+| [ADR-0021](./0021-history-snapshots-and-trend.md) | 历史快照与趋势 | 已确认（2026-12-06） | `retain` 生效，默认 5、允许 2..=20；详情弹层显示文本趋势与首尾差值 |
 
 ## 状态流转
 

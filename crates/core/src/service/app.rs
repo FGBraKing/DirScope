@@ -198,6 +198,11 @@ impl AppService {
             .clone();
         drop(watches);
         let (current, previous) = self.inner.store.snapshots(id)?.unzip();
+        // Details are a point-in-time read: the UI fetches once when the overlay opens and does not refresh it during a scan.
+        let history = self
+            .inner
+            .store
+            .snapshot_history(id, self.inner.config.history.retain)?;
         let status = self.derive_status(&watch)?;
         let top_files = if current.is_some() {
             self.top_files(id, path, self.inner.config.top_files.count)?
@@ -209,6 +214,7 @@ impl AppService {
             status,
             current,
             previous: previous.flatten(),
+            history,
             top_files_path: path.to_owned(),
             top_files,
         })

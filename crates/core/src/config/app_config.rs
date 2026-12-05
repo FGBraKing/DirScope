@@ -74,13 +74,18 @@ pub struct RefreshConfig {
     pub schedule: String,
 }
 
+/// Lower bound of `history.retain` (ADR-0021).
+pub const MIN_HISTORY_RETAIN: u32 = 2;
+/// Upper bound of `history.retain` (ADR-0021).
+pub const MAX_HISTORY_RETAIN: u32 = 20;
+
 /// History configuration.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(default)]
 pub struct HistoryConfig {
-    /// The MVP fixes this to true.
+    /// History is always enabled; only `true` is accepted.
     pub enabled: bool,
-    /// The MVP fixes this to 2.
+    /// Number of snapshots kept per watch, including the current one (ADR-0021).
     pub retain: u32,
 }
 
@@ -151,7 +156,7 @@ impl Default for HistoryConfig {
     fn default() -> Self {
         Self {
             enabled: true,
-            retain: 2,
+            retain: 5,
         }
     }
 }
@@ -280,13 +285,13 @@ pub fn validate(config: &AppConfig) -> Result<Vec<ConfigWarning>, ConfigError> {
     if !config.history.enabled {
         warnings.push(ConfigWarning {
             key: "history.enabled".to_owned(),
-            message: "MVP always keeps the previous snapshot; value ignored".to_owned(),
+            message: "history is always enabled; value ignored".to_owned(),
         });
     }
-    if config.history.retain != 2 {
-        warnings.push(ConfigWarning {
+    if !(MIN_HISTORY_RETAIN..=MAX_HISTORY_RETAIN).contains(&config.history.retain) {
+        return Err(ConfigError::InvalidValue {
             key: "history.retain".to_owned(),
-            message: "MVP always retains 2 snapshots; value ignored".to_owned(),
+            message: format!("must be between {MIN_HISTORY_RETAIN} and {MAX_HISTORY_RETAIN}"),
         });
     }
     for (key, valid) in [

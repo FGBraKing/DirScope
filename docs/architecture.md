@@ -252,7 +252,7 @@ validate root ──▶ traverse (bounded workers) ──▶ aggregate (bottom-u
 | `logs/` | 运行日志 |
 | `locks/` | 每个监控目录一个扫描锁文件 |
 
-快照的保留：每个监控目录最多两份，当前快照与上一份快照（[ADR-0003](./decision/0003-history-snapshot-scope.md)）。
+快照的保留：每个监控目录按 `history.retain` 最多保留 5 份（默认，允许 2..=20）；`watch_state.current/previous` 仍只记录当前与上一份供主列表 delta 使用（[ADR-0021](./decision/0021-history-snapshots-and-trend.md)，细化 [ADR-0003](./decision/0003-history-snapshot-scope.md) 的 P1 部分）。
 
 ## 10. 并发模型
 
@@ -320,7 +320,7 @@ CLI 没有前三种线程，扫描在调用线程上同步执行。
 
 | 未来特性 | 现在留好的接入点 | 到时不用改的 |
 |---|---|---|
-| 完整历史 | `scans` 表按监控目录关联多份快照；保留策略集中在一个函数 | 表结构、读路径 |
+| 历史趋势 | 已实现（ADR-0021）：`scans` 表按监控目录关联有界份数，保留策略集中在一个函数；详情弹层显示文本趋势 | 表结构、主列表 delta 口径 |
 | 定时刷新 | 扫描协调器的入队接口 `enqueue_scan` | 扫描引擎、存储 |
 | Top-N 大文件 | 已实现（ADR-0020）：每目录有界候选、`top_files` 表与服务查询 | 计量合计口径 |
 | 跟随符号链接 | `ScanPolicy` 已有开关位；实现时在 fs 层加环检测 | 计量逻辑 |
@@ -343,6 +343,7 @@ CLI 没有前三种线程，扫描在调用线程上同步执行。
 | [ADR-0010](./decision/0010-config-layout.md) | 配置：两个 TOML 文件 | 已确认 |
 | [ADR-0011](./decision/0011-subtree-refresh-storage.md) | 子树刷新：原地替换，祖先重算 | 已确认 |
 | [ADR-0020](./decision/0020-top-n-files.md) | Top-N 大文件：每目录有界候选，schema v2 | 已确认（2026-12-06） |
+| [ADR-0021](./decision/0021-history-snapshots-and-trend.md) | 历史快照与趋势：有界保留与详情弹层文本趋势 | 已确认（2026-12-06） |
 
 ## 16. 详细设计索引
 

@@ -4,7 +4,7 @@
 |---|---|
 | 对应需求 | FR-C-01 至 FR-C-10、FR-W-05 至 FR-W-08 |
 | 关联规格 | spec.md 第 5 章（键位、默认值与示例是这里的硬性输入） |
-| 关联决策 | [ADR-0004](../decision/0004-requirement-rulings.md) 中的 G-05、G-09、G-12、D-07、D-10；[ADR-0010](../decision/0010-config-layout.md)；[ADR-0020](../decision/0020-top-n-files.md) |
+| 关联决策 | [ADR-0004](../decision/0004-requirement-rulings.md) 中的 G-05、G-09、G-12、D-07、D-10；[ADR-0010](../decision/0010-config-layout.md)；[ADR-0020](../decision/0020-top-n-files.md)、[ADR-0021](../decision/0021-history-snapshots-and-trend.md) |
 | 位置 | `crates/core/src/config/` |
 
 ## 1. 模块划分
@@ -62,6 +62,7 @@ pub struct ScanConfig {
 }
 pub struct ExcludeConfig { pub patterns: Vec<String> }
 pub struct RefreshConfig { pub on_startup: bool, pub schedule: String }
+/// enabled 只接受 true；retain 默认 5、允许 2..=20（ADR-0021）。
 pub struct HistoryConfig { pub enabled: bool, pub retain: u32 }
 /// 每目录保留的 Top-N 数，默认 10，允许 1 到 100。
 pub struct TopFilesConfig { pub count: usize }
@@ -88,7 +89,8 @@ pub struct StorageConfig { pub data_dir: Option<PathBuf> }
 | `exclude.patterns` | 每一项是合法的 glob | 错误，报出是哪一项 |
 | `refresh.schedule` | `never` 或正时间段（`s`/`m`/`h`/`d`，见 ADR-0017） | 错误：非法或零值 |
 | `top_files.count` | `1..=100` 的整数（ADR-0020） | 错误，指出完整键路径 |
-| `history.enabled`、`history.retain` | MVP 固定为 `true` 与 `2` | 警告：其余取值被忽略 |
+| `history.enabled` | 只接受 `true`（ADR-0021） | 警告：`false` 等其他值被忽略，历史始终生效 |
+| `history.retain` | `2..=20` 的整数，默认 `5`（ADR-0021） | 错误，指出 `history.retain`；生效于全量提交的保留清理 |
 | `display.size_basis` | `allocated` 或 `logical` | 错误 |
 | `display.units` | `binary` 或 `decimal` | 错误 |
 | `display.precision` | 0 到 3 | 错误 |
@@ -162,7 +164,7 @@ pub struct WatchFile {
 - `scan.jobs` 与 `top_files.count` 不进入摘要：前者不改变结果，后者只改变每目录保留的候选条数，不改变合计口径（ADR-0020）。
 - 取 FNV-1a 64 位哈希，格式化成 16 位十六进制，作为 `config_digest`。
 - 不用标准库的哈希器，因为它的输出不保证跨 Rust 版本稳定。
-- 用途：两份快照的摘要不同时不显示增减量（design/accounting.md）。
+- 用途：比较的两份快照摘要不同时不显示增减量（design/accounting.md）；详情弹层趋势的首尾摘要不同时差值显示 `-`（ADR-0021）。`history.retain` 不进入摘要。
 
 ## 8. 路径输入的规范化与校验（input_path.rs）
 

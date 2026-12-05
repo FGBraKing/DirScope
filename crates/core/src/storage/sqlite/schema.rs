@@ -30,6 +30,8 @@ CREATE TABLE IF NOT EXISTS scans (
   last_partial_at        TEXT
 );
 
+CREATE INDEX IF NOT EXISTS scans_watch_id_scan_id ON scans (watch_id, scan_id DESC);
+
 CREATE TABLE IF NOT EXISTS dir_stats (
   scan_id            INTEGER NOT NULL REFERENCES scans(scan_id) ON DELETE CASCADE,
   dir_id             INTEGER NOT NULL,

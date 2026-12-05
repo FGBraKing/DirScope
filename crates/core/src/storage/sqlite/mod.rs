@@ -92,9 +92,10 @@ impl Store for SqliteStore {
         &self,
         watch_id: &WatchId,
         outcome: &ScanOutcome,
+        retain: u32,
     ) -> Result<SnapshotMeta, StorageError> {
         let mut write = self.write.lock().unwrap_or_else(|e| e.into_inner());
-        queries::commit_full_scan(&mut write, watch_id, outcome)
+        queries::commit_full_scan(&mut write, watch_id, outcome, retain)
     }
 
     fn apply_subtree_refresh(
@@ -143,6 +144,15 @@ impl Store for SqliteStore {
     fn watch_status(&self, watch_id: &WatchId) -> Result<WatchStatusRecord, StorageError> {
         let read = self.read.lock().unwrap_or_else(|e| e.into_inner());
         queries_read::watch_status(&read, watch_id)
+    }
+
+    fn snapshot_history(
+        &self,
+        watch_id: &WatchId,
+        limit: u32,
+    ) -> Result<Vec<SnapshotMeta>, StorageError> {
+        let read = self.read.lock().unwrap_or_else(|e| e.into_inner());
+        queries_read::snapshot_history(&read, watch_id, limit)
     }
 
     fn dir(&self, scan_id: i64, path: &str) -> Result<Option<DirRecord>, StorageError> {

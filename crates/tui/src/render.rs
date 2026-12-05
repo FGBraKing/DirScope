@@ -9,7 +9,8 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use dirscope_core::domain::{DisplayStatus, EntryErrorKind};
 use dirscope_core::service::{
-    DisplayPreferences, format_absolute_time, format_relative_time, is_known_privacy_protected_path,
+    Delta, DeltaUnavailable, DisplayPreferences, SizeBasis, delta, format_absolute_time,
+    format_relative_time, is_known_privacy_protected_path,
 };
 
 use crate::app::{App, Overlay, Screen, sort_keys};
@@ -547,6 +548,7 @@ fn render_overlay(frame: &mut Frame<'_>, area: Rect, app: &App, overlay: &Overla
                 strings::LABEL_PREVIOUS,
                 details.previous.as_ref(),
             );
+            append_trend_line(&mut lines, &details.history, app.preferences);
             let top_path = if details.top_files_path.is_empty() {
                 strings::TOP_FILES_ROOT
             } else {
@@ -610,6 +612,85 @@ fn append_snapshot_lines(
             snapshot.finished_at
         )),
         None => lines.push(format!("{label}: {}", strings::NO_SNAPSHOT)),
+    }
+}
+
+/// Appends one text trend line: a sparkline over retained snapshots and the oldest-to-newest size change.
+fn append_trend_line(
+    lines: &mut Vec<String>,
+    history: &[dirscope_core::domain::SnapshotMeta],
+    prefs: DisplayPreferences,
+) {
+    let change = if history.len() >= 2
+        && let (Some(newest), Some(oldest)) = (history.first(), history.last())
+    {
+        match delta(newest, Some(oldest)) {
+            Ok(Delta { allocated, logical }) => {
+                let value = match prefs.size_basis {
+                    SizeBasis::Allocated => allocated,
+                    SizeBasis::Logical => logical,
+                };
+                format_signed_size(value, prefs)
+            }
+            Err(DeltaUnavailable::NoPrevious) => strings::DELTA_NEW.to_owned(),
+            Err(DeltaUnavailable::ConfigChanged) => strings::DELTA_UNAVAILABLE.to_owned(),
+        }
+    } else {
+        strings::DELTA_NEW.to_owned()
+    };
+    lines.push(format!(
+        "{} {}  {} {}",
+        strings::LABEL_TREND,
+        sparkline(history, prefs),
+        strings::LABEL_CHANGE,
+        change
+    ));
+}
+
+fn sparkline(history: &[dirscope_core::domain::SnapshotMeta], prefs: DisplayPreferences) -> String {
+    if history.len() < 2 {
+        return strings::DELTA_UNAVAILABLE.to_owned();
+    }
+    let blocks: Vec<char> = strings::SPARKLINE_BLOCKS.chars().collect();
+    let last = blocks.len().saturating_sub(1);
+    // `history` is newest first; the sparkline reads left to right in chronological order.
+    let sizes: Vec<u64> = history
+        .iter()
+        .rev()
+        .map(|snapshot| basis_size(&snapshot.totals, prefs.size_basis))
+        .collect();
+    let min = sizes.iter().copied().min().unwrap_or(0);
+    let max = sizes.iter().copied().max().unwrap_or(0);
+    let span = max - min;
+    sizes
+        .iter()
+        .map(|size| {
+            let index = if span == 0 {
+                0
+            } else {
+                (u128::from(size - min) * last as u128 / u128::from(span)) as usize
+            };
+            blocks[index.min(last)]
+        })
+        .collect()
+}
+
+fn basis_size(totals: &dirscope_core::domain::DirTotals, basis: SizeBasis) -> u64 {
+    match basis {
+        SizeBasis::Allocated => totals.allocated_size,
+        SizeBasis::Logical => totals.logical_size,
+    }
+}
+
+fn format_signed_size(value: i128, prefs: DisplayPreferences) -> String {
+    let magnitude = format_size(
+        u64::try_from(value.unsigned_abs()).unwrap_or(u64::MAX),
+        prefs,
+    );
+    match value.cmp(&0) {
+        std::cmp::Ordering::Greater => format!("+{magnitude}"),
+        std::cmp::Ordering::Less => format!("-{magnitude}"),
+        std::cmp::Ordering::Equal => magnitude,
     }
 }
 

@@ -188,7 +188,7 @@ CLI 与 TUI 必须经过同一个应用服务层，不允许各自实现业务�
  a add  d remove  r refresh  R refresh all  s sort  i info  ? help  q quit
 ```
 
-**读图说明**：`~` 表示估算值；`!` 表示警告（重叠或不完整）；`subset` 表示该目录被另一个监控目录包含；`CHANGE` 是相对上一份快照的增减量，首次扫描显示 `new`，没有可比快照时显示 `-`。
+**读图说明**：`~` 表示估算值；`!` 表示警告（重叠或不完整）；`subset` 表示该目录被另一个监控目录包含；`CHANGE` 是相对上一份快照的增减量，首次扫描显示 `new`，没有可比快照时显示 `-`。主列表不含趋势图；详情弹层按 ADR-0021 追加一行文本趋势与首尾差值，打开时读取一次，扫描中不自动刷新。
 
 **目录浏览器视图**（示意，80 列）
 
@@ -271,8 +271,8 @@ on_startup = false          # 启动时不自动扫描
 schedule = "5m"             # 运行期每 5 分钟扫描一次（never 关闭）
 
 [history]
-enabled = true              # MVP 固定为 true：保留上一份快照用于对比
-retain = 2                  # MVP 固定为 2：当前快照加上一份
+enabled = true              # 只接受 true，其余值告警并忽略（ADR-0021）
+retain = 5                  # 当前快照加四份历史；允许 2 到 20（ADR-0021）
 
 [top_files]
 count = 10                  # 每目录保留的 Top-N 数，允许 1 到 100
@@ -299,8 +299,8 @@ data_dir = "/path/to/data"  # 省略时用平台默认位置
 | `exclude.patterns` | `[]` | 全局排除规则 |
 | `refresh.on_startup` | `false` | 启动时不自动扫描 |
 | `refresh.schedule` | `"5m"` | 运行期定时扫描间隔；`never` 关闭（ADR-0017） |
-| `history.enabled` | `true`（MVP 固定） | 保留上一份快照，用于增减量对比 |
-| `history.retain` | `2`（MVP 固定） | 每个目录保留的快照数：当前加上一份；完整历史属于 P1 |
+| `history.enabled` | `true` | 只接受 `true`；其他值告警并忽略，历史始终生效（ADR-0021） |
+| `history.retain` | `5` | 每个目录保留的快照数（当前 + 4 份历史），允许 `2..=20`；越界报错；不进入 config digest（ADR-0021） |
 | `top_files.count` | `10` | 每目录保留的 Top-N 数，允许 `1..=100`；不进入 config digest（ADR-0020） |
 | `display.size_basis` | `"allocated"` | 显示口径 |
 | `display.units` | `"binary"` | 单位制 |
@@ -350,13 +350,14 @@ same_filesystem = false
 | 目录统计 | 数据库 | 每个目录一行，不存全量逐文件数据 |
 | Top-N 大文件 | 数据库 | 每目录最多 N 条候选，记录 `name`、`allocated_size`、`logical_size`；schema v2 的 `top_files` 表 |
 | 错误列表 | 数据库 | 每次扫描最多 1000 条明细，另有完整计数 |
-| 上一份快照 | 数据库 | 用于增减量对比；每个目录最多两份（当前与上一份） |
+| 当前与上一份快照 | 数据库 | `watch_state.current/previous` 用于主列表增减量，语义不随保留份数变化 |
+| 历史快照 | 数据库 | 按 `history.retain` 有界保留（默认 5、最多 20），供详情弹层趋势使用；不做任意时间回看（ADR-0021） |
 
 **一致性要求**
 
 - 扫描结果整体提交：提交成功之前，旧快照一直可用；进程崩溃不会留下半份快照。
-- 每个监控目录最多保留两份已提交的扫描记录（当前快照与上一份快照）；更早的在提交新快照的同一个事务里清理。
-- schema 带版本号，当前为 v2：有迁移脚本时升级；无法迁移时丢弃数据并降级为"未扫描"，不自动重扫；数据由更新版本的程序创建时拒绝打开并提示，不丢弃。v2 相对 v1 新增 `top_files` 表。
+- 每个监控目录按 `history.retain` 保留已提交的扫描记录（默认 5、允许 2..=20）；更早的在提交新快照的同一个事务里，先删旧再插新，以便复用释放的页（ADR-0021）。`watch_state.current/previous` 仍记录当前与上一份，只服务主列表 delta。
+- schema 带版本号，当前为 v2：有迁移脚本时升级；无法迁移时丢弃数据并降级为"未扫描"，不自动重扫；数据由更新版本的程序创建时拒绝打开并提示，不丢弃。v2 相对 v1 新增 `top_files` 表与 `scans(watch_id, scan_id DESC)` 索引。
 - 只向数据目录写入，不在被监控目录内创建任何文件。
 
 **引擎选型**：采用 SQLite 单文件库，理由与备选方案见 [decision/0007-persistence-engine.md](./decision/0007-persistence-engine.md)；表结构、事务与恢复机制见 [design/persistence.md](./design/persistence.md)。

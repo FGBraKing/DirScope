@@ -97,6 +97,8 @@ pub const PATH_NOT_IN_SNAPSHOT: &str = "path not in snapshot";
 pub const DELTA_NEW: &str = "new";
 /// Delta value when the configuration changes.
 pub const DELTA_UNAVAILABLE: &str = "-";
+/// Block characters used by the details trend sparkline, from lowest to highest.
+pub const SPARKLINE_BLOCKS: &str = "▁▂▃▄▅▆▇█";
 
 /// Sort-menu help text.
 pub const SORT_HINT: &str = "↑↓ select  Enter confirm  Esc cancel";
@@ -167,6 +169,10 @@ pub const LABEL_CURRENT: &str = "current";
 pub const LABEL_PREVIOUS: &str = "previous";
 /// Label: scan finish time.
 pub const LABEL_FINISHED: &str = "finished:";
+/// Label: retained-snapshot trend in the details view.
+pub const LABEL_TREND: &str = "trend:";
+/// Label: size change from the oldest to the newest retained snapshot.
+pub const LABEL_CHANGE: &str = "change:";
 /// Label: largest files in the current directory.
 pub const LABEL_TOP_FILES: &str = "top files:";
 /// Watch-root label used when details are opened from the overview.

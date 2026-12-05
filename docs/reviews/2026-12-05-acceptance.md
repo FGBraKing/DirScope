@@ -107,4 +107,21 @@
 
 未覆盖：真实终端里详情弹层 Top-N 的逐一手感与窄行截断；`top_files.count = 100` 的大目录内存基准；CLI 未传 `--top` 时省略字段的单独负向断言；真实 TCC 未授权目录与外置卷上的 Top-N 展示。这些不改变已确认的自动化验收结果。
 
+## 9. 7-5 历史快照与趋势的自动化验收（2026-12-06）
+
+决策见 [ADR-0021](../decision/0021-history-snapshots-and-trend.md)：`history.retain` 生效，默认 5、允许 `2..=20`；`enabled` 仍只接受 `true` 并告警忽略。全量提交先删旧再插新，保持页复用；`watch_state.current/previous` 仍只服务主列表 delta。TUI 详情弹层追加文本趋势与首尾差值，按 `display.size_basis` 选口径，打开时取一次数据，扫描中不刷新；主列表与 CLI 不变。原始门禁输出：[data/2026-12-06-history-trend-gates.txt][history-trend-gates]。
+
+| 项 | 自动化结果 | 证据 |
+|---|---|---|
+| 配置 | 通过 | `app_config_defaults_match_spec` 断言 `retain = 5`；`app_config_accepts_valid_history_retain` 覆盖 2、5、20 无告警；`app_config_rejects_history_retain_outside_range` 断言 1 与 21 报 `history.retain`；`app_config_warns_and_ignores_disabled_history` 断言 `enabled = false` 只告警且保留份数仍为 5 |
+| 保留与页复用 | 通过 | `storage_snapshot_retention_keeps_last_five_and_history_is_newest_first` 连续提交七次后 `snapshot_history` 只剩最新五份且按新→旧排列，前两份 id 的 `top_files` 已被级联删除；`storage_commit_keeps_database_at_five_snapshots` 在十二次提交后比较第 7 与第 12 次的库文件，断言稳态不线性增长 |
+| 历史读取与迁移 | 通过 | 同一测试断言 `limit = 3` 只返回三份；`storage_migrates_v1_to_v2` 追加断言 v1→v2 迁移带上 `scans_watch_id_scan_id` 索引，schema 版本仍为 2 |
+| 服务 | 通过 | `service_watch_details_exposes_retained_history_newest_first` 断言 `watch_details().history` 长度为 5、顺序为提交顺序的倒序，`current/previous` 仍是最后两次；历史首尾 `config_digest` 不同可供界面占位 |
+| TUI 趋势 | 通过 | `details_overlay_shows_sparkline_and_size_basis_change` 断言 allocated 口径 `▁▃▅█`、`change: +300 B` 与 logical 口径 `▁█▃▅`、`change: +60 B`；`details_overlay_trend_placeholders_for_short_or_incomparable_history` 覆盖空/单份的 `trend: -`、`change: new` 与摘要不一致的 `change: -`；`details_overlay_keeps_the_snapshot_taken_when_it_opened` 断言二次扫描与扫描事件后仍显示打开时的快照 |
+| 黄金快照 | 通过 | `details_overlay_snapshot` 已用 `UPDATE_SNAPSHOTS=1 cargo test -p dirscope-tui --test snapshots` 更新，新增 `trend: -  change: new` 行：[details_overlay.snap](../../crates/tui/tests/snapshots/details_overlay.snap) |
+| 全量门禁 | 通过 | `cargo fmt --all --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace` 共 238 项通过（CLI 20、core 162、TUI lib 17、TUI 快照 37、CLI bin 2、doc-tests 0）、`node scripts/check-docs.mjs` 输出 `文档校验通过（52 个文档，188 个已定义的编号）` |
+
+未覆盖：真实终端里窄行趋势的截断手感；`retain = 20` 的大目录磁盘基准；摘要不一致的 TUI 场景由构造的 `WatchDetails` 覆盖，未做"改配置再扫真实目录"的端到端演练；CLI 未新增趋势字段，按 ADR-0021 不做端到端负向断言；扫描中不刷新按事件层断言，未做真实终端的逐一手测。这些不改变已确认的自动化验收结果。
+
 [top-n-gates]: ./data/2026-12-06-top-n-gates.txt
+[history-trend-gates]: ./data/2026-12-06-history-trend-gates.txt

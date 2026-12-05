@@ -236,7 +236,7 @@ fn service_error_kind_counts_cover_the_whole_snapshot() {
     }
     let mut outcome = outcome_at(Timestamp::UNIX_EPOCH);
     outcome.errors = builder.into_list();
-    store.commit_full_scan(&id, &outcome).expect("seed");
+    store.commit_full_scan(&id, &outcome, 5).expect("seed");
 
     let page = app.errors(&id, 0, 10).expect("first page");
     assert_eq!(page.entries.len(), 10);
@@ -266,11 +266,47 @@ fn service_stale_status_uses_configured_threshold() {
     let (app, store, _dir) = service_with_store(fs, config);
     let id = add(&app, "/w");
     store
-        .commit_full_scan(&id, &outcome_at(older))
+        .commit_full_scan(&id, &outcome_at(older), 5)
         .expect("seed");
 
     let status = app.watch_details(&id, "").expect("details").status.display;
     assert_eq!(status, crate::domain::DisplayStatus::Stale);
+}
+
+#[test]
+fn service_watch_details_exposes_retained_history_newest_first() {
+    let (app, store, _dir) =
+        service_with_store(MemFs::builder().dir("/w").build(), AppConfig::default());
+    let id = add(&app, "/w");
+    let mut ids = Vec::new();
+    for (index, digest) in ["a", "a", "b", "b", "a", "b"].into_iter().enumerate() {
+        let at =
+            Timestamp::from_nanoseconds(1_000_000_000_i128 * index as i128).expect("timestamp");
+        let mut scan = outcome_at(at);
+        scan.config_digest = digest.to_owned();
+        ids.push(store.commit_full_scan(&id, &scan, 5).expect("seed").scan_id);
+    }
+    let details = app.watch_details(&id, "").expect("details");
+    assert_eq!(details.history.len(), 5);
+    assert_eq!(
+        details
+            .history
+            .iter()
+            .map(|meta| meta.scan_id)
+            .collect::<Vec<_>>(),
+        ids[1..].iter().rev().copied().collect::<Vec<_>>(),
+        "history is newest first and bounded by configured retain"
+    );
+    assert_eq!(details.history.first().expect("newest").config_digest, "b");
+    assert_eq!(details.history.last().expect("oldest").config_digest, "a");
+    assert_eq!(
+        details.current.as_ref().map(|meta| meta.scan_id),
+        Some(ids[5])
+    );
+    assert_eq!(
+        details.previous.as_ref().map(|meta| meta.scan_id),
+        Some(ids[4])
+    );
 }
 
 #[test]
@@ -605,10 +641,10 @@ fn service_reconcile_and_reset() {
         allocated_is_estimate: false,
         config_digest: "d".to_owned(),
     };
-    store.commit_full_scan(&ghost, &outcome).expect("seed");
+    store.commit_full_scan(&ghost, &outcome, 5).expect("seed");
     assert_eq!(app.reconcile().expect("reconcile"), 1);
     store
-        .commit_full_scan(&ghost, &outcome)
+        .commit_full_scan(&ghost, &outcome, 5)
         .expect("seed again");
     app.reset_cache().expect("reset");
     assert!(store.snapshots(&ghost).expect("snapshots").is_none());
@@ -697,7 +733,7 @@ fn service_explorer_percent_follows_configured_size_basis() {
         allocated_is_estimate: false,
         config_digest: "d".to_owned(),
     };
-    store.commit_full_scan(&id, &outcome).expect("seed");
+    store.commit_full_scan(&id, &outcome, 5).expect("seed");
 
     let view = app.explorer(&id, "", SortKey::default()).expect("explorer");
     assert_eq!(view.children.len(), 1);
@@ -730,7 +766,7 @@ fn service_explorer_percent_uses_logical_basis_when_configured() {
         allocated_is_estimate: false,
         config_digest: "d".to_owned(),
     };
-    store.commit_full_scan(&id, &outcome).expect("seed");
+    store.commit_full_scan(&id, &outcome, 5).expect("seed");
 
     let view = app.explorer(&id, "", SortKey::default()).expect("explorer");
     assert_eq!(view.children[0].percent, Some(0.9));

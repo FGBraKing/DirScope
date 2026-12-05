@@ -58,15 +58,16 @@
 | 7-2 | 面包屑路径导航 | 已完成（2026-12-06）：浏览器按 `b` 选择祖先级并跳转，不新增布局行；[ADR-0018](./decision/0018-breadcrumb-navigation.md)、[验收记录](./reviews/2026-12-05-acceptance.md) 第 6 章 |
 | 7-3 | 受保护路径授权提示 | 已完成（2026-12-06）：四处常见 macOS 路径在 TUI 与 CLI 追加授权提示；[ADR-0019](./decision/0019-protected-path-hint.md)、[验收记录](./reviews/2026-12-05-acceptance.md) 第 7 章 |
 | 7-4 | Top-N 大文件 | 已完成（2026-12-06）：每目录有界 Top-N，schema v2 的 `top_files` 表，独立 inode 去重；[ADR-0020](./decision/0020-top-n-files.md)、[验收记录](./reviews/2026-12-05-acceptance.md) 第 8 章 |
+| 7-5 | 历史快照与趋势 | 已完成（2026-12-06）：`history.retain` 默认 5、允许 2..=20；详情弹层显示文本趋势与首尾差值，主列表与 CLI 不变；[ADR-0021](./decision/0021-history-snapshots-and-trend.md)、[验收记录](./reviews/2026-12-05-acceptance.md) 第 9 章 |
 
 ## 3. MVP 验收标准
 
 每条的状态都要附可复核的证据位置。Phase 5 的五个步骤已收口，五条均已勾选；未验证的终端项在各条证据里如实标注。
 
 - [x] 全部 P0 功能需求实现，并通过各自的验收要点（requirement.md 第 1 章）。证据：[MVP 评审](./reviews/2026-12-05-mvp-review.md) 第 6、7 章列出的 11 条未实现与 32 条部分实现，已在[处理记录](./reviews/2026-12-05-remediation.md)第 3 章逐条关闭；评审新暴露的六条问题由业主确认后落入 oq.md（V-08、OQ-17 至 OQ-21）。
-- [x] spec.md 第 9 章的测试清单都有对应测试并通过。证据：[design/testing.md](./design/testing.md) 第 4 章映射表与第 5 至 8 章；最近一次门禁 `cargo test --workspace` 共 231 项通过（CLI 20、core 158、TUI lib 17、TUI 快照 34、CLI bin 2、doc-tests 0），全绿，见[验收记录](./reviews/2026-12-05-acceptance.md) 第 8 章。未覆盖项按第 4 章说明登记。
+- [x] spec.md 第 9 章的测试清单都有对应测试并通过。证据：[design/testing.md](./design/testing.md) 第 4 章映射表与第 5 至 8 章；最近一次门禁 `cargo test --workspace` 共 238 项通过（CLI 20、core 162、TUI lib 17、TUI 快照 37、CLI bin 2、doc-tests 0），全绿，见[验收记录](./reviews/2026-12-05-acceptance.md) 第 9 章。未覆盖项按第 4 章说明登记。
 - [x] 性能与内存目标经基准验证，结果记录在 Phase 5 的报告里。证据：[基准报告](./reviews/2026-12-05-benchmark.md) 第 13 至 15 章：默认 4 线程在七种形态上均为 `du` 的 0.41 至 1.00 倍（第 14 章），串行仍是 1.10 至 1.13；OQ-22 的差额经同一把尺对照与堆剖析确认为测量口径，没有回退可修（第 15 章）。NFR-P-01 的首帧体感与 NFR-P-03 的按键延迟仍需真实终端，见[验收记录](./reviews/2026-12-05-acceptance.md) 第 4 章。
-- [x] task.md §11 要求的文档齐备，并与实现一致。证据：[评审报告](./reviews/2026-12-05-mvp-review.md) 第 10 章的一致性表已由 RV-34 逐篇修正；`scripts/check-docs.mjs` 校验 51 个文档、188 个编号通过。
+- [x] task.md §11 要求的文档齐备，并与实现一致。证据：[评审报告](./reviews/2026-12-05-mvp-review.md) 第 10 章的一致性表已由 RV-34 逐篇修正；`scripts/check-docs.mjs` 校验 52 个文档、188 个编号通过。
 - [x] 在 macOS 上用一个真实目录完成验收，覆盖权限错误、重叠目录、扫描中退出三种情况。证据：[验收记录](./reviews/2026-12-05-acceptance.md) 第 1、4 章：全量扫描、权限错误、重叠目录已由真实目录与自动化验证；扫描中 `q`/`y` 与 Ctrl-C/`y` 由伪终端冒烟覆盖，退出码 0 且终端恢复。业主授权按自动化结果放行，真实终端的首帧体感、按键延迟与逐一手测如实记为未验证。Linux 的手工验收已由业主于 2026-12-05 取消。
 
 ## 4. 依赖与关键路径
