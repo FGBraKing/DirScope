@@ -374,6 +374,7 @@ fn scan(paths: &[PathBuf], all: bool, ctx: &Context) -> i32 {
         let mut last_progress = 0_u64;
         let mut progress_cb = |snapshot: dirscope_core::domain::ProgressSnapshot| {
             last_progress = snapshot.entries;
+            crate::signal::exit_if_interrupted();
             if show_progress {
                 eprint!(
                     "\rScanning {}... {} entries",

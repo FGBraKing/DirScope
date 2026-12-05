@@ -4,6 +4,7 @@ mod commands;
 mod exit;
 mod logging;
 mod output;
+mod signal;
 
 use std::io::IsTerminal;
 use std::path::PathBuf;
@@ -85,6 +86,10 @@ enum Command {
 
 fn main() {
     let cli = Cli::parse();
+    // 界面模式由 crossterm 把 Ctrl-C 当按键处理；接管 SIGINT 会让它失去默认退出行为。
+    if cli.command.is_some() {
+        signal::install();
+    }
     let code = run(cli);
     std::process::exit(code);
 }
@@ -127,6 +132,7 @@ fn open_service(
 }
 
 fn run(cli: Cli) -> i32 {
+    signal::exit_if_interrupted();
     let overrides = dirscope_core::service::RunOverrides {
         config: cli.config.clone(),
         data_dir: cli.data_dir.clone(),
