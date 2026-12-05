@@ -26,5 +26,5 @@ Phase 4 动工之前定下来的"**怎么写代码、按什么流程写、门禁
 - **小步**：一次只完成一个明确目标，完成即验证，不攒改动。
 - **验证**：改完必须跑对应的检查，并把真实输出贴出来，不能只说"已修复"。
 - **依赖**：未经确认不得新增生产依赖。清单以外的 crate 进入 `Cargo.toml` 视为违规。
-- **Git**：不自动 push；不 force push、不 `reset --hard`、不 `clean -fd`；不自动 amend、rebase。
+- **Git**：日常开发在 `dev` 分支，里程碑或定版等重要节点才合并回 `main`，保持 `main` 主线干净；不自动 push；不 force push、不 `reset --hard`、不 `clean -fd`；不自动 amend、rebase。
 - **绝对路径**：调用外部命令一律写绝对路径。cargo 与 rustc 在 `$HOME/.cargo/bin/`。
