@@ -47,7 +47,7 @@ impl Inner {
         patterns.extend(watch.overrides.exclude.iter().cloned());
         let exclude = build_exclude(&patterns, cfg!(target_os = "linux"))
             .map_err(ServiceError::InvalidArgument)?;
-        let jobs = if self.jobs == 0 { 1 } else { self.jobs };
+        let jobs = crate::scan::policy::resolve_jobs(self.jobs, self.config.scan.jobs);
         Ok(ScanPolicy {
             jobs,
             include_hidden: watch

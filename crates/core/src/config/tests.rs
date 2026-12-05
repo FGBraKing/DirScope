@@ -206,9 +206,28 @@ size_basis = "logical"
     assert_eq!(config.exclude.patterns, vec!["*.tmp"]);
     assert_eq!(config.display.precision, 2);
     assert_eq!(config.display.size_basis, "logical");
-    // jobs 是预留键：值被解析但按设计忽略，并给出带键名的告警。
-    assert_eq!(warnings.len(), 1);
-    assert_eq!(warnings[0].key, "scan.jobs");
+    // jobs 是生效的配置键，不再告警。
+    assert!(warnings.is_empty(), "got {warnings:?}");
+}
+
+#[test]
+fn app_config_rejects_too_many_jobs() {
+    let text = "[scan]\njobs = 65\n";
+    let err = load_config(text, std::path::Path::new("config.toml")).expect_err("invalid");
+    assert!(matches!(err, ConfigError::InvalidValue { .. }));
+}
+
+#[test]
+fn jobs_resolution_prefers_cli_then_config_then_default() {
+    use crate::scan::policy::{DEFAULT_JOBS, default_jobs, resolve_jobs};
+    let default = default_jobs();
+    assert_eq!(default, std::cmp::min(DEFAULT_JOBS, default));
+    assert_eq!(resolve_jobs(0, 0), default);
+    assert_eq!(resolve_jobs(0, 2), 2);
+    assert_eq!(resolve_jobs(8, 2), 8);
+    // 显式的 1 仍表示串行，不会被默认值覆盖。
+    assert_eq!(resolve_jobs(1, 4), 1);
+    assert_eq!(resolve_jobs(0, 1), 1);
 }
 
 #[test]

@@ -209,10 +209,13 @@ pub fn validate(config: &AppConfig) -> Result<Vec<ConfigWarning>, ConfigError> {
             message: "MVP only supports false".to_owned(),
         });
     }
-    if config.scan.jobs > 1 {
-        warnings.push(ConfigWarning {
+    if config.scan.jobs > crate::scan::policy::MAX_JOBS {
+        return Err(ConfigError::InvalidValue {
             key: "scan.jobs".to_owned(),
-            message: "reserved for bounded concurrency; value ignored in the MVP".to_owned(),
+            message: format!(
+                "must be between 0 and {} (0 uses the built-in default)",
+                crate::scan::policy::MAX_JOBS
+            ),
         });
     }
     if config.refresh.on_startup {

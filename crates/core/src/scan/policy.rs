@@ -4,8 +4,7 @@ use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
 
 /// 一次扫描生效的配置。
 pub struct ScanPolicy {
-    /// 工作线程数，至少为 1。MVP 保持串行，大于 1 时按 1 处理；
-    /// 5-1 实测未达并发收益门槛，此键标为预留（OQ-01）。
+    /// 工作线程数，至少为 1。1 为串行；默认值见 [`default_jobs`]。
     pub jobs: usize,
     /// 是否包含隐藏条目。
     pub include_hidden: bool,
@@ -34,6 +33,32 @@ impl std::fmt::Debug for ScanPolicy {
             .field("exclude_patterns", &self.exclude_patterns)
             .field("case_sensitive_exclude", &self.case_sensitive_exclude)
             .finish()
+    }
+}
+
+/// 内置默认的工作线程数。基准报告 13.4 节：4 线程在三种树形态上都不慢于 8 线程，
+/// 8 线程会把能效核也用上而没有额外收益。
+pub const DEFAULT_JOBS: usize = 4;
+
+/// 配置与命令行里允许的最大线程数。再大的值没有收益，只会多占内存与文件描述符。
+pub const MAX_JOBS: usize = 64;
+
+/// 内置默认值：不超过逻辑核心数。单核机器上就是 1，与串行相同。
+pub fn default_jobs() -> usize {
+    std::thread::available_parallelism()
+        .map(|cores| cores.get())
+        .unwrap_or(1)
+        .clamp(1, DEFAULT_JOBS)
+}
+
+/// 求实际生效的线程数。命令行优先于配置文件，两者都是 0（未指定）时取内置默认值。
+pub fn resolve_jobs(cli: usize, configured: usize) -> usize {
+    if cli != 0 {
+        cli
+    } else if configured != 0 {
+        configured
+    } else {
+        default_jobs()
     }
 }
 
