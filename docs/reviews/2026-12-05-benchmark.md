@@ -303,15 +303,15 @@ deep1m 是唯一明显慢于 `du` 的形态。用阶段计时拆开之后，差�
 
 ## 11. 复现方法
 
-脚本与原始输出都在仓库之外的临时目录 `/tmp/dirscope-review.QnsKje/`，这个目录由系统定期清理，需要保留的话要先拷走。5-2 时建议整理进仓库。合成树、基准产生的大库文件和副本的构建目录在评审结束后已经删除，复现时按下面的表重新生成；要重新运行探针，需要先在副本里重新构建。
+脚本与原始输出在仓库之外的临时目录 `/tmp/dirscope-review.QnsKje/`，合成树、大库文件与副本的构建目录在评审结束后已经删除。5-2 把其中四个脚本按用途重写进 `scripts/bench/`；原件未保存，重写版不保证逐字一致，但工作负载规格按第 3 章实现。
 
 | 用途 | 脚本或方法 |
 |---|---|
-| 生成四棵性能树（wide100k、tree1m、dirs200k、hl50k） | `node scripts/gen.mjs <输出目录>` |
-| 生成 deep1m 并测扫描、`du`、`list` | `scripts/deep1m.sh` |
-| wide50kdirs | 没有保存生成脚本。做法是一个目录下建 5 万个子目录，每个里面放 1 个空文件 |
-| 四棵树的扫描、`du`、`list`、`report` | `scripts/perf.sh` |
-| 生成 accuracy 树并与 `stat`、`du` 对照 | `scripts/accuracy.sh` |
+| 生成四棵性能树（wide100k、tree1m、dirs200k、hl50k） | `node scripts/bench/gen.mjs <输出目录>` |
+| 生成 deep1m 并测扫描、`du`、`list` | `scripts/bench/deep1m.sh <工作目录>` |
+| wide50kdirs | 生成脚本没有保存，未重写。做法是一个目录下建 5 万个子目录，每个里面放 1 个空文件 |
+| 四棵树的扫描、`du`、`list`、`report` | `scripts/bench/perf.sh <树根目录> <工作目录>` |
+| 生成 accuracy 树并与 `stat`、`du` 对照 | `scripts/bench/accuracy.sh <工作目录>` |
 | 阶段计时 | 在仓库副本里执行 `PROBE_TREE=<树> cargo test -p dirscope-core --release --lib probe_phase_timing -- --nocapture --test-threads=1` |
 | 遍历顺序对照 | 在副本的 `queue.rs` 里加一个环境变量开关（`PROBE_DFS=1` 为深度优先），用同一个二进制按"先进先出、后进先出、先进先出、后进先出"交替运行上一行的命令 |
 | 取消与关闭 | 同上，测试名换成 `probe_cancel_latency` |
