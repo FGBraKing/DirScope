@@ -391,3 +391,36 @@ fn recover_cache_renames_corrupt_database() {
         .collect();
     assert_eq!(recovered.len(), 1);
 }
+
+#[test]
+fn verbose_writes_debug_level_to_the_log_file() {
+    let (_dir, config, data) = setup();
+    let output = run(&["list", "--verbose"], &config, &data);
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let log = std::fs::read_to_string(data.join("logs").join("dirscope.log")).expect("log file");
+    assert!(log.contains("cli started"), "{log}");
+    assert!(log.contains("DEBUG"), "verbose must enable DEBUG: {log}");
+}
+
+#[test]
+fn default_level_omits_debug_from_the_log_file() {
+    let (_dir, config, data) = setup();
+    let output = run(&["list"], &config, &data);
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let log = std::fs::read_to_string(data.join("logs").join("dirscope.log")).expect("log file");
+    assert!(log.contains("INFO"), "{log}");
+    assert!(
+        !log.contains("DEBUG"),
+        "default level must omit DEBUG: {log}"
+    );
+}

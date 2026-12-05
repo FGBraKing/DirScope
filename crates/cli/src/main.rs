@@ -140,6 +140,8 @@ fn run(cli: Cli) -> i32 {
         }
     };
     logging::init(&paths.data_dir, cli.verbose);
+    tracing::info!("cli started");
+    tracing::debug!(verbose = cli.verbose, "cli invocation");
 
     let Some(command) = cli.command.as_ref() else {
         return start_tui(&cli, paths);
