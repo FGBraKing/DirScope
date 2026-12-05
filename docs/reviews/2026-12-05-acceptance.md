@@ -8,8 +8,6 @@
 
 ## 1. 结论
 
-| 项 | 平台 | 证据 |
-|---|---|---|
 **验收结果（2026-12-05）**
 
 | 项 | 平台 | 证据 |
@@ -38,3 +36,18 @@
 ## 3. 验收中发现并修掉的问题
 
 `scan.jobs = 1` 曾触发"预留键"告警（配置校验只判 `!= 0`），已修并补回归测试。此后 `scan.jobs` 已成为生效的键（ADR-0015）。
+
+## 4. 6-3 清单的自动化补充（2026-12-05）
+
+业主授权：这一轮按自动化与伪终端能覆盖的结果放行，真实终端手工项如实记为未验证，不阻塞收口。证据：[data/2026-12-05-pty-smoke.txt](./data/2026-12-05-pty-smoke.txt)。伪终端用 `xterm-256color`、`100×30`（小窗口项为 `30×8`），在 `dirs200k` 扫描进行中发送按键。`cargo test --workspace` 本轮 214 项通过（core 148、CLI 19、TUI lib 15、快照 30、其它 2）。
+
+| 清单项 | 自动化结果 | 仍未被自动化覆盖 |
+|---|---|---|
+| 1. 首帧 ≤300 ms（NFR-P-01） | 伪终端从启动到首字节 0.005 至 0.084 s；这是代理读数，不是首帧渲染完成时间 | 真实终端里的首帧体感 |
+| 2. 扫描中 `q` → `y` | 通过：确认框出现，退出码 0，备用屏幕/粘贴模式/光标控制序列全部恢复 | 真实终端里的时序与手感 |
+| 3. 扫描中 Ctrl-C | 通过：先弹确认框，再按 `y` 退出码 0、终端恢复；只发 Ctrl-C 不确认会停在确认框，符合设计 | 真实终端里的信号时序 |
+| 4. 扫描中方向键跟手（NFR-P-03） | 状态层与渲染层测试通过，伪终端连按方向键无异常 | 按键到画面的 P95 延迟 |
+| 5. 浏览器键位与帮助/排序/详情/错误列表 | `explorer_navigation_snapshot`、`home_and_end_jump_to_first_and_last_visible_row`、`help_overlay...`、`sort_menu...`、`details_overlay...`、`error_list_overlay...` 通过 | 真实终端逐一手测 |
+| 6. `r`/`R` 与“含局部刷新”提示 | `explorer_refresh_uses_subtree_except_at_root`、`explorer_marks_partial_refresh_totals` 通过 | 真实终端里观察头部提示 |
+| 7. 小终端不截断、仍能退出 | `small_terminal_degrades` 通过；`30×8` 伪终端退出码 0 且终端恢复 | 真实窗口 resize 中的重绘 |
+| 8. 无权目录的错误列表与 `no access` 标记 | `explorer_distinguishes_empty_and_inaccessible_children` 与 CLI 端到端退出码 3 通过；先前真实 `chmod 000` 实验见第 1 章 | 无 |

@@ -1,0 +1,22 @@
+# 6-3 伪终端冒烟原始输出
+
+## 三组：扫描中 q/y、Ctrl-C（未确认，预期挂起）、方向键+小窗口
+scan-q-y: exit=0 first_output=0.005s bytes=3166 terminal_restored=True
+scan-ctrl-c: exit=-9 first_output=0.012s bytes=3981 terminal_restored=False
+arrows-small: exit=0 first_output=0.084s bytes=407 terminal_restored=True
+scan-q-y saw confirm: True
+ctrl-c clean: True
+small saw too-small or rendered: True
+
+## Ctrl-C 后 y
+ctrl-c-then-y: exit=0 bytes=2792 restored=True
+confirm shown: True
+
+## 全量测试摘要（cargo test --workspace）
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.53s
+test result: ok. 148 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.50s
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+test result: ok. 30 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.05s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

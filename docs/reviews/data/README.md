@@ -12,5 +12,6 @@
 | 2026-12-05-serial-baseline.txt | 13.2、13.3、13.5、13.9 | 串行实现的基线（`perf.sh`）、库体积与 `list`、`report` 的内存、阶段计时、内存构成（后三项为手工运行） |
 | 2026-12-05-default-jobs-baseline.txt | 14 | 默认线程数与串行的七形态基线，每棵树预热一次后交替测 3 轮（`perf.sh`，`JOBS` 开关） |
 | 2026-12-05-heap-dirs200k.txt | 15 | 评审时与当前二进制的内存对照、`heap`/`vmmap`/`malloc_history` 摘录（手工整理） |
+| 2026-12-05-pty-smoke.txt | [验收记录](../2026-12-05-acceptance.md) 第 4 章 | 扫描中 `q`/`y`、Ctrl-C/`y`、方向键与小窗口的伪终端冒烟输出，以及全量测试摘要 |
 
 文件里的 `maxrss` 是进程峰值常驻内存，`real` 是真实时间（秒）。
