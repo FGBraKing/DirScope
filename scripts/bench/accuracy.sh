@@ -1,39 +1,48 @@
 #!/bin/bash
-# 按 docs/reviews/2026-12-05-benchmark.md 第 11 章的用途重写，原件未保存。
+# 计量准确性：生成带内容、稀疏文件与硬链接的树，与 find、du 对照。
 # 用法: scripts/bench/accuracy.sh <工作目录>
+# 期望：文件 2301（2000 个带内容、200 个稀疏、源文件加 100 个硬链接），目录 41，
+# 合计的分配大小等于 "du bytes"，逻辑大小约 200 GiB（稀疏文件的逻辑大小完整计入）。
 
-set -u
+source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+
 WORK=${1:?work directory required}
-BIN=${DIRSCOPE:-<repo>/target/release/dirscope}
-ROOT="$WORK/accuracy"
+ROOT=$WORK/accuracy
+# 树只归本脚本所有，重跑时重新生成，结果才可复现。
+[ -e "$ROOT" ] && rm -rf "$ROOT"
 mkdir -p "$ROOT/data"
 
 for d in $(seq 1 40); do
-  dir="$ROOT/data/d$d"
+  dir=$ROOT/data/d$d
   mkdir -p "$dir"
   for f in $(seq 1 50); do
-    /usr/bin/dd if=/dev/zero of="$dir/f$f.txt" bs=1024 count=1 status=none
+    dd if=/dev/zero of="$dir/f$f.txt" bs=1024 count=1 status=none
   done
 done
 
 for s in $(seq 1 200); do
-  /usr/bin/dd if=/dev/zero of="$ROOT/data/sparse$s.bin" bs=1 count=0 seek=1073741824 status=none
+  dd if=/dev/zero of="$ROOT/data/sparse$s.bin" bs=1 count=0 seek=1073741824 status=none
 done
 
-/usr/bin/dd if=/dev/zero of="$ROOT/data/source.txt" bs=1024 count=1 status=none
+dd if=/dev/zero of="$ROOT/data/source.txt" bs=1024 count=1 status=none
 for h in $(seq 1 100); do
-  /bin/ln "$ROOT/data/source.txt" "$ROOT/data/hard$h.txt"
+  ln "$ROOT/data/source.txt" "$ROOT/data/hard$h.txt"
 done
 
-DATA="$ROOT/dirscope-data"
-mkdir -p "$DATA"
-"$BIN" --data-dir "$DATA" add "$ROOT/data" >/dev/null 2>&1
-"$BIN" --data-dir "$DATA" scan --all >/dev/null 2>&1
+home=$WORK/accuracy-home
+[ -e "$home" ] && rm -rf "$home"
+bench_workdir "$home"
+ds add "$ROOT/data" >/dev/null
+ds scan --all >/dev/null
 
 {
-  echo "files: $(/usr/bin/find "$ROOT/data" -type f | /usr/bin/wc -l)"
-  echo "dirs: $(/usr/bin/find "$ROOT/data" -type d | /usr/bin/wc -l)"
-  echo "du: $(/usr/bin/du -sk "$ROOT/data")"
-  "$BIN" --data-dir "$DATA" list
-  "$BIN" --data-dir "$DATA" report --depth 1 | head -3
-} | tee "$WORK/accuracy.txt"
+  echo "files: $(find "$ROOT/data" -type f | wc -l | tr -d ' ')"
+  echo "dirs: $(find "$ROOT/data" -type d | wc -l | tr -d ' ')"
+  echo "du bytes: $(( $("${DU}" -sk "$ROOT/data" | cut -f1) * 1024 ))"
+  echo "--- list ---"
+  ds list
+  echo "--- report --depth 1 (first 3 lines) ---"
+  ds report --depth 1 | head -3
+  echo "--- report --json (size fields) ---"
+  ds report --depth 1 --json | grep -o '"[a-z_]*size[a-z_]*": *[0-9]*' | sort -u
+} 2>&1 | tee "$WORK/accuracy.txt"

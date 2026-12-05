@@ -1,31 +1,49 @@
 #!/bin/bash
-# 按 docs/reviews/2026-12-05-benchmark.md 第 11 章的用途重写，原件未保存。
-# 用法: scripts/bench/perf.sh <树根目录> <工作目录>
-# 工作目录需有已构建好的 release 二进制：DIRSCOPE=<绝对路径> 可覆盖默认位置。
+# 性能树的扫描、du、list、report 基准。
+# 用法: scripts/bench/perf.sh <树根目录> <工作目录> [树名...]
+# 树由 gen.mjs 生成；不给树名时跑 wide100k tree1m dirs200k hl50k。
+# 每棵树一个独立的工作目录（配置、清单、数据库都在里面），互不串扰。
+# 先做一次不计入的预热，再与 du 交替测 RUNS 轮（默认 3），报告各轮与中位数。
+# 二进制默认取仓库的 target/release/dirscope，DIRSCOPE=<绝对路径> 可覆盖。
 
-set -u
+source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+
 TREES=${1:?tree root required}
 WORK=${2:?work directory required}
-BIN=${DIRSCOPE:-<repo>/target/release/dirscope}
-TIME=/usr/bin/time
-DU=/usr/bin/du
+shift 2
+[ $# -gt 0 ] || set -- wide100k tree1m dirs200k hl50k
 
-mkdir -p "$WORK"
-for tree in wide100k tree1m dirs200k hl50k; do
-  root="$TREES/$tree"
+file_size() {
+  stat -f %z "$1" 2>/dev/null || stat -c %s "$1"
+}
+
+for tree in "$@"; do
+  root=$TREES/$tree
   [ -d "$root" ] || { echo "missing tree: $root" >&2; continue; }
-  data="$WORK/$tree-data"
-  mkdir -p "$data"
-  "$BIN" --data-dir "$data" add "$root" >/dev/null 2>&1
+  # 工作目录只归本脚本所有，重跑时从干净的状态开始。
+  home=$WORK/$tree
+  [ -e "$home" ] && rm -rf "$home"
+  bench_workdir "$home"
+  ds add "$root" >/dev/null
+
+  out=$home/out
+  mkdir -p "$out"
   {
     echo "=== $tree ==="
-    echo "--- scan ---"
-    $TIME -p "$BIN" --data-dir "$data" scan --all 2>&1
-    echo "--- du ---"
-    $TIME -p "$DU" -sk "$root" 2>&1
-    echo "--- list ---"
-    $TIME -p "$BIN" --data-dir "$data" list 2>&1
-    echo "--- report ---"
-    $TIME -p "$BIN" --data-dir "$data" report --depth 1 2>&1 | tail -3
-  } | tee "$WORK/perf-$tree.txt"
+    echo "entries: $(find "$root" | wc -l | tr -d ' ')"
+    bench_measure "warmup           " "$out/warmup.txt" "$BIN" --config "$home/config.toml" --data-dir "$home/data" scan --all
+    scans=""
+    dus=""
+    for i in $(seq 1 "$RUNS"); do
+      bench_measure "scan#$i           " "$out/scan-$i.txt" "$BIN" --config "$home/config.toml" --data-dir "$home/data" scan --all
+      scans="$scans $MEASURED"
+      bench_measure "du#$i             " "$out/du-$i.txt" "$DU" -sk "$root"
+      dus="$dus $MEASURED"
+    done
+    echo "median scan $(bench_median "$scans")s   median du $(bench_median "$dus")s   ratio $(awk -v a="$(bench_median "$scans")" -v b="$(bench_median "$dus")" 'BEGIN { printf "%.2f", a / b }')"
+    echo "db $((($(file_size "$home/data/dirscope.db") + 1048575) / 1048576))MiB"
+    bench_measure "list             " "$out/list.txt" "$BIN" --config "$home/config.toml" --data-dir "$home/data" list
+    bench_measure "report --depth 1 " "$out/report.txt" "$BIN" --config "$home/config.toml" --data-dir "$home/data" report --depth 1
+    bench_measure "report (full)    " "$out/report-full.txt" "$BIN" --config "$home/config.toml" --data-dir "$home/data" report
+  } 2>&1 | tee "$WORK/perf-$tree.txt"
 done
