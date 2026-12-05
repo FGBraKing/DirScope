@@ -588,8 +588,15 @@ fn probe_phase_timing() {
         .ok()
         .and_then(|value| value.parse().ok())
         .unwrap_or(3);
-    let engine = ScanEngine::new(Arc::new(crate::fs::real::RealFs), ScanPolicy::default());
-    println!("probe_phase_timing tree={tree} runs={runs}");
+    let jobs: usize = std::env::var("PROBE_JOBS")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(1);
+    let mut engine = ScanEngine::new(Arc::new(crate::fs::real::RealFs), ScanPolicy::default());
+    if jobs > 1 {
+        engine = engine.with_jobs(jobs);
+    }
+    println!("probe_phase_timing tree={tree} runs={runs} jobs={jobs}");
     for run in 0..=runs {
         let started = Instant::now();
         let outcome = engine
@@ -667,4 +674,291 @@ fn probe_phase_timing() {
             outcome.dirs[0].totals.total_files + outcome.dirs[0].totals.total_dirs,
         );
     }
+}
+
+// ---- 并行遍历（实验，5-1）----
+
+/// 一棵混合形态的树：宽窄不一的目录、嵌套、隐藏文件、被排除的条目、
+/// 无权访问的目录、硬链接、稀疏文件与符号链接。
+fn mixed_tree() -> MemFs {
+    let mut builder = MemFs::builder().dir("/w");
+    for group in 0..8u64 {
+        for dir in 0..40u64 {
+            let base = format!("/w/g{group}/d{dir}");
+            builder = builder.dir(&base);
+            for file in 0..(dir % 7) {
+                builder = builder.file(&format!("{base}/f{file}"), 100 + dir);
+            }
+        }
+        builder = builder
+            .dir(&format!("/w/g{group}/deep/a/b/c"))
+            .file(&format!("/w/g{group}/deep/a/b/c/leaf"), 7)
+            .file(&format!("/w/g{group}/.hidden"), 5)
+            .file(&format!("/w/g{group}/skip.tmp"), 9)
+            .dir(&format!("/w/g{group}/secret"))
+            .denied(&format!("/w/g{group}/secret"))
+            .hardlink(
+                &format!("/w/g{group}/link_a"),
+                &format!("/w/g{group}/link_b"),
+                500,
+            )
+            .sparse(&format!("/w/g{group}/hole"), 1 << 30, 4096)
+            .symlink(&format!("/w/g{group}/sym"), "d0");
+    }
+    builder.build()
+}
+
+/// 去掉随线程调度变化的部分（节点顺序、编号），保留全部统计，便于比较两条遍历路径。
+#[derive(Debug, PartialEq, Eq)]
+struct Normalized {
+    dirs: Vec<(
+        String,
+        Option<String>,
+        u32,
+        crate::domain::DirOwn,
+        crate::domain::DirTotals,
+        u8,
+    )>,
+    errors: Vec<(String, String, String)>,
+    scalars: (crate::domain::ScanState, u64, u64, u64, bool),
+}
+
+fn normalize(outcome: crate::domain::ScanOutcome) -> Normalized {
+    let mut records: Vec<(String, Option<String>, u32, _, _, u8)> = outcome
+        .dirs
+        .iter()
+        .map(|record| {
+            let parent = record
+                .parent_id
+                .map(|parent| outcome.dirs[parent as usize].path.clone());
+            (
+                record.path.clone(),
+                parent,
+                record.depth,
+                record.own,
+                record.totals,
+                record.flags,
+            )
+        })
+        .collect();
+    records.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut errors: Vec<(String, String, String)> = outcome
+        .errors
+        .entries
+        .iter()
+        .map(|entry| {
+            (
+                entry.path.clone(),
+                format!("{:?}", entry.kind),
+                entry.message.clone(),
+            )
+        })
+        .collect();
+    errors.sort();
+    Normalized {
+        dirs: records,
+        errors,
+        scalars: (
+            outcome.status,
+            outcome.errors.total as u64,
+            outcome.vanished,
+            outcome.hardlink_skipped,
+            outcome.allocated_is_estimate,
+        ),
+    }
+}
+
+#[test]
+fn parallel_walk_matches_serial_walk() {
+    let serial = normalize(run(
+        mixed_tree(),
+        "/w",
+        ScanScope::Full,
+        ScanPolicy::default(),
+    ));
+    assert_eq!(serial.dirs.len(), 369, "8 × (40 + 5 + 1) + root");
+
+    // 多跑几轮：线程调度每次不同，结果必须每次都一样。
+    for jobs in [2, 3, 8] {
+        for _ in 0..5 {
+            let fs = Arc::new(mixed_tree());
+            let engine = ScanEngine::new(fs, ScanPolicy::default()).with_jobs(jobs);
+            let outcome = engine
+                .run(
+                    Path::new("/w"),
+                    ScanScope::Full,
+                    &CancelToken::new(),
+                    Timestamp::UNIX_EPOCH,
+                    None,
+                    &|_| {},
+                )
+                .expect("scan should finish");
+            assert_eq!(normalize(outcome), serial, "jobs={jobs}");
+        }
+    }
+}
+
+#[test]
+fn parallel_walk_keeps_parents_before_children() {
+    let fs = Arc::new(mixed_tree());
+    let outcome = ScanEngine::new(fs, ScanPolicy::default())
+        .with_jobs(8)
+        .run(
+            Path::new("/w"),
+            ScanScope::Full,
+            &CancelToken::new(),
+            Timestamp::UNIX_EPOCH,
+            None,
+            &|_| {},
+        )
+        .expect("scan should finish");
+    // 第 0 个节点是根；每个节点的父节点下标都小于自己，聚合与落库依赖这一点。
+    assert_eq!(outcome.dirs[0].path, "");
+    for (index, record) in outcome.dirs.iter().enumerate() {
+        if let Some(parent) = record.parent_id {
+            assert!(
+                (parent as usize) < index,
+                "{} (#{index}) comes before its parent",
+                record.path
+            );
+        }
+    }
+    // 子节点深度等于父节点深度加一。
+    for record in &outcome.dirs {
+        if let Some(parent) = record.parent_id {
+            assert_eq!(record.depth, outcome.dirs[parent as usize].depth + 1);
+        }
+    }
+}
+
+#[test]
+fn parallel_root_inaccessible_returns_fatal() {
+    let fs = Arc::new(MemFs::builder().dir("/w").denied("/w").build());
+    let result = ScanEngine::new(fs, ScanPolicy::default()).with_jobs(4).run(
+        Path::new("/w"),
+        ScanScope::Full,
+        &CancelToken::new(),
+        Timestamp::UNIX_EPOCH,
+        None,
+        &|_| {},
+    );
+    assert!(matches!(result, Err(ScanFatalError::RootInaccessible(_))));
+}
+
+#[test]
+fn parallel_cancel_during_scan_returns_cancelled() {
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    let mut builder = MemFs::builder().dir("/w");
+    for dir in 0..64 {
+        builder = builder.dir(&format!("/w/d{dir}"));
+    }
+    // 第一次 read_dir（根目录）阻塞，其余目录由另外三个线程处理。
+    let fs = builder.hold(1).build();
+    let observer = fs.clone();
+    let token = CancelToken::new();
+    let worker_token = token.clone();
+
+    // 用通道而不是 join：工作线程如果卡在"等待其他线程交还目录"上，
+    // join 会永远等下去，测试表现为挂起而不是失败。这里 5 秒内必须拿到结果。
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let handle = thread::spawn(move || {
+        let engine = ScanEngine::new(Arc::new(fs), ScanPolicy::default()).with_jobs(4);
+        let result = engine.run(
+            Path::new("/w"),
+            ScanScope::Full,
+            &worker_token,
+            Timestamp::UNIX_EPOCH,
+            None,
+            &|_| {},
+        );
+        let _ = sender.send(());
+        result
+    });
+
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while observer.held_count() == 0 && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(1));
+    }
+    assert!(
+        observer.held_count() > 0,
+        "scan did not reach the hold point"
+    );
+    token.cancel();
+    observer.release();
+    assert_eq!(
+        receiver.recv_timeout(Duration::from_secs(5)),
+        Ok(()),
+        "a cancelled parallel scan must return, not wait forever for other threads"
+    );
+    let result = handle.join().expect("scan thread");
+    assert!(matches!(result, Err(ScanFatalError::Cancelled)));
+}
+
+#[test]
+fn parallel_walk_emits_progress_from_the_calling_thread() {
+    let mut builder = MemFs::builder().dir("/w");
+    for dir in 0..8 {
+        builder = builder.dir(&format!("/w/d{dir}"));
+        for file in 0..10 {
+            builder = builder.file(&format!("/w/d{dir}/f{file}"), 1);
+        }
+    }
+    let fs = Arc::new(SlowFs {
+        inner: builder.build(),
+        delay: Duration::from_millis(10),
+    });
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&events);
+
+    let outcome = ScanEngine::new(fs, ScanPolicy::default())
+        .with_jobs(4)
+        .run(
+            Path::new("/w"),
+            ScanScope::Full,
+            &CancelToken::new(),
+            Timestamp::UNIX_EPOCH,
+            None,
+            &move |snapshot| sink.lock().expect("events").push(snapshot),
+        )
+        .expect("scan should finish");
+    assert_eq!(outcome.dirs.len(), 9);
+
+    let events = events.lock().expect("events");
+    assert!(
+        !events.is_empty(),
+        "the caller must see progress while threads are still working"
+    );
+    assert!(
+        events
+            .iter()
+            .all(|event| event.current_path.starts_with("/w"))
+    );
+}
+
+#[test]
+fn parallel_subtree_refresh_matches_serial() {
+    let scope = ScanScope::Subtree {
+        path: "g3".to_owned(),
+    };
+    let serial = normalize(run(
+        mixed_tree(),
+        "/w",
+        scope.clone(),
+        ScanPolicy::default(),
+    ));
+    let fs = Arc::new(mixed_tree());
+    let parallel = ScanEngine::new(fs, ScanPolicy::default())
+        .with_jobs(6)
+        .run(
+            Path::new("/w"),
+            scope,
+            &CancelToken::new(),
+            Timestamp::UNIX_EPOCH,
+            None,
+            &|_| {},
+        )
+        .expect("scan should finish");
+    assert_eq!(normalize(parallel), serial);
 }
