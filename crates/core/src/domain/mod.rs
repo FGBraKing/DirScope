@@ -1,5 +1,6 @@
 //! 领域模型：共享类型与错误，不依赖 core 的其他模块，也不做 I/O。
 
+pub mod cancel;
 pub mod error;
 pub mod scan;
 pub mod snapshot;
@@ -7,6 +8,7 @@ pub mod status;
 pub mod time;
 pub mod watch;
 
+pub use cancel::CancelToken;
 pub use error::{
     EntryErrorKind, ErrorEntry, ErrorList, ErrorListBuilder, MAX_STORED_ERRORS, ScanFatalError,
 };

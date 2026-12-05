@@ -15,7 +15,8 @@ use crate::config::input_path::{PathCheck, check_path as check_input_path, norma
 use crate::config::paths::ensure_data_dir;
 use crate::config::watchlist_file::load_watchlist;
 use crate::domain::{
-    DisplayStatus, ProgressSnapshot, ScanScope, ScanState, Timestamp, Watch, WatchId, WatchStatus,
+    CancelToken, DisplayStatus, ProgressSnapshot, ScanScope, ScanState, Timestamp, Watch, WatchId,
+    WatchStatus,
 };
 use crate::fs::real::RealFs;
 use crate::fs::{FsBackend, PathInfo};
@@ -339,10 +340,10 @@ impl AppService {
         scope: ScanScope,
         progress: &mut dyn FnMut(ProgressSnapshot),
     ) -> Result<CommitSummary, ServiceError> {
-        let handle = super::coordinator::CancelTokenHandle::default();
+        let cancel = CancelToken::new();
         let cell = std::cell::RefCell::new(progress);
         self.inner
-            .perform_scan(id, &scope, &handle, &|snapshot| cell.borrow_mut()(snapshot))
+            .perform_scan(id, &scope, &cancel, &|snapshot| cell.borrow_mut()(snapshot))
     }
 
     /// 等待扫描线程结束，最多等 `timeout`。

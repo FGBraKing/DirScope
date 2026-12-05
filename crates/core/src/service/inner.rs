@@ -4,15 +4,16 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, RwLock};
 use std::time::Instant;
 
-use super::coordinator::{CancelTokenHandle, ScanExecutor};
+use super::coordinator::ScanExecutor;
 use super::views::CommitSummary;
 use super::{AppPaths, Clock, ServiceError};
 use crate::config::digest::config_digest;
 use crate::config::watchlist_file::write_watchlist;
-use crate::domain::{ProgressSnapshot, ScanFatalError, ScanOutcome, ScanScope, ScanState, WatchId};
+use crate::domain::{
+    CancelToken, ProgressSnapshot, ScanFatalError, ScanOutcome, ScanScope, ScanState, WatchId,
+};
 use crate::fs::FsBackend;
 use crate::scan::ScanEngine;
-use crate::scan::cancel::CancelToken;
 use crate::scan::policy::{ScanPolicy, build_exclude};
 use crate::storage::Store;
 
@@ -93,7 +94,7 @@ impl Inner {
         &self,
         watch_id: &WatchId,
         scope: &ScanScope,
-        cancel: &CancelTokenHandle,
+        cancel: &CancelToken,
         emit: &dyn Fn(ProgressSnapshot),
     ) -> Result<CommitSummary, ServiceError> {
         // 每个监控目录一个文件锁：界面与命令行共用这个入口，跨进程也互斥。
@@ -128,27 +129,9 @@ impl Inner {
             .store
             .snapshots(watch_id)?
             .and_then(|(current, _)| current.totals.total_files.into());
-        let token = CancelToken::new();
         let engine = ScanEngine::with_clock(Arc::clone(&self.fs), policy, Arc::clone(&self.clock));
         let run_scan = |scope: ScanScope| -> Result<ScanOutcome, ScanFatalError> {
-            let bridge = token.clone();
-            let bridge_stop = cancel.clone();
-            let bridge_done = Arc::new(AtomicBool::new(false));
-            let done_for_thread = Arc::clone(&bridge_done);
-            let bridge_thread = std::thread::spawn(move || {
-                while !bridge_stop.is_set()
-                    && !done_for_thread.load(std::sync::atomic::Ordering::SeqCst)
-                {
-                    std::thread::sleep(std::time::Duration::from_millis(5));
-                }
-                if bridge_stop.is_set() {
-                    bridge.cancel();
-                }
-            });
-            let result = engine.run(&root, scope, &token, started_at, estimate_base, emit);
-            bridge_done.store(true, std::sync::atomic::Ordering::SeqCst);
-            let _ = bridge_thread.join();
-            result
+            engine.run(&root, scope, cancel, started_at, estimate_base, emit)
         };
 
         let wanted_subtree = matches!(scope, ScanScope::Subtree { .. });
@@ -202,7 +185,7 @@ impl ScanExecutor for Inner {
         &self,
         watch_id: &WatchId,
         scope: &ScanScope,
-        cancel: &CancelTokenHandle,
+        cancel: &CancelToken,
         emit: &dyn Fn(ProgressSnapshot),
     ) -> Result<CommitSummary, ServiceError> {
         self.perform_scan(watch_id, scope, cancel, emit)

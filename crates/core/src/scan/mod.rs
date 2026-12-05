@@ -3,7 +3,6 @@
 //! 扫描引擎只产出 `ScanOutcome` 与进度事件，不写数据库、不调用界面、
 //! 不修改任何用户文件。4-2 只实现 `jobs = 1` 的串行路径。
 
-pub(crate) mod cancel;
 pub(crate) mod error_class;
 pub(crate) mod exclude;
 pub(crate) mod node;
@@ -18,12 +17,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::domain::{
-    Clock, DirRecord, ErrorListBuilder, ProgressSnapshot, ScanFatalError, ScanOutcome, ScanScope,
-    ScanState, SystemClock, Timestamp, dir_flags,
+    CancelToken, Clock, DirRecord, ErrorListBuilder, ProgressSnapshot, ScanFatalError, ScanOutcome,
+    ScanScope, ScanState, SystemClock, Timestamp, dir_flags,
 };
 use crate::fs::{DeviceId, EntryKind, EntryStat, FsBackend, InodeKey};
 
-use self::cancel::CancelToken;
 use self::exclude::{is_excluded, join_path};
 use self::node::DirNode;
 use self::policy::ScanPolicy;

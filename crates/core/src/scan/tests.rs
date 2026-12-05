@@ -6,9 +6,10 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use super::ScanEngine;
-use super::cancel::CancelToken;
 use super::policy::{ScanPolicy, build_exclude};
-use crate::domain::{ProgressSnapshot, ScanFatalError, ScanScope, ScanState, Timestamp};
+use crate::domain::{
+    CancelToken, ProgressSnapshot, ScanFatalError, ScanScope, ScanState, Timestamp,
+};
 use crate::fs::mem::MemFs;
 
 fn run(fs: MemFs, root: &str, scope: ScanScope, policy: ScanPolicy) -> crate::domain::ScanOutcome {

@@ -7,7 +7,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use crate::domain::{ProgressSnapshot, ScanScope, WatchId};
+use crate::domain::{CancelToken, ProgressSnapshot, ScanScope, WatchId};
 
 use super::ServiceError;
 use super::views::CommitSummary;
@@ -38,31 +38,15 @@ pub trait ScanExecutor: Send + Sync {
         &self,
         watch_id: &WatchId,
         scope: &ScanScope,
-        cancel: &CancelTokenHandle,
+        cancel: &CancelToken,
         emit: &dyn Fn(ProgressSnapshot),
     ) -> Result<CommitSummary, ServiceError>;
-}
-
-/// 传给执行器的取消句柄。
-#[derive(Clone, Debug, Default)]
-pub struct CancelTokenHandle(Arc<AtomicBool>);
-
-impl CancelTokenHandle {
-    /// 请求取消。
-    pub fn cancel(&self) {
-        self.0.store(true, Ordering::SeqCst);
-    }
-
-    /// 是否已取消。
-    pub fn is_set(&self) -> bool {
-        self.0.load(Ordering::SeqCst)
-    }
 }
 
 #[derive(Default)]
 struct State {
     queue: VecDeque<(WatchId, ScanScope)>,
-    active: Option<(WatchId, CancelTokenHandle, Instant)>,
+    active: Option<(WatchId, CancelToken, Instant)>,
     progress: Vec<(WatchId, ProgressSnapshot)>,
     queued_or_running: HashSet<WatchId>,
     queued_count: u64,
@@ -243,7 +227,7 @@ impl ScanCoordinator {
             let Some((watch_id, scope)) = task else {
                 continue;
             };
-            let token = CancelTokenHandle::default();
+            let token = CancelToken::new();
             {
                 let (lock, _) = &*self.state;
                 let mut state = lock.lock().unwrap_or_else(|e| e.into_inner());
