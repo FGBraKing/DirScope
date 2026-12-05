@@ -89,6 +89,11 @@ impl ScanCoordinator {
 
     /// 入队一个扫描任务。
     pub fn enqueue(&self, watch_id: WatchId, scope: ScanScope) -> Result<(), ServiceError> {
+        if self.stop.load(Ordering::SeqCst) {
+            return Err(ServiceError::Message(
+                "coordinator is shutting down".to_owned(),
+            ));
+        }
         let (lock, condvar) = &*self.state;
         let mut state = lock.lock().unwrap_or_else(|e| e.into_inner());
         if state.queued_or_running.contains(&watch_id) {
@@ -168,6 +173,24 @@ impl ScanCoordinator {
         result
     }
 
+    /// 等待队列与在执行的任务都清空，最多等 `timeout`。超时返回 false。
+    pub fn wait_for_idle(&self, timeout: Duration) -> bool {
+        let deadline = Instant::now() + timeout;
+        loop {
+            {
+                let (lock, _) = &*self.state;
+                let state = lock.lock().unwrap_or_else(|e| e.into_inner());
+                if state.active.is_none() && state.queue.is_empty() {
+                    return true;
+                }
+            }
+            if Instant::now() >= deadline {
+                return false;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     /// 停止调度线程，最多等待 `timeout`。超时返回 false。
     pub fn shutdown(&self, timeout: Duration) -> bool {
         self.stop.store(true, Ordering::SeqCst);
@@ -214,12 +237,10 @@ impl ScanCoordinator {
                 return;
             }
             let task = {
-                let (lock, condvar) = &*self.state;
+                let (lock, _) = &*self.state;
                 let mut state = lock.lock().unwrap_or_else(|e| e.into_inner());
-                while state.queue.is_empty() && !self.stop.load(Ordering::SeqCst) {
-                    state = condvar.wait(state).unwrap_or_else(|e| e.into_inner());
-                }
-                if self.stop.load(Ordering::SeqCst) {
+                // 队列排空后调度线程就退出；下一次入队再起一个，不常驻到进程结束。
+                if self.stop.load(Ordering::SeqCst) || state.queue.is_empty() {
                     return;
                 }
                 state.queue.pop_front()
@@ -235,11 +256,16 @@ impl ScanCoordinator {
             }
             let coordinator = self.clone();
             let watch_for_emit = watch_id.clone();
-            let result = self
-                .executor
-                .execute(&watch_id, &scope, &token, &|progress| {
-                    coordinator.record_progress(watch_for_emit.clone(), progress);
-                });
+            let executed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                self.executor
+                    .execute(&watch_id, &scope, &token, &|progress| {
+                        coordinator.record_progress(watch_for_emit.clone(), progress);
+                    })
+            }));
+            // 执行器 panic 不能让目录永远停在"已在扫描中"，转成一次失败并照常清理。
+            let result = executed.unwrap_or_else(|_| {
+                Err(ServiceError::Message("scan executor panicked".to_owned()))
+            });
             {
                 let (lock, _) = &*self.state;
                 let mut state = lock.lock().unwrap_or_else(|e| e.into_inner());
@@ -262,5 +288,102 @@ impl ScanCoordinator {
             state.progress.push((watch_id.clone(), progress.clone()));
         }
         self.emit(ScanEvent::Progress { watch_id, progress });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::expect_used)]
+
+    use super::*;
+
+    struct NoopExecutor;
+
+    impl ScanExecutor for NoopExecutor {
+        fn execute(
+            &self,
+            _watch_id: &WatchId,
+            _scope: &ScanScope,
+            _cancel: &CancelToken,
+            _emit: &dyn Fn(ProgressSnapshot),
+        ) -> Result<CommitSummary, ServiceError> {
+            Err(ServiceError::Message("noop executor".to_owned()))
+        }
+    }
+
+    struct PanicExecutor;
+
+    impl ScanExecutor for PanicExecutor {
+        fn execute(
+            &self,
+            _watch_id: &WatchId,
+            _scope: &ScanScope,
+            _cancel: &CancelToken,
+            _emit: &dyn Fn(ProgressSnapshot),
+        ) -> Result<CommitSummary, ServiceError> {
+            panic!("executor blew up");
+        }
+    }
+
+    #[test]
+    fn coordinator_rejects_enqueue_after_shutdown() {
+        let coordinator = ScanCoordinator::new(Arc::new(NoopExecutor));
+        assert!(coordinator.shutdown(Duration::from_secs(1)));
+        let result = coordinator.enqueue(WatchId::new(), ScanScope::Full);
+        assert!(
+            matches!(result, Err(ServiceError::Message(_))),
+            "shutdown must reject new work, got {result:?}"
+        );
+    }
+
+    #[test]
+    fn coordinator_worker_exits_after_queue_drains() {
+        let coordinator = ScanCoordinator::new(Arc::new(NoopExecutor));
+        let rx = coordinator.subscribe();
+        coordinator
+            .enqueue(WatchId::new(), ScanScope::Full)
+            .expect("enqueue");
+        let _ = rx
+            .recv_timeout(Duration::from_secs(1))
+            .expect("finished event");
+        let worker = coordinator
+            .worker
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+            .expect("worker handle");
+        for _ in 0..100 {
+            if worker.is_finished() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(
+            worker.is_finished(),
+            "worker must exit once the queue is empty"
+        );
+    }
+
+    #[test]
+    fn coordinator_recovers_from_executor_panic() {
+        let coordinator = ScanCoordinator::new(Arc::new(PanicExecutor));
+        let rx = coordinator.subscribe();
+        let id = WatchId::new();
+        coordinator
+            .enqueue(id.clone(), ScanScope::Full)
+            .expect("enqueue");
+        let event = rx
+            .recv_timeout(Duration::from_secs(1))
+            .expect("finished event after panic");
+        assert!(
+            matches!(event, ScanEvent::Finished { result: Err(_), .. }),
+            "a panic must be reported as a failed scan"
+        );
+        let again = coordinator.enqueue(id, ScanScope::Full);
+        assert!(
+            again.is_ok(),
+            "a panicked executor must not leave the watch stuck: {again:?}"
+        );
+        coordinator.shutdown(Duration::from_secs(1));
     }
 }

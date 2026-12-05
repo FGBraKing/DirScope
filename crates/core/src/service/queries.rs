@@ -1,5 +1,7 @@
 //! AppService 的查询与维护用例。
 
+use std::time::Duration;
+
 use super::app::AppService;
 use super::views::{ChildRow, DirViewModel, ErrorPage, Report, SortKey, WatchReport, WatchView};
 use super::{ServiceError, WatchlistError};
@@ -213,9 +215,14 @@ impl AppService {
         Ok(self.inner_store().delete_scans_not_in(&ids)?)
     }
 
-    /// 重置缓存。
+    /// 重置缓存。先取消并等到在途扫描结束，避免与提交交错。
     pub fn reset_cache(&self) -> Result<(), ServiceError> {
         self.cancel_all();
+        if !self.wait_for_scans_idle(Duration::from_secs(5)) {
+            return Err(ServiceError::Message(
+                "scan still running after reset timeout".to_owned(),
+            ));
+        }
         Ok(self.inner_store().reset()?)
     }
 }

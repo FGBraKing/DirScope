@@ -5,6 +5,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::app::AppService;
 use super::views::SortKey;
@@ -432,6 +433,38 @@ fn service_enqueue_rejects_duplicate_scan() {
     let _ = app.enqueue_scan(&id, ScanScope::Full);
     app.cancel(&id);
     app.shutdown(std::time::Duration::from_millis(100));
+}
+
+#[test]
+fn service_reset_waits_for_in_flight_scan() {
+    let fs = MemFs::builder().dir("/w").file("/w/a", 1).hold(1).build();
+    let (app, _dir) = service(fs.clone());
+    let id = add(&app, "/w");
+    app.enqueue_scan(&id, ScanScope::Full).expect("enqueue");
+    for _ in 0..100 {
+        if fs.held_count() > 0 {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(fs.held_count(), 1, "scan must be in flight");
+
+    let reset_app = app.clone();
+    let done = Arc::new(AtomicBool::new(false));
+    let done_for_thread = Arc::clone(&done);
+    let resetter = std::thread::spawn(move || {
+        reset_app.reset_cache().expect("reset");
+        done_for_thread.store(true, Ordering::SeqCst);
+    });
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    assert!(
+        !done.load(Ordering::SeqCst),
+        "reset must wait for the in-flight scan"
+    );
+
+    fs.release();
+    resetter.join().expect("reset thread");
+    assert!(done.load(Ordering::SeqCst));
 }
 
 #[test]

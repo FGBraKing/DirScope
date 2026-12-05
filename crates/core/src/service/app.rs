@@ -346,6 +346,11 @@ impl AppService {
             .perform_scan(id, &scope, &cancel, &|snapshot| cell.borrow_mut()(snapshot))
     }
 
+    /// 等待队列与在途扫描结束，最多等 `timeout`。
+    pub(super) fn wait_for_scans_idle(&self, timeout: Duration) -> bool {
+        self.coordinator.wait_for_idle(timeout)
+    }
+
     /// 等待扫描线程结束，最多等 `timeout`。
     pub fn shutdown(&self, timeout: Duration) -> bool {
         self.inner
