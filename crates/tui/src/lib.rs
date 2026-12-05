@@ -134,22 +134,55 @@ where
     Ok(())
 }
 
-/// 渲染阻断错误界面，不构造 App。
-pub fn render_fatal(message: &str) -> Result<(), Box<dyn std::error::Error>> {
+/// 阻断错误屏的按键结果。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FatalAction {
+    /// 退出。
+    Quit,
+    /// 重置缓存后重试打开。
+    Recover,
+}
+
+/// 渲染阻断错误屏：说明、建议与按键提示。不构造 App，可由测试直接调用。
+pub fn render_fatal_frame(frame: &mut ratatui::Frame<'_>, message: &str, recoverable: bool) {
+    let hint = if recoverable {
+        strings::FATAL_HINT
+    } else {
+        strings::FATAL_QUIT_HINT
+    };
+    let text = format!(
+        "{}\n\n{}\n\n{}\n\n{}",
+        strings::FATAL_TITLE,
+        message,
+        strings::FATAL_ADVICE,
+        hint
+    );
+    frame.render_widget(ratatui::widgets::Paragraph::new(text), frame.area());
+}
+
+/// 渲染阻断错误屏并等待按键；这一屏只响应恢复与退出。
+pub fn run_fatal_screen(
+    message: &str,
+    recoverable: bool,
+) -> Result<FatalAction, Box<dyn std::error::Error>> {
     let mut output = stdout();
     enable_raw_mode()?;
     execute!(output, EnterAlternateScreen)?;
     let mut terminal = Terminal::new(CrosstermBackend::new(output))?;
-    terminal.draw(|frame| {
-        let area = frame.area();
-        let text = format!("{}: {}", strings::FATAL_TITLE, message);
-        frame.render_widget(ratatui::widgets::Paragraph::new(text), area);
-    })?;
-    // 等待任意按键后恢复终端。
-    let _ = crossterm::event::read();
+    let action = loop {
+        terminal.draw(|frame| render_fatal_frame(frame, message, recoverable))?;
+        if let crossterm::event::Event::Key(key) = crossterm::event::read()? {
+            if key.code == crossterm::event::KeyCode::Char('r') && recoverable {
+                break FatalAction::Recover;
+            }
+            if keys::is_quit(&key) || key.code == crossterm::event::KeyCode::Esc {
+                break FatalAction::Quit;
+            }
+        }
+    };
     disable_raw_mode()?;
     execute!(terminal.backend_mut(), LeaveAlternateScreen)?;
-    Ok(())
+    Ok(action)
 }
 
 /// 供快照测试渲染一帧，不依赖真实终端。
@@ -174,6 +207,49 @@ mod tests {
     use super::*;
     use dirscope_core::service::{AppPaths, RunOverrides};
     use std::time::Instant;
+
+    #[test]
+    fn fatal_screen_shows_advice_and_recover_hint() {
+        use ratatui::backend::TestBackend;
+        let mut terminal = Terminal::new(TestBackend::new(120, 12)).expect("terminal");
+        terminal
+            .draw(|frame| render_fatal_frame(frame, "cache is corrupt", true))
+            .expect("draw");
+        let text: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        assert!(text.contains("Cannot start DirScope"), "{text}");
+        assert!(text.contains("cache is corrupt"), "{text}");
+        assert!(text.contains("reset it"), "advice is missing: {text}");
+        assert!(
+            text.contains("r reset cache"),
+            "recover hint is missing: {text}"
+        );
+    }
+
+    #[test]
+    fn fatal_screen_without_recovery_hides_the_reset_hint() {
+        use ratatui::backend::TestBackend;
+        let mut terminal = Terminal::new(TestBackend::new(80, 12)).expect("terminal");
+        terminal
+            .draw(|frame| render_fatal_frame(frame, "bad config", false))
+            .expect("draw");
+        let text: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        assert!(
+            !text.contains("r reset cache"),
+            "hint must be hidden: {text}"
+        );
+    }
 
     #[test]
     fn ui_threads_stop_within_a_second_while_service_is_alive() {

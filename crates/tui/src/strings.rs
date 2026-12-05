@@ -29,6 +29,13 @@ pub const SORT_TITLE: &str = "Sort by";
 pub const ERRORS_TITLE: &str = "Scan errors";
 /// 阻断错误标题。
 pub const FATAL_TITLE: &str = "Cannot start DirScope";
+/// 阻断错误的建议操作。
+pub const FATAL_ADVICE: &str =
+    "Check the configuration and the data directory. If the cache is corrupt, reset it.";
+/// 可恢复时的按键提示。
+pub const FATAL_HINT: &str = "r reset cache   q quit";
+/// 不可恢复时的按键提示。
+pub const FATAL_QUIT_HINT: &str = "q quit";
 
 /// 空清单提示。
 pub const EMPTY_WATCHES: &str = "No watched directories. Press 'a' to add one.";

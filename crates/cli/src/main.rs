@@ -94,11 +94,18 @@ fn main() {
     std::process::exit(code);
 }
 
+/// 打开失败的原因：退出码、展示文案，以及是否提供缓存恢复入口。
+struct OpenFailure {
+    code: i32,
+    message: String,
+    recoverable: bool,
+}
+
 fn open_service(
     paths: &dirscope_core::service::AppPaths,
     overrides: &dirscope_core::service::RunOverrides,
     recover: bool,
-) -> Result<(dirscope_core::service::AppService, Vec<String>), i32> {
+) -> Result<(dirscope_core::service::AppService, Vec<String>), OpenFailure> {
     match dirscope_core::service::AppService::open(paths.clone(), overrides) {
         Ok(result) => Ok((result.0, result.1.into_iter().map(|w| w.message).collect())),
         Err(error) if recover && dirscope_core::service::is_corrupt_storage_error(&error) => {
@@ -107,27 +114,30 @@ fn open_service(
                 &dirscope_core::service::SystemClock,
             ) {
                 Ok(renamed) => {
-                    eprintln!("saved corrupt database as {}", renamed.display());
+                    let note = format!("saved corrupt database as {}", renamed.display());
                     match dirscope_core::service::AppService::open(paths.clone(), overrides) {
                         Ok(result) => {
                             Ok((result.0, result.1.into_iter().map(|w| w.message).collect()))
                         }
-                        Err(retry) => {
-                            eprintln!("{retry}");
-                            Err(exit::code_for(&retry))
-                        }
+                        Err(retry) => Err(OpenFailure {
+                            code: exit::code_for(&retry),
+                            message: format!("{note}: {retry}"),
+                            recoverable: false,
+                        }),
                     }
                 }
-                Err(recovery_error) => {
-                    eprintln!("cannot recover database: {recovery_error} ({error})");
-                    Err(exit::RUNTIME)
-                }
+                Err(recovery_error) => Err(OpenFailure {
+                    code: exit::RUNTIME,
+                    message: format!("cannot recover database: {recovery_error} ({error})"),
+                    recoverable: false,
+                }),
             }
         }
-        Err(error) => {
-            eprintln!("{error}");
-            Err(exit::code_for(&error))
-        }
+        Err(error) => Err(OpenFailure {
+            code: exit::code_for(&error),
+            message: error.to_string(),
+            recoverable: dirscope_core::service::is_corrupt_storage_error(&error),
+        }),
     }
 }
 
@@ -155,7 +165,10 @@ fn run(cli: Cli) -> i32 {
 
     let (service, warnings) = match open_service(&paths, &overrides, cli.recover_cache) {
         Ok(result) => result,
-        Err(code) => return code,
+        Err(failure) => {
+            eprintln!("{}", failure.message);
+            return failure.code;
+        }
     };
     if !cli.quiet {
         for warning in &warnings {
@@ -193,19 +206,30 @@ fn start_tui(cli: &Cli, paths: dirscope_core::service::AppPaths) -> i32 {
         }
     }
     let overrides = dirscope_core::service::RunOverrides::default();
-    let (service, warnings) = match open_service(&paths, &overrides, cli.recover_cache) {
-        Ok(result) => result,
-        Err(code) => return code,
-    };
-    for warning in &warnings {
-        eprintln!("warning: {warning}");
-    }
     dirscope_tui::install_panic_hook();
-    match dirscope_tui::run(service, !cli.no_color) {
-        Ok(()) => exit::OK,
-        Err(error) => {
-            eprintln!("{error}");
-            exit::RUNTIME
+    let mut recover = cli.recover_cache;
+    loop {
+        let (service, warnings) = match open_service(&paths, &overrides, recover) {
+            Ok(result) => result,
+            Err(failure) => {
+                match dirscope_tui::run_fatal_screen(&failure.message, failure.recoverable) {
+                    Ok(dirscope_tui::FatalAction::Recover) => {
+                        recover = true;
+                        continue;
+                    }
+                    Ok(dirscope_tui::FatalAction::Quit) | Err(_) => return failure.code,
+                }
+            }
+        };
+        for warning in &warnings {
+            eprintln!("warning: {warning}");
         }
+        return match dirscope_tui::run(service, !cli.no_color) {
+            Ok(()) => exit::OK,
+            Err(error) => {
+                eprintln!("{error}");
+                exit::RUNTIME
+            }
+        };
     }
 }
