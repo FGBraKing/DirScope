@@ -163,7 +163,6 @@ fn oq03_paths_are_not_folded() {
     assert_eq!(nfd.normalized.to_string_lossy(), "/e\u{301}");
 }
 
-use super::ConfigWarning;
 use super::app_config::{AppConfig, load_config};
 use super::digest::config_digest;
 use super::format::{Units, format_duration, format_relative_time, format_size};
@@ -207,7 +206,9 @@ size_basis = "logical"
     assert_eq!(config.exclude.patterns, vec!["*.tmp"]);
     assert_eq!(config.display.precision, 2);
     assert_eq!(config.display.size_basis, "logical");
-    assert!(warnings.is_empty());
+    // jobs 是预留键：值被解析但按设计忽略，并给出带键名的告警。
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(warnings[0].key, "scan.jobs");
 }
 
 #[test]
@@ -236,12 +237,57 @@ fn app_config_warns_on_non_mvp_values() {
 fn app_config_warns_on_unknown_key_with_full_path() {
     let text = "[display]\nfont_size = 12\n";
     let (_, warnings) = load_config(text, std::path::Path::new("config.toml")).expect("load");
-    assert_eq!(
-        warnings,
-        vec![ConfigWarning {
-            key: "display.font_size".to_owned(),
-            message: "unknown config key; ignored".to_owned(),
-        }]
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(warnings[0].key, "display.font_size");
+    assert!(warnings[0].message.contains("display.font_size"));
+}
+
+#[test]
+fn app_config_accepts_minute_and_compound_durations() {
+    for (text, seconds) in [
+        ("[display]\nstale_after = \"30m\"\n", 30 * 60),
+        ("[display]\nstale_after = \"90m\"\n", 90 * 60),
+        ("[display]\nstale_after = \"1h30m\"\n", 90 * 60),
+        (
+            "[display]\nstale_after = \"1d2h3m4s\"\n",
+            24 * 3600 + 2 * 3600 + 3 * 60 + 4,
+        ),
+    ] {
+        let (config, _) = load_config(text, std::path::Path::new("config.toml")).expect(text);
+        assert_eq!(
+            super::app_config::parse_duration(&config.display.stale_after).map(|d| d.as_secs()),
+            Some(seconds),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn app_config_reports_syntax_line_and_column() {
+    let text = "[scan]\njobs = ?\n";
+    let err = load_config(text, std::path::Path::new("/tmp/config.toml")).expect_err("syntax");
+    match err {
+        ConfigError::Syntax { line, column, .. } => {
+            assert_eq!(line, 2, "error points at the bad token line");
+            assert_eq!(column, 8, "error points at the bad token column");
+        }
+        other => panic!("unexpected error: {other}"),
+    }
+}
+
+#[test]
+fn app_config_warns_on_unknown_top_level_key_and_names_it() {
+    let text = "bogus = 1\n[display]\nfont_size = 12\n";
+    let (_, warnings) = load_config(text, std::path::Path::new("config.toml")).expect("load");
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.key == "bogus" && w.message.contains("bogus"))
+    );
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.key == "display.font_size" && w.message.contains("font_size"))
     );
 }
 

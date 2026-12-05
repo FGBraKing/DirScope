@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use serde::Deserialize;
 
@@ -170,18 +171,27 @@ pub fn collect_unknown_keys(text: &str) -> Vec<ConfigWarning> {
         return Vec::new();
     };
     let known = known_keys();
+    let sections = [
+        "scan", "exclude", "refresh", "history", "display", "storage",
+    ];
     let mut warnings = Vec::new();
-    for (section, value) in &root {
-        let table = match value {
-            toml::Value::Table(table) => table,
-            _ => continue,
+    for (name, value) in &root {
+        if !sections.contains(&name.as_str()) {
+            warnings.push(ConfigWarning {
+                key: name.clone(),
+                message: format!("unknown config key {name}; ignored"),
+            });
+            continue;
+        }
+        let toml::Value::Table(table) = value else {
+            continue;
         };
         for key in table.keys() {
-            let path = format!("{section}.{key}");
+            let path = format!("{name}.{key}");
             if !known.contains(path.as_str()) {
                 warnings.push(ConfigWarning {
-                    key: path,
-                    message: "unknown config key; ignored".to_owned(),
+                    key: path.clone(),
+                    message: format!("unknown config key {path}; ignored"),
                 });
             }
         }
@@ -197,6 +207,18 @@ pub fn validate(config: &AppConfig) -> Result<Vec<ConfigWarning>, ConfigError> {
         return Err(ConfigError::InvalidValue {
             key: "scan.follow_symlinks".to_owned(),
             message: "MVP only supports false".to_owned(),
+        });
+    }
+    if config.scan.jobs != 0 {
+        warnings.push(ConfigWarning {
+            key: "scan.jobs".to_owned(),
+            message: "reserved for bounded concurrency; value ignored in the MVP".to_owned(),
+        });
+    }
+    if config.refresh.on_startup {
+        warnings.push(ConfigWarning {
+            key: "refresh.on_startup".to_owned(),
+            message: "startup scanning is not supported in the MVP; value ignored".to_owned(),
         });
     }
     if config.refresh.schedule != "never" {
@@ -244,7 +266,7 @@ pub fn validate(config: &AppConfig) -> Result<Vec<ConfigWarning>, ConfigError> {
             message: "must be between 0 and 3".to_owned(),
         });
     }
-    if parse_duration_hours(&config.display.stale_after).is_none_or(|hours| hours == 0) {
+    if parse_duration(&config.display.stale_after).is_none_or(|d| d.is_zero()) {
         return Err(ConfigError::InvalidValue {
             key: "display.stale_after".to_owned(),
             message: "must be a positive duration such as 24h or 30m".to_owned(),
@@ -259,16 +281,43 @@ pub fn validate(config: &AppConfig) -> Result<Vec<ConfigWarning>, ConfigError> {
     Ok(warnings)
 }
 
-/// 把 `24h`、`30m`、`1d` 这样的字符串解析为小时数。
-pub fn parse_duration_hours(text: &str) -> Option<u64> {
-    let (number, unit) = text.split_at(text.len().checked_sub(1)?);
-    let value: u64 = number.parse().ok()?;
-    match unit {
-        "m" => Some(value / 60),
-        "h" => Some(value),
-        "d" => Some(value * 24),
-        _ => None,
+/// 把 `24h`、`30m`、`1h30m` 这样的字符串解析为时长。
+/// 单位：`s`、`m`、`h`、`d`，可组合，按出现顺序累加。
+pub fn parse_duration(text: &str) -> Option<Duration> {
+    let bytes = text.as_bytes();
+    let mut index = 0;
+    let mut seconds = 0_u64;
+    let mut parsed_any = false;
+    while index < bytes.len() {
+        let start = index;
+        while index < bytes.len() && bytes[index].is_ascii_digit() {
+            index += 1;
+        }
+        if start == index || index == bytes.len() {
+            return None;
+        }
+        let value: u64 = text[start..index].parse().ok()?;
+        let unit = bytes[index];
+        index += 1;
+        let multiplier = match unit {
+            b's' => 1,
+            b'm' => 60,
+            b'h' => 60 * 60,
+            b'd' => 24 * 60 * 60,
+            _ => return None,
+        };
+        seconds = seconds.checked_add(value.checked_mul(multiplier)?)?;
+        parsed_any = true;
     }
+    parsed_any.then(|| Duration::from_secs(seconds))
+}
+
+/// 把字节偏移换算成 1 起的 lineno/columno。
+fn line_column(text: &str, offset: usize) -> (usize, usize) {
+    let prefix = &text[..text.len().min(offset)];
+    let line = prefix.bytes().filter(|byte| *byte == b'\n').count() + 1;
+    let column = prefix.rsplit('\n').next().unwrap_or("").chars().count() + 1;
+    (line, column)
 }
 
 /// 从文本内容加载配置，返回配置与告警。
@@ -277,11 +326,14 @@ pub fn load_config(
     path: &Path,
 ) -> Result<(AppConfig, Vec<ConfigWarning>), ConfigError> {
     let config: AppConfig = toml::from_str(text).map_err(|error| {
-        // toml 0.9 的错误Display里带行列号；这里保留原文，不猜测结构。
+        let (line, column) = error
+            .span()
+            .map(|span| line_column(text, span.start))
+            .unwrap_or((1, 1));
         ConfigError::Syntax {
             path: path.to_path_buf(),
-            line: error.span().map(|span| span.start).unwrap_or(0),
-            column: 1,
+            line,
+            column,
             message: error.to_string(),
         }
     })?;
