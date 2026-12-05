@@ -222,7 +222,21 @@ roadmap.md 把 Phase 5 分成 5-1（有界并发）、5-2（基准与优化）�
 
 收口门禁：`cargo fmt --all --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`（core 137、CLI 18+2、TUI lib 15、快照 26、doc-tests 0）与 `scripts/check-docs.mjs` 全绿。
 
-**仍未关闭**：第 7 章六条未决问题待业主逐条确认（确认前保持开放，不进 oq.md）；RV-39 与 5-1 至 5-3 按第 5 章推进。
+**5-0g 业主决策落地（已完成，2026-12-05）**
+
+第 7 章六条已由业主逐条确认，结论写入 oq.md（V-08、OQ-17 至 OQ-21）。
+
+| 条目 | 提交 | 验证 |
+|---|---|---|
+| OQ-17 失联目录保留数字并打历史值标记 | `fb7a67b` | `missing_watch_keeps_last_snapshot_number_with_historical_label`：删掉监控目录后总览仍显示文件数与 `last snapshot`、`path unavailable`；合计仍排除 |
+| OQ-18 局部刷新的合计提示 | `fb7a67b` | `explorer_marks_partial_refresh_totals`：设置 `TOTALS_PARTIAL` 后浏览器头部显示 `includes partial refresh` |
+| OQ-19 空目录与无权访问分开 | `fb7a67b` | `explorer_distinguishes_empty_and_inaccessible_children`：分别显示 `empty` 与 `no access` |
+| OQ-21 退出超时强制返回 | `eedc3e6` | `shutdown_returns_false_within_timeout_when_worker_is_stuck`：工作线程卡住时 50 ms 超时内返回 false |
+| V-08 半冷读数、OQ-20 Linux 终端清单 | `eedc3e6` | 只登记结论，分别在 5-1、5-3 执行 |
+
+三条界面测试做过负向验证：把新文案置空后它们全部 FAILED，恢复后通过。`cargo fmt --all --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`（core 138、CLI 18+2、TUI lib 15、快照 29）、`scripts/check-docs.mjs` 全绿。
+
+**仍未关闭**：RV-39 与 5-1 至 5-3 按第 5 章推进；第 7 章六条已全部关闭。
 
 ## 5. 回到原计划：5-1 至 5-3
 

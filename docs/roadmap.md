@@ -20,7 +20,7 @@
 | Phase 2 | 技术选型 | 完成 | [decision/0001](./decision/0001-tech-stack.md) |
 | Phase 3 | 架构设计与详细方案设计 | 完成（2026-12-05） | [architecture.md](./architecture.md)、[design/](./design/README.md)、decision/0005 至 0011 |
 | Phase 4 | MVP 实现 | 完成（2026-12-05，4-1 至 4-10） | 代码、测试，按 [development/](./development/README.md) 的规范提交 |
-| Phase 5 | 验证与优化 | 进行中：5-0 稳定化；5-0a 至 5-0d 已关闭，5-0e 收尾中，5-0f Linux 门禁通过 | 基准报告、验收记录、[稳定化计划](./plans/2026-12-05-remediation-plan.md) |
+| Phase 5 | 验证与优化 | 进行中：5-0 稳定化全部关闭（5-0a 至 5-0g）；5-0f Linux 门禁通过；下一步 5-1 | 基准报告、验收记录、[稳定化计划](./plans/2026-12-05-remediation-plan.md) |
 
 进入 Phase 4 的前置条件，已于 2026-12-05 全部满足：
 
