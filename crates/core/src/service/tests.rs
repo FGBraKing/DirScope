@@ -101,6 +101,44 @@ fn service_scan_blocking_commits_snapshot() {
 }
 
 #[test]
+fn service_symlink_root_status_is_not_missing() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let real = dir.path().join("real");
+    std::fs::create_dir(&real).expect("real dir");
+    std::fs::write(real.join("a.txt"), b"data").expect("file");
+    let link = dir.path().join("link");
+    std::os::unix::fs::symlink(&real, &link).expect("symlink");
+
+    let paths = AppPaths::new(
+        dir.path().join("config.toml"),
+        dir.path().join("watchlist.toml"),
+        dir.path().to_path_buf(),
+    );
+    let store = Arc::new(SqliteStore::open(&dir.path().join("link.db")).expect("store"));
+    let app = AppService::with_dependencies(
+        paths,
+        AppConfig::default(),
+        Vec::new(),
+        store,
+        Arc::new(crate::fs::real::RealFs),
+        Arc::new(FixedClock::new(Timestamp::UNIX_EPOCH)),
+    );
+    let id = app
+        .add_watch(link.to_str().expect("utf8 path"))
+        .expect("add symlink watch")
+        .id;
+    app.scan_blocking(&id, ScanScope::Full, &mut |_| {})
+        .expect("scan");
+
+    let status = app.watch_details(&id).expect("details").status.display;
+    assert_ne!(
+        status,
+        crate::domain::DisplayStatus::Missing,
+        "a symlink root must be checked through its canonical path"
+    );
+}
+
+#[test]
 fn service_missing_watch_is_excluded_from_overview_totals() {
     let fs = MemFs::builder()
         .dir("/a")

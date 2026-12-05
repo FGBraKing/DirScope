@@ -220,7 +220,13 @@ impl AppService {
                 data_from: self.inner.store.snapshots(&watch.id)?.map(|(c, _)| c),
             });
         }
-        let info = self.inner.fs.stat_path(&watch.path).unwrap_or(PathInfo {
+        // 用户路径可能是符号链接；契约只要求规范路径可读，扫描也走规范路径。
+        let check_path = if watch.canonical_path.as_os_str().is_empty() {
+            &watch.path
+        } else {
+            &watch.canonical_path
+        };
+        let info = self.inner.fs.stat_path(check_path).unwrap_or(PathInfo {
             exists: false,
             is_dir: false,
             readable: false,
