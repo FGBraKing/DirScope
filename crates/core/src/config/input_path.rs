@@ -92,12 +92,22 @@ pub fn check_path(
     existing: &[(WatchId, PathBuf)],
 ) -> PathCheck {
     let normalized = normalize(input);
-    let info: PathInfo = backend.stat_path(&normalized).unwrap_or(PathInfo {
-        exists: false,
-        is_dir: false,
-        readable: false,
-        is_symlink: false,
-    });
+    let info: PathInfo = match backend.stat_path(&normalized) {
+        Ok(info) => info,
+        // 权限不足说明路径存在，只是读不到元数据；不能当成"不存在"。
+        Err(error) if error.kind == crate::domain::EntryErrorKind::PermissionDenied => PathInfo {
+            exists: true,
+            is_dir: false,
+            readable: false,
+            is_symlink: false,
+        },
+        Err(_) => PathInfo {
+            exists: false,
+            is_dir: false,
+            readable: false,
+            is_symlink: false,
+        },
+    };
     let canonical = if info.exists {
         backend.canonicalize(&normalized).ok()
     } else {

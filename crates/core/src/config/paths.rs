@@ -78,9 +78,17 @@ pub fn resolve_paths(
             (dir.clone(), dir.join("config.toml"))
         }
     };
+    // 相对的数据目录相对配置文件解析，同一份配置换工作目录仍指向同一处数据。
+    let resolve_data_dir = |path: &std::path::Path| {
+        if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            config_dir.join(path)
+        }
+    };
     let data_dir = match (data_dir_cli, configured_data_dir) {
-        (Some(path), _) => path.to_path_buf(),
-        (None, Some(path)) => path.to_path_buf(),
+        (Some(path), _) => resolve_data_dir(path),
+        (None, Some(path)) => resolve_data_dir(path),
         (None, None) => default_data_dir()?,
     };
     Ok(ResolvedPaths {

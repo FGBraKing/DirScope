@@ -47,7 +47,9 @@ dirscope
 | `dirscope status` | 显示状态（与 `list` 相同） |
 | `dirscope report [<path>] [--depth N]` | 生成按深度截断的目录报告 |
 
-全局选项：`--config`、`--data-dir`、`--json`、`--no-color`、`--quiet`、`--verbose`。
+全局选项：`--config`、`--data-dir`、`--json`、`--no-color`、`--quiet`、`--verbose`、`--recover-cache`。
+
+`--verbose` 把文件日志开到 DEBUG 级（默认 INFO），日志写在数据目录的 `logs/dirscope.log`。`--recover-cache` 在数据库损坏时把旧文件改名保存到数据目录，再重建缓存；TUI 启动时遇到同类错误会出现恢复入口。被 Ctrl-C 中断时进程以退出码 130 结束。
 
 JSON 输出使用统一信封：`schema_version`、`command`、`ok`、`data` 或 `error`、`warnings`。
 大小同时给字节数与 `_human` 后缀的格式化字符串。进度与告警走标准错误，标准输出只有结果。

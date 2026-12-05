@@ -1,5 +1,13 @@
 //! DirScope 命令行入口。
 
+/// 向标准输出写一行；下游提前关闭管道时静默退出，不触发 panic。
+macro_rules! safe_println {
+    ($($arg:tt)*) => {{
+        use std::io::Write as _;
+        let _ = writeln!(std::io::stdout(), $($arg)*);
+    }};
+}
+
 mod commands;
 mod exit;
 mod logging;
@@ -20,65 +28,71 @@ use clap::{Parser, Subcommand};
 struct Cli {
     #[command(subcommand)]
     command: Option<Command>,
+    /// Path to the configuration file.
     #[arg(long, global = true)]
     config: Option<PathBuf>,
+    /// Path to the data directory.
     #[arg(long, global = true)]
     data_dir: Option<PathBuf>,
+    /// Disable colored output.
     #[arg(long, global = true)]
     no_color: bool,
+    /// Emit machine-readable JSON.
     #[arg(long, global = true)]
     json: bool,
+    /// Suppress progress and warnings.
     #[arg(long, global = true, short = 'q')]
     quiet: bool,
+    /// Enable debug-level file logging.
     #[arg(long, global = true, short = 'v')]
     verbose: bool,
-    /// 数据库损坏时，把损坏文件改名保存后重建缓存。
+    /// Save a corrupt cache aside and rebuild it.
     #[arg(long, global = true)]
     recover_cache: bool,
 }
 
 #[derive(Subcommand)]
 enum Command {
-    /// 添加一个监控目录。
+    /// Add a watched directory.
     Add {
-        /// 要添加的目录路径，可以多个。
+        /// Directory paths to add; multiple values are accepted.
         paths: Vec<PathBuf>,
     },
-    /// 移除一个监控目录。
+    /// Remove a watched directory.
     Remove {
-        /// 要移除的目录路径。
+        /// Path of the watch to remove.
         path: PathBuf,
-        /// 保留已缓存的扫描数据。
+        /// Keep the cached scan data.
         #[arg(long)]
         keep_data: bool,
     },
-    /// 列出监控目录。
+    /// List watched directories.
     List {
-        /// 排序字段。
+        /// Sort field.
         #[arg(long)]
         sort: Option<String>,
-        /// 升序排列。
+        /// Sort in ascending order.
         #[arg(long)]
         ascending: bool,
     },
-    /// 执行一次扫描。
+    /// Run a scan.
     Scan {
-        /// 要扫描的监控目录路径。
+        /// Watched directories to scan.
         paths: Vec<PathBuf>,
-        /// 扫描全部监控目录。
+        /// Scan every watched directory.
         #[arg(long)]
         all: bool,
-        /// 工作线程数。
+        /// Number of worker threads.
         #[arg(long)]
         jobs: Option<usize>,
     },
-    /// 显示监控目录状态。
+    /// Show watch status.
     Status,
-    /// 生成存储报告。
+    /// Print a storage report.
     Report {
-        /// 监控目录路径，省略时报告全部。
+        /// Watched directory to report; omit for all.
         path: Option<PathBuf>,
-        /// 最大深度。
+        /// Maximum directory depth.
         #[arg(long, default_value_t = 1)]
         depth: u32,
     },

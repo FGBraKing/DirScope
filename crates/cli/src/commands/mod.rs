@@ -77,7 +77,7 @@ fn add(paths: &[PathBuf], ctx: &Context) -> i32 {
         output::json::print(&output::json::success("add", &data, Vec::new()));
     } else {
         for item in &data.added {
-            println!("added  {}  {}", item.id, item.path);
+            safe_println!("added  {}  {}", item.id, item.path);
         }
         for item in &data.failed {
             eprintln!("failed  {}  {}", item.path, item.reason);
@@ -134,7 +134,7 @@ fn remove(path: &std::path::Path, keep_data: bool, ctx: &Context) -> i32 {
     if ctx.json {
         output::json::print(&output::json::success("remove", &data, Vec::new()));
     } else {
-        println!("removed  {}", id);
+        safe_println!("removed  {}", id);
     }
     exit::OK
 }
@@ -287,9 +287,9 @@ fn list(command: &str, sort: Option<&str>, ascending: bool, ctx: &Context) -> i3
                 )
             })
             .collect();
-        println!("{}", output::text::watch_table(&lines));
+        safe_println!("{}", output::text::watch_table(&lines));
         if let Some(total) = &aggregate {
-            println!(
+            safe_println!(
                 "TOTAL  {}  {}  files: {}  dirs: {}",
                 dirscope_core::service::format_size(
                     total.allocated_size,
@@ -443,9 +443,13 @@ fn scan(paths: &[PathBuf], all: bool, ctx: &Context) -> i32 {
                 .as_ref()
                 .map(|text| format!("  reason: {text}"))
                 .unwrap_or_default();
-            println!(
+            safe_println!(
                 "{}  {}  {}  errors: {}{}",
-                result.path, result.state, result.allocated_size, result.error_count, reason
+                result.path,
+                result.state,
+                result.allocated_size,
+                result.error_count,
+                reason
             );
         }
     }
@@ -576,7 +580,7 @@ fn report(path: Option<&std::path::Path>, depth: u32, ctx: &Context) -> i32 {
                 lines
             })
             .collect();
-        println!("{}", output::text::report_tree(&lines));
+        safe_println!("{}", output::text::report_tree(&lines));
     }
     exit::OK
 }

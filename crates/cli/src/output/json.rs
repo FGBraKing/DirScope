@@ -69,7 +69,7 @@ pub fn failure<T: Serialize>(
 /// 输出一个信封到标准输出。
 pub fn print<T: Serialize>(envelope: &Envelope<T>) {
     match serde_json::to_string_pretty(envelope) {
-        Ok(text) => println!("{text}"),
+        Ok(text) => safe_println!("{text}"),
         Err(error) => eprintln!("cannot serialize output: {error}"),
     }
 }
