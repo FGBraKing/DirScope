@@ -1,0 +1,96 @@
+=== mix100k (101001 entries), 5 rounds ===
+round 1 jobs=1  real=0.28s maxrss=6MiB
+   jobs=2  real=0.18s maxrss=6MiB
+   jobs=4  real=0.14s maxrss=6MiB
+   jobs=8  real=0.13s maxrss=6MiB
+   
+round 2 jobs=1  real=0.29s maxrss=6MiB
+   jobs=2  real=0.19s maxrss=6MiB
+   jobs=4  real=0.14s maxrss=6MiB
+   jobs=8  real=0.12s maxrss=6MiB
+   
+round 3 jobs=1  real=0.32s maxrss=6MiB
+   jobs=2  real=0.17s maxrss=6MiB
+   jobs=4  real=0.14s maxrss=6MiB
+   jobs=8  real=0.12s maxrss=6MiB
+   
+round 4 jobs=1  real=0.28s maxrss=6MiB
+   jobs=2  real=0.17s maxrss=6MiB
+   jobs=4  real=0.14s maxrss=6MiB
+   jobs=8  real=0.12s maxrss=6MiB
+   
+round 5 jobs=1  real=0.28s maxrss=6MiB
+   jobs=2  real=0.20s maxrss=6MiB
+   jobs=4  real=0.13s maxrss=6MiB
+   jobs=8  real=0.12s maxrss=6MiB
+   
+--- medians ---
+jobs=1 median=0.28s speedup=1.00x time=100% of serial
+jobs=2 median=0.18s speedup=1.56x time=64% of serial
+jobs=4 median=0.14s speedup=2.00x time=50% of serial
+jobs=8 median=0.12s speedup=2.33x time=43% of serial
+gate: 8 threads need speedup >= 1.30x (time <= 77% of serial)
+=== dirs200k (401001 entries), 5 rounds ===
+round 1 jobs=1  real=9.86s maxrss=105MiB
+   jobs=2  real=7.29s maxrss=110MiB
+   jobs=4  real=5.64s maxrss=110MiB
+   jobs=8  real=5.31s maxrss=110MiB
+   
+round 2 jobs=1  real=9.87s maxrss=110MiB
+   jobs=2  real=7.20s maxrss=110MiB
+   jobs=4  real=7.38s maxrss=109MiB
+   jobs=8  real=7.14s maxrss=112MiB
+   
+round 3 jobs=1  real=11.07s maxrss=110MiB
+   jobs=2  real=7.30s maxrss=110MiB
+   jobs=4  real=5.74s maxrss=110MiB
+   jobs=8  real=5.40s maxrss=110MiB
+   
+round 4 jobs=1  real=8.80s maxrss=110MiB
+   jobs=2  real=7.27s maxrss=109MiB
+   jobs=4  real=5.60s maxrss=110MiB
+   jobs=8  real=5.20s maxrss=110MiB
+   
+round 5 jobs=1  real=8.76s maxrss=110MiB
+   jobs=2  real=6.97s maxrss=109MiB
+   jobs=4  real=4.00s maxrss=110MiB
+   jobs=8  real=5.14s maxrss=110MiB
+   
+--- medians ---
+jobs=1 median=9.86s speedup=1.00x time=100% of serial
+jobs=2 median=7.27s speedup=1.36x time=74% of serial
+jobs=4 median=5.64s speedup=1.75x time=57% of serial
+jobs=8 median=5.31s speedup=1.86x time=54% of serial
+gate: 8 threads need speedup >= 1.30x (time <= 77% of serial)
+=== deep262k (393215 entries), 5 rounds ===
+round 1 jobs=1  real=10.72s maxrss=194MiB
+   jobs=2  real=7.90s maxrss=200MiB
+   jobs=4  real=7.44s maxrss=200MiB
+   jobs=8  real=6.30s maxrss=200MiB
+   
+round 2 jobs=1  real=10.72s maxrss=200MiB
+   jobs=2  real=7.64s maxrss=200MiB
+   jobs=4  real=6.58s maxrss=200MiB
+   jobs=8  real=6.34s maxrss=200MiB
+   
+round 3 jobs=1  real=10.04s maxrss=200MiB
+   jobs=2  real=7.79s maxrss=200MiB
+   jobs=4  real=6.73s maxrss=200MiB
+   jobs=8  real=6.48s maxrss=200MiB
+   
+round 4 jobs=1  real=10.61s maxrss=200MiB
+   jobs=2  real=7.74s maxrss=200MiB
+   jobs=4  real=6.63s maxrss=200MiB
+   jobs=8  real=6.33s maxrss=200MiB
+   
+round 5 jobs=1  real=10.51s maxrss=200MiB
+   jobs=2  real=7.62s maxrss=200MiB
+   jobs=4  real=6.91s maxrss=200MiB
+   jobs=8  real=6.08s maxrss=200MiB
+   
+--- medians ---
+jobs=1 median=10.61s speedup=1.00x time=100% of serial
+jobs=2 median=7.74s speedup=1.37x time=73% of serial
+jobs=4 median=6.73s speedup=1.58x time=63% of serial
+jobs=8 median=6.33s speedup=1.68x time=60% of serial
+gate: 8 threads need speedup >= 1.30x (time <= 77% of serial)

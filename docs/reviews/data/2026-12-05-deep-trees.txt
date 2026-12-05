@@ -1,0 +1,20 @@
+### deep1m (scripts/bench/deep1m.sh, RUNS=2)
+deep1m generated: 524288 leaves
+scan#1  real=39.39s  rss=768MiB
+list#1  real=0.25s  rss=7MiB
+db#1 191MiB
+scan#2  real=44.97s  rss=770MiB
+list#2  real=0.52s  rss=7MiB
+db#2 387MiB
+du      real=37.29s  rss=1MiB
+
+### traversal order A/B on deep262k
+--- depth-first (current, pop_back)
+DFS        12.18 real 0.82 user 7.61 sys  201326592 rss=
+DFS        8.03 real 0.86 user 7.12 sys  203702272 rss=
+--- breadth-first (pop_front)
+BFS        9.17 real 1.16 user 7.61 sys  210206720 rss=
+BFS        8.86 real 1.13 user 7.70 sys  210157568 rss=
+--- depth-first again
+DFS        8.30 real 1.16 user 6.83 sys  210173952 rss=
+DFS        8.70 real 1.17 user 7.44 sys  210157568 rss=
