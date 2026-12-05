@@ -78,7 +78,7 @@ impl Inner {
         };
         match self
             .store
-            .record_attempt(watch_id, status, message.as_deref())
+            .record_attempt(watch_id, status, message.as_deref(), self.clock.now())
         {
             Ok(()) => match error {
                 ScanFatalError::Cancelled => ServiceError::Cancelled,
@@ -129,7 +129,7 @@ impl Inner {
             .snapshots(watch_id)?
             .and_then(|(current, _)| current.totals.total_files.into());
         let token = CancelToken::new();
-        let engine = ScanEngine::new(Arc::clone(&self.fs), policy);
+        let engine = ScanEngine::with_clock(Arc::clone(&self.fs), policy, Arc::clone(&self.clock));
         let run_scan = |scope: ScanScope| -> Result<ScanOutcome, ScanFatalError> {
             let bridge = token.clone();
             let bridge_stop = cancel.clone();

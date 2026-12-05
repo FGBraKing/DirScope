@@ -70,12 +70,13 @@ pub trait Store: Send + Sync {
         outcome: &ScanOutcome,
     ) -> Result<SnapshotMeta, StorageError>;
 
-    /// 记录最近一次失败或取消的尝试。
+    /// 记录最近一次失败或取消的尝试。时间由调用方经注入的时钟提供。
     fn record_attempt(
         &self,
         watch_id: &WatchId,
         status: ScanState,
         message: Option<&str>,
+        at: Timestamp,
     ) -> Result<(), StorageError>;
 
     /// 删除一个监控目录的全部扫描数据。

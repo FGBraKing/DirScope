@@ -12,10 +12,10 @@ use std::sync::Mutex;
 use rusqlite::Connection;
 
 use super::{
-    DirRecord, ErrorEntry, ScanOutcome, ScanState, SnapshotMeta, StorageError, Store, WatchId,
-    WatchStatusRecord,
+    DirRecord, ErrorEntry, ScanOutcome, ScanState, SnapshotMeta, StorageError, Store, Timestamp,
+    WatchId, WatchStatusRecord,
 };
-use crate::service::{Clock, SystemClock};
+use crate::domain::Clock;
 
 /// SQLite 存储。
 pub struct SqliteStore {
@@ -61,10 +61,13 @@ fn configure(connection: &Connection) -> Result<(), StorageError> {
     Ok(())
 }
 
-/// 把损坏的数据库文件改名保存，不直接删除。
-pub fn recover_corrupt_database(data_dir: &Path) -> Result<std::path::PathBuf, StorageError> {
+/// 把损坏的数据库文件改名保存，不直接删除。时间戳由调用方经注入的时钟提供。
+pub fn recover_corrupt_database(
+    data_dir: &Path,
+    clock: &dyn Clock,
+) -> Result<std::path::PathBuf, StorageError> {
     let original = data_dir.join("dirscope.db");
-    let stamp = SystemClock.now().as_nanoseconds();
+    let stamp = clock.now().as_nanoseconds();
     let renamed = data_dir.join(format!("dirscope.db.corrupt-{stamp}"));
     std::fs::rename(&original, &renamed)?;
     // WAL 与 SHM 属于同一个库；留下它们会让重建后的库读到旧内容。
@@ -105,9 +108,10 @@ impl Store for SqliteStore {
         watch_id: &WatchId,
         status: ScanState,
         message: Option<&str>,
+        at: Timestamp,
     ) -> Result<(), StorageError> {
         let mut write = self.write.lock().unwrap_or_else(|e| e.into_inner());
-        queries_maintenance::record_attempt(&mut write, watch_id, status, message)
+        queries_maintenance::record_attempt(&mut write, watch_id, status, message, at)
     }
 
     fn delete_watch_data(&self, watch_id: &WatchId) -> Result<(), StorageError> {

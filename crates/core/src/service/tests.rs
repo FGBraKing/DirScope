@@ -179,6 +179,44 @@ fn service_file_lock_rejects_a_second_scan() {
 }
 
 #[test]
+fn service_scan_uses_injected_clock_for_finished_at() {
+    let now = Timestamp::from_nanoseconds(1_800_000_000_000_000_000).expect("timestamp");
+    let fs = MemFs::builder().dir("/w").file("/w/a", 100).build();
+    let (app, store, _dir) = service_with_store(fs, AppConfig::default());
+    let id = add(&app, "/w");
+    app.scan_blocking(&id, ScanScope::Full, &mut |_| {})
+        .expect("scan");
+    let (current, _) = store.snapshots(&id).expect("snapshots").expect("snapshot");
+    assert_eq!(current.started_at, now);
+    assert_eq!(
+        current.finished_at, now,
+        "scan completion must use the injected clock"
+    );
+}
+
+#[test]
+fn service_failed_scan_records_attempt_at_injected_time() {
+    let now = Timestamp::from_nanoseconds(1_800_000_000_000_000_000).expect("timestamp");
+    let fs = MemFs::builder()
+        .dir("/w")
+        .file("/w/a.txt", 100)
+        .fail_after(2)
+        .build();
+    let (app, store, _dir) = service_with_store(fs, AppConfig::default());
+    let id = add(&app, "/w");
+    app.scan_blocking(&id, ScanScope::Full, &mut |_| {})
+        .expect("first scan");
+    let second = app.scan_blocking(&id, ScanScope::Full, &mut |_| {});
+    assert!(second.is_err(), "second scan must fail");
+    let status = store.watch_status(&id).expect("watch status");
+    assert_eq!(
+        status.last_attempt_at,
+        Some(now),
+        "failed attempt must use the injected clock"
+    );
+}
+
+#[test]
 fn service_stale_status_uses_configured_threshold() {
     let now = Timestamp::from_nanoseconds(1_800_000_000_000_000_000).expect("timestamp");
     let older = Timestamp::from_nanoseconds(now.as_nanoseconds() - 31 * 60 * 1_000_000_000)

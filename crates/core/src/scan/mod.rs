@@ -18,11 +18,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::domain::{
-    DirRecord, ErrorListBuilder, ProgressSnapshot, ScanFatalError, ScanOutcome, ScanScope,
-    ScanState, Timestamp, dir_flags,
+    Clock, DirRecord, ErrorListBuilder, ProgressSnapshot, ScanFatalError, ScanOutcome, ScanScope,
+    ScanState, SystemClock, Timestamp, dir_flags,
 };
 use crate::fs::{DeviceId, EntryKind, EntryStat, FsBackend, InodeKey};
-use crate::service::{Clock, SystemClock};
 
 use self::cancel::CancelToken;
 use self::exclude::{is_excluded, join_path};
@@ -35,12 +34,26 @@ use self::queue::DirQueue;
 pub struct ScanEngine {
     backend: Arc<dyn FsBackend>,
     policy: ScanPolicy,
+    clock: Arc<dyn Clock>,
 }
 
 impl ScanEngine {
-    /// 构造扫描引擎。
+    /// 构造扫描引擎，使用系统时钟。
     pub fn new(backend: Arc<dyn FsBackend>, policy: ScanPolicy) -> Self {
-        Self { backend, policy }
+        Self::with_clock(backend, policy, Arc::new(SystemClock))
+    }
+
+    /// 构造扫描引擎并注入时钟，供服务层与测试控制扫描结束时间。
+    pub fn with_clock(
+        backend: Arc<dyn FsBackend>,
+        policy: ScanPolicy,
+        clock: Arc<dyn Clock>,
+    ) -> Self {
+        Self {
+            backend,
+            policy,
+            clock,
+        }
     }
 
     /// 执行一次扫描。
@@ -167,7 +180,7 @@ impl ScanEngine {
         // 自底向上聚合：每个节点的合计等于直属值加直接子目录合计之和。
         crate::accounting::aggregate::aggregate(&mut nodes);
 
-        let finished_at = SystemClock.now();
+        let finished_at = self.clock.now();
         let status = if errors.total() == 0 {
             ScanState::Complete
         } else {

@@ -11,6 +11,7 @@ pub(crate) fn record_attempt(
     watch_id: &WatchId,
     status: ScanState,
     message: Option<&str>,
+    at: Timestamp,
 ) -> Result<(), StorageError> {
     let transaction = connection.transaction()?;
     let status_text = match status {
@@ -18,9 +19,7 @@ pub(crate) fn record_attempt(
         ScanState::Cancelled => "cancelled",
         _ => "complete",
     };
-    let now = Timestamp::from_nanoseconds(jiff::Timestamp::now().as_nanosecond())
-        .map(|t| t.to_string())
-        .unwrap_or_default();
+    let now = at.to_string();
     transaction.execute(
         "INSERT INTO watch_state (watch_id, current_scan_id, previous_scan_id,
              last_attempt_status, last_attempt_at, last_attempt_message)

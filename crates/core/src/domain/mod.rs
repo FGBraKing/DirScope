@@ -13,5 +13,7 @@ pub use error::{
 pub use scan::{ProgressSnapshot, ScanOutcome, ScanScope, ScanState};
 pub use snapshot::{DirOwn, DirRecord, DirTotals, SnapshotMeta, dir_flags};
 pub use status::{AttemptRecord, DisplayStatus, WatchStatus};
-pub use time::{Timestamp, TimestampError};
+#[cfg(any(test, feature = "test-util"))]
+pub use time::FixedClock;
+pub use time::{Clock, SystemClock, Timestamp, TimestampError};
 pub use watch::{Watch, WatchId, WatchOverrides};

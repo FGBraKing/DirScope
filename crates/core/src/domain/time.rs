@@ -3,6 +3,9 @@
 //! 内部保存自 Unix epoch 起的纳秒整数；对外序列化为固定宽度、9 位小数的
 //! RFC 3339 字符串。固定宽度保证字典序等于时间序，可直接作为数据库的排序键。
 //! 该保证对 epoch 之后、四位年份以内的时间点成立，这也是本项目的全部使用场景。
+//!
+//! 系统时钟是业务代码唯一允许读取的环境时间来源，且只经 [`Clock`] 取得；
+//! 测试注入 [`FixedClock`] 后结果与真实时间无关。
 
 use std::fmt;
 use std::str::FromStr;
@@ -88,6 +91,48 @@ impl<'de> Deserialize<'de> for Timestamp {
     {
         let text = String::deserialize(deserializer)?;
         text.parse().map_err(serde::de::Error::custom)
+    }
+}
+
+/// 当前时间的来源。业务代码不直接读取系统时钟。
+pub trait Clock: Send + Sync {
+    /// 返回调用时刻的 UTC 时间点。
+    fn now(&self) -> Timestamp;
+}
+
+/// 生产环境使用的系统时钟。
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SystemClock;
+
+impl Clock for SystemClock {
+    fn now(&self) -> Timestamp {
+        let nanos = JiffTimestamp::now().as_nanosecond();
+        match Timestamp::from_nanoseconds(nanos) {
+            Ok(ts) => ts,
+            Err(_) => Timestamp::UNIX_EPOCH,
+        }
+    }
+}
+
+/// 测试使用的固定时钟，只在 `test-util` feature 下导出。
+#[cfg(any(test, feature = "test-util"))]
+#[derive(Clone, Debug)]
+pub struct FixedClock {
+    now: Timestamp,
+}
+
+#[cfg(any(test, feature = "test-util"))]
+impl FixedClock {
+    /// 构造一个始终返回同一时间点的时钟。
+    pub fn new(now: Timestamp) -> Self {
+        Self { now }
+    }
+}
+
+#[cfg(any(test, feature = "test-util"))]
+impl Clock for FixedClock {
+    fn now(&self) -> Timestamp {
+        self.now
     }
 }
 

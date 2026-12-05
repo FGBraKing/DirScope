@@ -57,47 +57,11 @@ use crate::config::paths::{default_config_dir, resolve_paths};
 use crate::domain::{ScanFatalError, Timestamp, WatchId};
 use crate::storage::StorageError;
 
-/// 当前时间的来源。业务代码不直接读取系统时钟。
-pub trait Clock: Send + Sync {
-    /// 返回调用时刻的 UTC 时间点。
-    fn now(&self) -> Timestamp;
-}
-
-/// 生产环境使用的系统时钟。
-#[derive(Clone, Copy, Debug, Default)]
-pub struct SystemClock;
-
-impl Clock for SystemClock {
-    fn now(&self) -> Timestamp {
-        let nanos = jiff::Timestamp::now().as_nanosecond();
-        match Timestamp::from_nanoseconds(nanos) {
-            Ok(ts) => ts,
-            Err(_) => Timestamp::UNIX_EPOCH,
-        }
-    }
-}
-
-/// 测试使用的固定时钟，只在 `test-util` feature 下导出。
+// 时钟定义在下层 domain，避免 scan 与 storage 反向依赖 service；这里保留原有公开路径。
+pub use crate::domain::Clock;
 #[cfg(any(test, feature = "test-util"))]
-#[derive(Clone, Debug)]
-pub struct FixedClock {
-    now: Timestamp,
-}
-
-#[cfg(any(test, feature = "test-util"))]
-impl FixedClock {
-    /// 构造一个始终返回同一时间点的时钟。
-    pub fn new(now: Timestamp) -> Self {
-        Self { now }
-    }
-}
-
-#[cfg(any(test, feature = "test-util"))]
-impl Clock for FixedClock {
-    fn now(&self) -> Timestamp {
-        self.now
-    }
-}
+pub use crate::domain::FixedClock;
+pub use crate::domain::SystemClock;
 
 /// 命令行传入的覆盖项。
 #[derive(Clone, Debug, Default)]

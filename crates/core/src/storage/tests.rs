@@ -5,7 +5,7 @@
 
 use crate::domain::{
     DirOwn, DirRecord, DirTotals, ErrorList, ErrorListBuilder, ScanOutcome, ScanScope, ScanState,
-    Timestamp, WatchId, dir_flags,
+    SystemClock, Timestamp, WatchId, dir_flags,
 };
 
 use super::sqlite::SqliteStore;
@@ -132,10 +132,12 @@ fn storage_record_attempt() {
     let dir = tempfile::tempdir().unwrap();
     let id = WatchId::new();
     let store = store(&dir);
+    let at = Timestamp::from_nanoseconds(1_800_000_000_000_000_000).unwrap();
     store
-        .record_attempt(&id, ScanState::Cancelled, Some("user cancelled"))
+        .record_attempt(&id, ScanState::Cancelled, Some("user cancelled"), at)
         .unwrap();
     let status = store.watch_status(&id).unwrap();
+    assert_eq!(status.last_attempt_at, Some(at));
     assert_eq!(status.last_attempt_status, Some(ScanState::Cancelled));
     assert_eq!(
         status.last_attempt_message.as_deref(),
@@ -373,7 +375,7 @@ fn storage_recover_corrupt_database_renames() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("dirscope.db");
     std::fs::write(&path, b"garbage").unwrap();
-    let renamed = super::sqlite::recover_corrupt_database(dir.path()).unwrap();
+    let renamed = super::sqlite::recover_corrupt_database(dir.path(), &SystemClock).unwrap();
     assert!(!path.exists());
     assert!(renamed.exists());
     assert!(renamed.to_string_lossy().contains("dirscope.db.corrupt-"));
@@ -387,7 +389,7 @@ fn storage_recover_corrupt_database_renames_wal_and_shm() {
     std::fs::write(dir.path().join("dirscope.db-wal"), b"wal").unwrap();
     std::fs::write(dir.path().join("dirscope.db-shm"), b"shm").unwrap();
 
-    let renamed = super::sqlite::recover_corrupt_database(dir.path()).unwrap();
+    let renamed = super::sqlite::recover_corrupt_database(dir.path(), &SystemClock).unwrap();
     assert!(!dir.path().join("dirscope.db-wal").exists());
     assert!(!dir.path().join("dirscope.db-shm").exists());
     let name = renamed.file_name().unwrap().to_string_lossy().into_owned();
