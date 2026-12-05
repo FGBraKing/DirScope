@@ -12,15 +12,16 @@ pub(crate) mod queue;
 #[cfg(test)]
 mod tests;
 
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use crate::accounting::classify::{self, Action};
+use crate::accounting::hardlink::HardLinkSet;
 use crate::domain::{
     CancelToken, Clock, DirRecord, ErrorListBuilder, ProgressSnapshot, ScanFatalError, ScanOutcome,
     ScanScope, ScanState, SystemClock, Timestamp, dir_flags,
 };
-use crate::fs::{DeviceId, EntryKind, EntryStat, FsBackend, InodeKey};
+use crate::fs::{DeviceId, EntryStat, FsBackend};
 
 use self::exclude::{is_excluded, join_path};
 use self::node::DirNode;
@@ -105,7 +106,7 @@ impl ScanEngine {
 
         let counter = ProgressCounter::new(started_at, estimate_base);
         let mut errors = ErrorListBuilder::default();
-        let mut hardlinks: HashSet<InodeKey> = HashSet::new();
+        let hardlinks = HardLinkSet::new();
         let mut vanished = 0_u64;
         let mut hardlink_skipped = 0_u64;
         let mut hardlink_skipped_bytes = 0_u64;
@@ -134,7 +135,7 @@ impl ScanEngine {
                                 root_dev,
                                 &mut nodes,
                                 &mut queue,
-                                &mut hardlinks,
+                                &hardlinks,
                                 &mut hardlink_skipped,
                                 &mut hardlink_skipped_bytes,
                                 &mut allocated_is_estimate,
@@ -233,7 +234,7 @@ impl ScanEngine {
         root_dev: DeviceId,
         nodes: &mut Vec<DirNode>,
         queue: &mut DirQueue,
-        hardlinks: &mut HashSet<InodeKey>,
+        hardlinks: &HardLinkSet,
         hardlink_skipped: &mut u64,
         hardlink_skipped_bytes: &mut u64,
         allocated_is_estimate: &mut bool,
@@ -249,8 +250,8 @@ impl ScanEngine {
             return;
         }
 
-        match stat.kind {
-            EntryKind::File => {
+        match classify::classify(stat) {
+            Action::CountFile => {
                 let node = &mut nodes[parent_index as usize];
                 node.own.direct_files += 1;
                 let mut count_size = true;
@@ -275,7 +276,7 @@ impl ScanEngine {
                 }
                 counter.add_entry(stat.blocks.unwrap_or(stat.size).saturating_mul(512), false);
             }
-            EntryKind::Dir => {
+            Action::CountDir => {
                 let skipped =
                     self.policy.same_filesystem && !self.backend.same_device(root_dev, stat.dev);
                 nodes[parent_index as usize].own.direct_dirs += 1;
@@ -309,11 +310,11 @@ impl ScanEngine {
                     queue.push(child_index);
                 }
             }
-            EntryKind::Symlink => {
+            Action::CountSymlink => {
                 nodes[parent_index as usize].own.symlinks += 1;
                 counter.add_entry(0, false);
             }
-            EntryKind::Other => {
+            Action::CountOther => {
                 nodes[parent_index as usize].own.others += 1;
                 counter.add_entry(0, false);
             }
