@@ -208,7 +208,21 @@ roadmap.md 把 Phase 5 分成 5-1（有界并发）、5-2（基准与优化）�
 - Linux 平台实测（目录块、稀疏文件、符号链接）已回填 oq.md 的平台表。
 - **未完成**：5-3 的真实目录手工验收；RV-38 等需要基准的项仍只在本机做。
 
-**5-0e 尚未开始**：RV-18（测试重塑、`MemFs` 按 `test-util` 导出、探针改写）、RV-34（逐篇文档修正）、RV-37（完成标志证据核对）。
+**5-0e 测试与文档（已完成，2026-12-05）**
+
+| 评审项 | 提交 | 证据 |
+|---|---|---|
+| RV-18（坏测试） | `d6c3197` | `service_enqueue_rejects_duplicate_scan` 改为 `hold(1)` 加 `AlreadyScanning` 断言（原来只 sleep 且无断言）；`remove_keep_data_and_report` 把 `report --depth` 断言移到 remove 前，断言 depth 1 不含第 2 层、depth 2 含第 2 层 |
+| RV-18（注入） | `219f684` | `AppService::with_dependencies` 提升到 `test-util`；新增 `test_util::service_with_memfs`；TUI 开发依赖启用该 feature；`cargo test -p dirscope-tui` 26 个快照测试全绿 |
+| RV-18（golden） | `219f684` | 12 个 `.snap` 文件与 `tests/snapshot_support/mod.rs`；渲染文本含样式清单，随机 watch id 归一化为 `<watch-id>`。生成后普通模式重跑 26 passed；把 `overview_empty.snap` 临时加一行后该测试 FAILED 且报 `snapshot mismatch`，恢复后通过 |
+| RV-18（去真实 I/O） | `219f684` | 快照测试不再扫描 `/tmp`，不再用 `chmod` 造权限错误；`grep` 确认仅剩 `progress` 用例里一个作为标签的 `/tmp/scan` 字符串 |
+| RV-18（补测） | `efe229c`、`215172d` | SIGINT 标志与退出码 130、panic hook 保留 unwind、四类启动错误屏、恢复按键映射；TUI lib 从 12 增至 15，CLI 单测 2，全绿；clippy 的可折叠 if 警告在 `215172d` 修复 |
+| RV-34 | `825d4b3`、`fb7bc4d`、`4c7c4e2` | 评审第 10 章的 15 篇文档逐篇对齐：测试与门禁命令、状态与证据、设计文档；新增 ADR-0014 记录「路径可访问性不做缓存」；`scripts/check-docs.mjs` 在每次提交前通过（最终 43 个文档、181 个编号） |
+| RV-37 | `fb7bc4d` | roadmap.md 第 3 章五条验收标准逐条附证据位置与未勾选原因；phase4 计划 4-8 状态矛盾消除；development/README 清单六项重新核对；workflow.md 新增阶段评审关口 |
+
+收口门禁：`cargo fmt --all --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`（core 137、CLI 18+2、TUI lib 15、快照 26、doc-tests 0）与 `scripts/check-docs.mjs` 全绿。
+
+**仍未关闭**：第 7 章六条未决问题待业主逐条确认（确认前保持开放，不进 oq.md）；RV-39 与 5-1 至 5-3 按第 5 章推进。
 
 ## 5. 回到原计划：5-1 至 5-3
 
