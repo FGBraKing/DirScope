@@ -22,6 +22,16 @@ pub fn is_down(key: &KeyEvent) -> bool {
     matches!(key.code, KeyCode::Down | KeyCode::Char('j'))
 }
 
+/// 是否跳到列表首行。
+pub fn is_home(key: &KeyEvent) -> bool {
+    key.code == KeyCode::Home
+}
+
+/// 是否跳到列表末行。
+pub fn is_end(key: &KeyEvent) -> bool {
+    key.code == KeyCode::End
+}
+
 /// 是否为进入/确认。
 pub fn is_enter(key: &KeyEvent) -> bool {
     matches!(

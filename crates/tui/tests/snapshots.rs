@@ -1,16 +1,19 @@
 //! 界面快照测试：用 TestBackend 渲染并断言关键文本。
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use dirscope_core::domain::{ScanScope, Timestamp};
+use dirscope_core::domain::{ProgressSnapshot, ScanScope, Timestamp, WatchId};
 use dirscope_core::service::{
-    AppPaths, AppService, ColorMode, RunOverrides, SortKey, format_absolute_time,
+    AppPaths, AppService, ColorMode, RunOverrides, ScanEvent, SortKey, format_absolute_time,
 };
 use dirscope_tui::app::{App, Overlay as UiOverlay, Screen};
 use dirscope_tui::event::UiEvent;
+use dirscope_tui::strings;
 use dirscope_tui::theme::Theme;
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::style::Color;
+use std::os::unix::fs::PermissionsExt;
+use std::path::PathBuf;
 
 fn terminal(width: u16, height: u16) -> Terminal<TestBackend> {
     Terminal::new(TestBackend::new(width, height)).expect("terminal")
@@ -71,6 +74,7 @@ fn overview_empty_state_snapshot() {
     let text = render_text(&mut term, &app);
     assert!(text.contains("DirScope"), "{text}");
     assert!(text.contains("watches: 0"), "{text}");
+    assert!(text.contains(strings::EMPTY_WATCHES), "{text}");
     assert!(text.contains("? help"), "{text}");
 }
 
@@ -114,6 +118,7 @@ fn add_overlay_snapshot_and_validation() {
     let text = render_text(&mut term, &app);
     assert!(text.contains("Add watch directory"), "{text}");
     assert!(text.contains("/nope"), "{text}");
+    assert!(text.contains(strings::PATH_NOT_FOUND), "{text}");
 }
 
 #[test]
@@ -135,6 +140,17 @@ fn sort_menu_overlay_snapshot() {
     let mut term = terminal(100, 24);
     let text = render_text(&mut term, &app);
     assert!(text.contains("Sort by"), "{text}");
+    for label in [
+        "SizeDesc",
+        "SizeAsc",
+        "NameAsc",
+        "NameDesc",
+        "FilesDesc",
+        "FilesAsc",
+    ] {
+        assert!(text.contains(label), "missing {label} in {text}");
+    }
+    assert!(text.contains(strings::CURRENT_MARK), "{text}");
 }
 
 #[test]
@@ -146,6 +162,10 @@ fn error_list_overlay_snapshot() {
     let mut term = terminal(100, 24);
     let text = render_text(&mut term, &app);
     assert!(text.contains("Scan errors"), "{text}");
+    assert!(
+        text.contains(strings::NO_ERRORS) || text.contains("page:"),
+        "{text}"
+    );
 }
 
 #[test]
@@ -299,4 +319,272 @@ fn theme_reaches_renderer_and_respects_color_switches() {
         assert_eq!(render_text(&mut term, other), colored_text);
         assert_eq!(term.backend().buffer()[(0, 0)].fg, Color::Reset);
     }
+}
+
+/// 构造一个有大量子目录的浏览器，用于验证虚拟化与 Home/End。
+fn many_children_app(count: usize) -> (tempfile::TempDir, tempfile::TempDir, App) {
+    let config = tempfile::tempdir().expect("config dir");
+    let target = tempfile::tempdir().expect("target dir");
+    for index in 0..count {
+        std::fs::create_dir(target.path().join(format!("child-{index:04}"))).expect("child dir");
+    }
+    let svc = service(config.path());
+    let id = svc
+        .add_watch(&target.path().to_string_lossy())
+        .expect("add watch");
+    svc.scan_blocking(&id.id, ScanScope::Full, &mut |_| {})
+        .expect("scan");
+    let mut app = app(svc, (100, 24));
+    app.overview_list.move_to(0, 1, 10);
+    app.handle(key(KeyCode::Enter));
+    assert_eq!(app.screen, Screen::Explorer);
+    (config, target, app)
+}
+
+#[test]
+fn explorer_rows_are_bounded_by_viewport_not_total_children() {
+    let (_config, _target, app) = many_children_app(500);
+    assert_eq!(
+        app.explorer_cache
+            .get("")
+            .expect("root view")
+            .children
+            .len(),
+        500
+    );
+    assert_eq!(app.list_height(), 18);
+    assert!(app.rendered_row_count() <= app.list_height());
+    let mut term = terminal(100, 24);
+    let text = render_text(&mut term, &app);
+    let rendered = text.matches("child-").count();
+    assert!(
+        rendered <= app.list_height(),
+        "rendered rows {rendered} must not exceed viewport {}",
+        app.list_height()
+    );
+    assert!(rendered > 0, "visible rows must still be rendered: {text}");
+}
+
+#[test]
+fn home_and_end_jump_to_first_and_last_visible_row() {
+    let (_config, _target, mut app) = many_children_app(60);
+    app.handle(key(KeyCode::End));
+    assert_eq!(app.explorer_list.cursor(), 59);
+    let (start, end) = app.explorer_list.visible_range(60, app.list_height());
+    assert!(start <= 59 && 59 < end);
+    app.handle(key(KeyCode::Home));
+    assert_eq!(app.explorer_list.cursor(), 0);
+    assert_eq!(app.explorer_list.offset(), 0);
+}
+
+#[test]
+fn progress_event_shows_entries_and_cancel_key_gives_feedback() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let target = tempfile::tempdir().expect("target dir");
+    std::fs::write(target.path().join("f.txt"), b"x").expect("file");
+    let svc = service(dir.path());
+    let id = svc
+        .add_watch(&target.path().to_string_lossy())
+        .expect("add watch");
+    let mut app = app(svc, (100, 24));
+    let progress = ProgressSnapshot {
+        entries: 7,
+        bytes: 1234,
+        errors: 1,
+        started_at: app.service.now_for_ui(),
+        current_path: PathBuf::from("/tmp/scan"),
+        estimate: Some(0.5),
+    };
+    app.handle(UiEvent::Scan(ScanEvent::Progress {
+        watch_id: id.id.clone(),
+        progress,
+    }));
+    let mut term = terminal(100, 24);
+    let text = render_text(&mut term, &app);
+    assert!(text.contains("entries: 7"), "{text}");
+
+    let _ = app.service.enqueue_scan(&id.id, ScanScope::Full);
+    app.handle(key(KeyCode::Char('c')));
+    assert!(
+        app.notice
+            .as_ref()
+            .is_some_and(|notice| notice.contains("cancel")),
+        "cancel key must report feedback: {:?}",
+        app.notice
+    );
+    let text = render_text(&mut term, &app);
+    assert!(text.contains("cancel"), "{text}");
+}
+
+#[test]
+fn details_overlay_shows_watch_and_snapshot_facts() {
+    let (_dir, svc, _id, _finished) = scanned_service("[display]\nrelative_time = false\n");
+    let mut app = app(svc, (100, 24));
+    app.overview_list.move_to(0, 1, 10);
+    let path = app.overview.watches[0].watch.path.display().to_string();
+    app.handle(key(KeyCode::Char('i')));
+    assert!(matches!(app.overlay, Some(UiOverlay::Details(_))));
+    let mut term = terminal(100, 24);
+    let text = render_text(&mut term, &app);
+    assert!(text.contains(&path), "{text}");
+    assert!(text.contains("scan "), "{text}");
+    assert!(text.contains("files:"), "{text}");
+}
+
+#[test]
+fn error_list_overlay_shows_real_entries_instead_of_placeholder() {
+    let config = tempfile::tempdir().expect("config dir");
+    let target = tempfile::tempdir().expect("target dir");
+    let blocked = target.path().join("blocked");
+    std::fs::create_dir(&blocked).expect("blocked dir");
+    std::fs::set_permissions(&blocked, std::fs::Permissions::from_mode(0o000))
+        .expect("remove permissions");
+    let svc = service(config.path());
+    let id = svc
+        .add_watch(&target.path().to_string_lossy())
+        .expect("add watch");
+    svc.scan_blocking(&id.id, ScanScope::Full, &mut |_| {})
+        .expect("scan");
+    let total = svc
+        .explorer(&id.id, "", SortKey::default())
+        .expect("view")
+        .snapshot
+        .errors_total;
+    std::fs::set_permissions(&blocked, std::fs::Permissions::from_mode(0o755))
+        .expect("restore permissions");
+    assert!(total > 0, "fixture should produce a scan error");
+
+    let mut app = app(svc, (100, 24));
+    app.overview_list.move_to(0, 1, 10);
+    app.handle(key(KeyCode::Char('e')));
+    let mut term = terminal(100, 24);
+    let text = render_text(&mut term, &app);
+    assert!(text.contains("Scan errors"), "{text}");
+    assert!(text.contains("blocked"), "{text}");
+}
+
+#[test]
+fn explorer_empty_state_is_explicit() {
+    let config = tempfile::tempdir().expect("config dir");
+    let target = tempfile::tempdir().expect("target dir");
+    let svc = service(config.path());
+    let id = svc
+        .add_watch(&target.path().to_string_lossy())
+        .expect("add watch");
+    svc.scan_blocking(&id.id, ScanScope::Full, &mut |_| {})
+        .expect("scan");
+    let app = into_explorer(app(svc, (100, 24)));
+    let mut term = terminal(100, 24);
+    let text = render_text(&mut term, &app);
+    assert!(text.contains(strings::EMPTY_CHILDREN), "{text}");
+}
+
+#[test]
+fn finished_error_is_rendered_with_reason() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let mut app = app(service(dir.path()), (100, 24));
+    app.handle(UiEvent::Scan(ScanEvent::Finished {
+        watch_id: WatchId::new(),
+        result: Err("disk offline".to_owned()),
+    }));
+    let mut term = terminal(100, 24);
+    let text = render_text(&mut term, &app);
+    assert!(text.contains(strings::SCAN_FAILED), "{text}");
+    assert!(text.contains("disk offline"), "{text}");
+}
+
+#[test]
+fn add_overlay_keeps_service_error_visible() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let target = tempfile::tempdir().expect("target dir");
+    let svc = service(dir.path());
+    let duplicate = svc
+        .add_watch(&target.path().to_string_lossy())
+        .expect("add watch");
+    let mut app = app(svc, (100, 24));
+    // 直接构造一个“校验通过”的表单，令 Enter 走到 service.add_watch 并收到重复路径错误。
+    app.overlay = Some(UiOverlay::AddPath(Box::new(dirscope_tui::app::AddForm {
+        input: dirscope_tui::widgets::text_input::TextInput {
+            value: duplicate.path.display().to_string(),
+            cursor: 0,
+        },
+        validation: strings::READY_TO_ADD.to_owned(),
+        can_add: true,
+    })));
+    app.handle(key(KeyCode::Enter));
+    assert!(
+        matches!(app.overlay, Some(UiOverlay::AddPath(_))),
+        "overlay must stay open so the service error is visible"
+    );
+    let mut term = terminal(100, 24);
+    let text = render_text(&mut term, &app);
+    assert!(text.contains(strings::ADD_FAILED), "{text}");
+}
+
+#[test]
+fn sort_menu_lists_six_keys_and_enter_applies_selection() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let mut app = app(service(dir.path()), (100, 24));
+    app.handle(key(KeyCode::Char('s')));
+    app.handle(key(KeyCode::Down));
+    app.handle(key(KeyCode::Down));
+    app.handle(key(KeyCode::Enter));
+    assert_eq!(app.overview_sort, SortKey::NameAsc);
+    assert!(app.overlay.is_none());
+    app.handle(key(KeyCode::Char('s')));
+    let mut term = terminal(100, 24);
+    let text = render_text(&mut term, &app);
+    assert!(text.contains("> NameAsc"), "{text}");
+    assert!(text.contains(strings::CURRENT_MARK), "{text}");
+}
+
+#[test]
+fn overview_shows_status_total_estimate_errors_and_overlap() {
+    let config = tempfile::tempdir().expect("config dir");
+    let target = tempfile::tempdir().expect("target dir");
+    let inner = target.path().join("inner");
+    std::fs::create_dir(&inner).expect("inner dir");
+    let svc = service(config.path());
+    let outer = svc
+        .add_watch(&target.path().to_string_lossy())
+        .expect("add outer");
+    let inner_watch = svc.add_watch(&inner.to_string_lossy()).expect("add inner");
+    for id in [outer.id, inner_watch.id] {
+        svc.scan_blocking(&id, ScanScope::Full, &mut |_| {})
+            .expect("scan");
+    }
+    let app = app(svc, (100, 24));
+    let mut term = terminal(100, 24);
+    let text = render_text(&mut term, &app);
+    assert!(text.contains(strings::OVERLAP), "{text}");
+    assert!(text.contains(strings::ESTIMATED), "{text}");
+    assert!(text.contains("files:"), "{text}");
+    assert!(text.contains("err:"), "{text}");
+}
+
+#[test]
+fn long_paths_are_truncated_with_ellipsis() {
+    let config = tempfile::tempdir().expect("config dir");
+    let target = tempfile::tempdir().expect("target dir");
+    let long_name = "x".repeat(90);
+    std::fs::create_dir(target.path().join(&long_name)).expect("long dir");
+    std::fs::write(target.path().join(&long_name).join("f.txt"), b"x").expect("file");
+    let svc = service(config.path());
+    let id = svc
+        .add_watch(&target.path().to_string_lossy())
+        .expect("add watch");
+    svc.scan_blocking(&id.id, ScanScope::Full, &mut |_| {})
+        .expect("scan");
+    let app = into_explorer(app(svc, (100, 24)));
+    let mut term = terminal(100, 24);
+    let text = render_text(&mut term, &app);
+    assert!(text.contains('…'), "{text}");
+    assert!(
+        !text.contains(&long_name),
+        "long path must be truncated: {text}"
+    );
+    assert!(
+        text.lines().all(|line| line.len() <= 100),
+        "rendered lines must respect terminal width: {text}"
+    );
 }
