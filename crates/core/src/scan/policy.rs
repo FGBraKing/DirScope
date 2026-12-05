@@ -4,7 +4,8 @@ use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
 
 /// 一次扫描生效的配置。
 pub struct ScanPolicy {
-    /// 工作线程数，至少为 1。4-2 只实现串行，大于 1 时按 1 处理。
+    /// 工作线程数，至少为 1。MVP 保持串行，大于 1 时按 1 处理；
+    /// 5-1 实测未达并发收益门槛，此键标为预留（OQ-01）。
     pub jobs: usize,
     /// 是否包含隐藏条目。
     pub include_hidden: bool,

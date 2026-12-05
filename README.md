@@ -83,7 +83,7 @@ JSON 输出使用统一信封：`schema_version`、`command`、`ok`、`data` 或
 
 ```toml
 [scan]
-jobs = 0                    # 0 用内置默认值，1 为串行
+jobs = 0                    # 预留键：MVP 恒为串行，大于 0 也按串行处理
 include_hidden = true
 same_filesystem = true
 
