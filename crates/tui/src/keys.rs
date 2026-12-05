@@ -47,3 +47,8 @@ pub fn is_back(key: &KeyEvent) -> bool {
         KeyCode::Backspace | KeyCode::Left | KeyCode::Char('h')
     )
 }
+
+/// Whether the key toggles breadcrumb selection in the explorer.
+pub fn is_breadcrumb(key: &KeyEvent) -> bool {
+    key.code == KeyCode::Char('b')
+}

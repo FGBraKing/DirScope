@@ -225,12 +225,38 @@ fn render_explorer(frame: &mut Frame<'_>, area: Rect, app: &App, prefs: DisplayP
     let Some(view) = app.explorer_cache.get(path) else {
         return;
     };
+    let title = match app.breadcrumb {
+        Some(selected) => {
+            let names = std::iter::once(view.watch.path.display().to_string())
+                .chain(
+                    path.split('/')
+                        .filter(|part| !part.is_empty())
+                        .map(str::to_owned),
+                )
+                .collect::<Vec<_>>();
+            let selected = selected.min(names.len().saturating_sub(1));
+            names
+                .iter()
+                .enumerate()
+                .map(|(index, name)| {
+                    if index == selected {
+                        format!("[{name}]")
+                    } else {
+                        name.clone()
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(" / ")
+        }
+        None => format!("{}  /{}", view.watch.path.display(), path),
+    };
+    let title_style = if app.breadcrumb.is_some() {
+        app.theme.style(Role::Selected)
+    } else {
+        app.theme.style(Role::Title)
+    };
     frame.render_widget(
-        Paragraph::new(fit(
-            &format!("{}  /{}", view.watch.path.display(), path),
-            area.width as usize,
-        ))
-        .style(app.theme.style(Role::Title)),
+        Paragraph::new(fit(&title, area.width as usize)).style(title_style),
         head1,
     );
     let partial = view.dir.flags & dirscope_core::domain::dir_flags::TOTALS_PARTIAL != 0;
@@ -357,7 +383,7 @@ fn render_explorer(frame: &mut Frame<'_>, area: Rect, app: &App, prefs: DisplayP
         Paragraph::new(fit(&status_line(app, &status_text), area.width as usize)),
         status,
     );
-    frame.render_widget(Paragraph::new(strings::HELP_HINT), help);
+    frame.render_widget(Paragraph::new(strings::EXPLORER_HELP_HINT), help);
 }
 
 fn row_style(app: &App, index: usize) -> ratatui::style::Style {

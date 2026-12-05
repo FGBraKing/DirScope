@@ -4,6 +4,8 @@
 pub const TITLE: &str = "DirScope";
 /// Help hint.
 pub const HELP_HINT: &str = "? help  q quit  c cancel";
+/// Explorer help hint.
+pub const EXPLORER_HELP_HINT: &str = "? help  q overview  b crumb  c cancel";
 /// Message for a terminal that is too small.
 pub const TOO_SMALL: &str = "Terminal too small";
 /// Estimated-value marker.
@@ -105,7 +107,7 @@ pub const ERRORS_HINT: &str = "PgUp/PgDn pages  Esc close";
 /// Overlay-close hint.
 pub const CLOSE_HINT: &str = "Esc close";
 /// Help body text.
-pub const HELP_BODY: &str = "? help  q quit  c cancel scan  a add  d remove  s sort  i details  e errors  r refresh subtree  R refresh all  Home/End first/last";
+pub const HELP_BODY: &str = "? help  q quit  c cancel scan  b crumb  a add  d remove  s sort  i details  e errors  r refresh subtree  R refresh all  Home/End first/last";
 /// Removal-confirmation body text.
 pub const REMOVE_BODY: &str = "Remove this watch and its scan data? [y/N]";
 /// Quit-confirmation body text.

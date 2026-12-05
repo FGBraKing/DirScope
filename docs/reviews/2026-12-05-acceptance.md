@@ -64,3 +64,16 @@
 | 全量门禁 | 通过 | `cargo fmt --all --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace` 共 217 项通过、`node scripts/check-docs.mjs` 校验 48 个文档与 188 个编号 |
 
 未覆盖：长时间运行下的调度漂移、休眠唤醒后的首次到期时刻、真实终端里观察第 30 秒的重绘；CLI 的一次性命令不启动调度线程（ADR-0017 的设计）。
+
+## 6. 7-2 面包屑导航的自动化验收（2026-12-06）
+
+决策见 [ADR-0018](../decision/0018-breadcrumb-navigation.md)：按 `b` 在浏览器标题行选择从监控根到当前目录的任意一级，不新增布局行。原始门禁输出：[data/2026-12-06-breadcrumb-gates.txt](./data/2026-12-06-breadcrumb-gates.txt)。
+
+| 项 | 自动化结果 | 证据 |
+|---|---|---|
+| 路径层级 | 通过 | `explorer_ancestor_paths_cover_root_and_each_level` 断言空路径、`a`、`a/b` 分别得到 1、2、3 级 |
+| 选择与跳转 | 通过 | `explorer_breadcrumb_snapshot_and_jump` 从 `a/b` 按 `b` 选中当前级，两次 `h` 回到根，Enter 后路径为空且选择态清空 |
+| 渲染 | 通过 | [explorer_breadcrumb.snap](../../crates/tui/tests/snapshots/explorer_breadcrumb.snap) 首行为 `/w / a / [b]`；[explorer_navigation.snap](../../crates/tui/tests/snapshots/explorer_navigation.snap) 帮助行为 `? help  q overview  b crumb  c cancel` |
+| 全量门禁 | 通过 | `cargo fmt --all --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace` 共 219 项通过、`node scripts/check-docs.mjs` 校验 49 个文档与 188 个编号 |
+
+未覆盖：窄终端下极长路径的选中级被截断后的定位；真实终端里 `b`、`h/l`、Enter 的手感与按键延迟。

@@ -199,8 +199,10 @@ CLI 与 TUI 必须经过同一个应用服务层，不允许各自实现业务�
  (own files)           41.20 GiB              6.4%        -        -
  ! shard_09            inaccessible             -        -        -
 
- Backspace parent  r refresh  e errors  s sort  i info  ? help  q overview
+ Backspace parent  b crumb  r refresh  e errors  s sort  i info  ? help  q overview
 ```
+
+浏览器中按 `b` 后，头部路径切换为从监控根到当前目录的面包屑；选中级用方括号标出，`h`/`←` 向根、`l`/`→` 向当前目录，`Enter` 跳转，`Esc` 或 `b` 取消。跳转只读取已扫描数据，不触发新的扫描（ADR-0018）。
 
 **键位**
 
@@ -208,6 +210,7 @@ CLI 与 TUI 必须经过同一个应用服务层，不允许各自实现业务�
 |---|---|---|
 | `↑` `↓` 或 `k` `j` | 移动选择 | 移动选择 |
 | `Enter` 或 `→` 或 `l` | 进入监控目录 | 进入子目录 |
+| `b` | 无操作 | 进入/退出面包屑选择；选择时 `h`/`←` 向根、`l`/`→` 向当前目录、`Enter` 跳转、`Esc` 取消 |
 | `Backspace` 或 `←` 或 `h` | 无操作 | 返回父目录；已在根目录时返回总览 |
 | `Esc` | 关闭弹层 | 关闭弹层；没有弹层时返回总览 |
 | `PgUp` `PgDn` `Home` `End` | 翻页、跳到首尾 | 翻页、跳到首尾 |

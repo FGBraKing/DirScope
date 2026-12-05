@@ -224,6 +224,34 @@ fn explorer_navigation_snapshot() {
     assert_eq!(app.screen, Screen::Overview);
 }
 
+#[test]
+fn explorer_breadcrumb_snapshot_and_jump() {
+    let (_dir, mut app) = deep_scanned_app();
+    app.handle(key(KeyCode::Enter));
+    app.handle(key(KeyCode::Enter));
+    assert_eq!(
+        app.explorer.as_ref().map(|(_, path)| path.as_str()),
+        Some("a/b")
+    );
+
+    app.handle(key(KeyCode::Char('b')));
+    assert_eq!(app.breadcrumb, Some(2));
+    let mut term = terminal(100, 24);
+    let text = render_text(&mut term, &app);
+    assert!(text.contains("/w / a / [b]"), "{text}");
+    snapshot_support::assert_snapshot("explorer_breadcrumb", &term);
+
+    app.handle(key(KeyCode::Char('h')));
+    app.handle(key(KeyCode::Char('h')));
+    assert_eq!(app.breadcrumb, Some(0));
+    app.handle(key(KeyCode::Enter));
+    assert_eq!(
+        app.explorer.as_ref().map(|(_, path)| path.as_str()),
+        Some("")
+    );
+    assert_eq!(app.breadcrumb, None);
+}
+
 /// Prepares a snapshot with subdirectories and returns the service, watch id, and snapshot time.
 fn scanned_service(
     config: &str,
@@ -246,6 +274,22 @@ fn scanned_service(
     let view = svc.explorer(&id.id, "", SortKey::default()).expect("view");
     let finished = view.snapshot.finished_at;
     (dir, svc, id.id, finished)
+}
+
+fn deep_scanned_app() -> (tempfile::TempDir, App) {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let fs = MemFs::builder()
+        .dir("/w")
+        .dir("/w/a")
+        .dir("/w/a/b")
+        .dir("/w/a/b/c")
+        .file("/w/a/b/c/f.txt", 5)
+        .build();
+    let svc = service_with_fs(dir.path(), fs, "");
+    let id = svc.add_watch("/w").expect("add watch");
+    svc.scan_blocking(&id.id, ScanScope::Full, &mut |_| {})
+        .expect("scan");
+    (dir, into_explorer(app(svc, (100, 24))))
 }
 
 fn into_explorer(mut app: App) -> App {

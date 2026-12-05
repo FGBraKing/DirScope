@@ -139,6 +139,8 @@ pub struct App {
     pub explorer_sort: SortKey,
     /// Browser list state.
     pub explorer_list: ListView,
+    /// Selected breadcrumb level in the browser.
+    pub breadcrumb: Option<usize>,
     /// Latest progress event, stored per watched directory.
     pub scan_progress: HashMap<WatchId, ProgressSnapshot>,
     /// Current time.
@@ -182,6 +184,7 @@ impl App {
             explorer_cache: HashMap::new(),
             explorer_sort: SortKey::default(),
             explorer_list: ListView::default(),
+            breadcrumb: None,
             scan_progress: HashMap::new(),
             now: clock_now,
             tick_count: 0,
@@ -190,6 +193,22 @@ impl App {
             size,
             notice: None,
         }
+    }
+
+    /// Relative paths from the watch root to `path`, inclusive.
+    pub fn explorer_ancestor_paths(path: &str) -> Vec<String> {
+        let mut paths = vec![String::new()];
+        let mut current = String::new();
+        for part in path.split('/').filter(|part| !part.is_empty()) {
+            if current.is_empty() {
+                current = part.to_owned();
+            } else {
+                current.push('/');
+                current.push_str(part);
+            }
+            paths.push(current.clone());
+        }
+        paths
     }
 
     /// Whether the terminal is too small.
@@ -346,6 +365,10 @@ impl App {
     }
 
     fn handle_explorer_key(&mut self, key: &KeyEvent) {
+        if self.breadcrumb.is_some() {
+            self.handle_breadcrumb_key(key);
+            return;
+        }
         let len = self.current_children_count();
         let height = self.list_height();
         if keys::is_up(key) {
@@ -361,6 +384,10 @@ impl App {
             self.enter_child();
         } else if keys::is_back(key) {
             self.go_parent();
+        } else if keys::is_breadcrumb(key) {
+            if let Some((_, path)) = &self.explorer {
+                self.breadcrumb = Some(Self::explorer_ancestor_paths(path).len() - 1);
+            }
         } else if key.code == crossterm::event::KeyCode::Char('a') {
             self.overlay = Some(Overlay::AddPath(Box::default()));
         } else if key.code == crossterm::event::KeyCode::Char('d') {
@@ -395,6 +422,38 @@ impl App {
         } else if key.code == crossterm::event::KeyCode::Esc || keys::is_quit(key) {
             self.screen = Screen::Overview;
             self.explorer = None;
+            self.breadcrumb = None;
+        }
+        self.dirty = true;
+    }
+
+    fn handle_breadcrumb_key(&mut self, key: &KeyEvent) {
+        let Some((watch, path)) = self.explorer.clone() else {
+            self.breadcrumb = None;
+            self.dirty = true;
+            return;
+        };
+        let paths = Self::explorer_ancestor_paths(&path);
+        let Some(selected) = self.breadcrumb else {
+            self.dirty = true;
+            return;
+        };
+        if keys::is_breadcrumb(key) || key.code == KeyCode::Esc {
+            self.breadcrumb = None;
+        } else if keys::is_back(key) {
+            self.breadcrumb = Some(selected.saturating_sub(1));
+        } else if key.code == KeyCode::Char('l') || key.code == KeyCode::Right {
+            self.breadcrumb = Some((selected + 1).min(paths.len() - 1));
+        } else if key.code == KeyCode::Enter {
+            let target = paths.get(selected).cloned().unwrap_or_else(|| path.clone());
+            self.breadcrumb = None;
+            if target != path {
+                self.set_explorer_path(watch, target);
+            }
+        } else if keys::is_quit(key) {
+            self.screen = Screen::Overview;
+            self.explorer = None;
+            self.breadcrumb = None;
         }
         self.dirty = true;
     }
@@ -563,13 +622,18 @@ impl App {
             .map(|view| view.watch.id.clone())
     }
 
+    fn set_explorer_path(&mut self, watch: WatchId, path: String) {
+        self.explorer = Some((watch, path));
+        self.explorer_list = ListView::default();
+        self.breadcrumb = None;
+        self.reload_explorer();
+    }
+
     fn enter_explorer(&mut self) {
         let Some(watch) = self.selected_watch_id() else {
             return;
         };
-        self.explorer = Some((watch, String::new()));
-        self.explorer_list = ListView::default();
-        self.reload_explorer();
+        self.set_explorer_path(watch, String::new());
         self.screen = Screen::Explorer;
     }
 
@@ -589,9 +653,7 @@ impl App {
         } else {
             format!("{path}/{}", child.record.name)
         };
-        self.explorer = Some((watch, next_path));
-        self.explorer_list = ListView::default();
-        self.reload_explorer();
+        self.set_explorer_path(watch, next_path);
     }
 
     fn go_parent(&mut self) {
@@ -601,15 +663,14 @@ impl App {
         if path.is_empty() {
             self.screen = Screen::Overview;
             self.explorer = None;
+            self.breadcrumb = None;
             return;
         }
         let parent = match path.rsplit_once('/') {
             Some((parent, _)) => parent.to_owned(),
             None => String::new(),
         };
-        self.explorer = Some((watch, parent));
-        self.explorer_list = ListView::default();
-        self.reload_explorer();
+        self.set_explorer_path(watch, parent);
     }
 
     fn refresh_subtree(&mut self) {
@@ -644,6 +705,7 @@ impl App {
                 self.notice = Some(strings::PATH_NOT_IN_SNAPSHOT.to_owned());
                 self.screen = Screen::Overview;
                 self.explorer = None;
+                self.breadcrumb = None;
             }
         }
     }
@@ -686,6 +748,15 @@ mod tests {
             ScanScope::Subtree {
                 path: "a/x".to_owned()
             }
+        );
+    }
+
+    #[test]
+    fn explorer_ancestor_paths_cover_root_and_each_level() {
+        assert_eq!(App::explorer_ancestor_paths(""), vec![String::new()]);
+        assert_eq!(
+            App::explorer_ancestor_paths("a/b"),
+            vec![String::new(), "a".to_owned(), "a/b".to_owned()]
         );
     }
 
