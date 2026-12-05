@@ -13,14 +13,14 @@ Phase 4 动工之前定下来的"**怎么写代码、按什么流程写、门禁
 
 ## 动工前检查清单
 
-2026-12-05 重新核对，六项全部满足；证据见 [roadmap.md](../roadmap.md) 第 1 章与 [稳定化计划](../plans/2026-12-05-remediation-plan.md) 第 4.8 节。
+2026-12-05 重新核对，六项全部满足；证据见 [roadmap.md](../roadmap.md) 第 1 章与[处理记录](../reviews/2026-12-05-remediation.md)。
 
 - [x] Phase 3 的设计评审通过，decision/0005 至 0011 的状态改为"已确认"。
 - [x] dependencies.md 里的生产依赖清单得到确认；RV-35 删除零引用依赖后再次核对。
 - [x] macOS 上的平台行为实测（oq.md 的 V-01 至 V-06）已完成，结论回填到 spec.md 第 2 章。
 - [x] oq.md 里阻塞 4-1 与 4-2 的问题已经解决：OQ-11、OQ-05、OQ-10、OQ-16。
 - [x] 仓库已经初始化，分支策略按 workflow.md。
-- [x] Linux 验证环境就绪（OQ-11）：用 `ssh <linux-host>` 的 Ubuntu，格式检查、lint、全部测试已通过；真实目录验收留到 5-3。
+- [x] Linux 验证环境就绪（OQ-11）：用 `ssh <linux-host>` 的 Ubuntu，格式检查、lint、全部测试已通过；真实目录的手工验收已取消，见[验收记录](../reviews/2026-12-05-acceptance.md)。
 
 ## 贯穿全程的约束
 

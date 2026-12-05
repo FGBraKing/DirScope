@@ -30,4 +30,4 @@
 
 ## 关联
 
-RV-16；处理计划第 3 章第 2 项；spec.md 第 5 章；design/scanning.md 的排除规则一节。
+RV-16；ADR-0016 第 2 项；spec.md 第 5 章；design/scanning.md 的排除规则一节。

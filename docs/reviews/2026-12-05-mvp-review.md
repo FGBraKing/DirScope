@@ -5,13 +5,13 @@
 | 状态 | 完成，待业主确认处理范围 |
 | 日期 | 2026-12-05 |
 | 评审对象 | 提交 `049176b`（Phase 4 收口）的全部代码、测试与文档 |
-| 关联文档 | [基准报告](./2026-12-05-benchmark.md)（实测数据）、[处理计划](../plans/2026-12-05-remediation-plan.md)（处理顺序）、[spec.md](../spec.md)（规格）、[architecture.md](../architecture.md)（架构） |
+| 关联文档 | [基准报告](./2026-12-05-benchmark.md)（实测数据）、[ADR-0016](../decision/0016-mvp-review-remediation.md)（处理决定）、[处理记录](./2026-12-05-remediation.md)（执行与证据）、[spec.md](../spec.md)（规格）、[architecture.md](../architecture.md)（架构） |
 
 ## 0. 文档定位
 
 本文回答"**实现与规格、设计之间有哪些偏差，有哪些缺陷，证据是什么**"。
 
-- 实测数据在基准报告里；先修什么、怎么修在处理计划里。本文每条只给修复方向。
+- 实测数据在基准报告里；先修什么、怎么修在 ADR-0016 里。本文每条只给修复方向。
 - 评审项统一编号 `RV-xx`。级别分四档：**阻断**（丢数据或程序不可用）、**高**（P0 需求未达到规格）、**中**（行为不符或存在隐患）、**低**（整洁与约定）。
 - 每条证据标注来源：**实测** 指运行真实二进制得到的输出，**探针** 指在仓库副本里加测试得到的结果，**阅读** 指从代码得出但没有单独运行验证。
 
@@ -403,7 +403,7 @@ requirement.md 的 80 条功能需求里有 77 条是 P0，下表逐条对照。
 |---|---|
 | `docs/README.md` | "状态"一节仍写着 Phase 3 等待评审。文档地图里 reviews/ 一行与"查看验证结果"的阅读顺序已在本次补上，"状态"一节留待处理计划确定结论后更新 |
 | `docs/roadmap.md` 第 1、3 章 | Phase 5 未开始；MVP 验收标准五项全部未勾选，与 Phase 4 计划的"最终验收"结论矛盾 |
-| `docs/plans/phase4-implementation-plan.md` 第 6.2、8 章 | 见 RV-37 |
+| Phase 4 实施计划第 6.2、8 章（该文件已在执行完后删除） | 见 RV-37 |
 | `docs/development/README.md` | "动工前检查清单"有四项未勾选，其中 Linux 验证环境确实没有就绪 |
 | `docs/design/testing.md` 第 1、5、7 章 | 测试位置（`tests/*.rs`、`benches/`、`tests/snapshots/`）、随机树"喂给 MemFs"、golden 文件比对，都与实际不符 |
 | `docs/development/quality-gates.md` 第 1 章 | 列出的两条命令不存在：`UPDATE_SNAPSHOTS=1` 没有实现，`cargo bench -p dirscope-core --bench scan` 没有对应的 `benches/` 目录 |

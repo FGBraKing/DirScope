@@ -7,7 +7,7 @@
 
 ## 背景
 
-RV-17 发现 `ScanPolicy.count_dir_overhead` 在生产代码里恒为 `false`，与 D-08 的裁决不符。处理计划第 3 章第 3 项要求先在 Linux 上实测再定。
+RV-17 发现 `ScanPolicy.count_dir_overhead` 在生产代码里恒为 `false`，与 D-08 的裁决不符。ADR-0016 第 3 项要求先在 Linux 上实测再定。
 
 2026-12-05 在 `ssh <linux-host>` 的 Ubuntu 26.04.1（单核、ext2/ext3 类型输出）上用临时目录实测：
 
@@ -40,4 +40,4 @@ macOS 的 APFS 数据见 oq.md 的 V-01：目录 `st_blocks` 恒为 0。
 
 ## 关联
 
-RV-17；D-08；处理计划第 3 章第 3 项；oq.md 的 V-01、V-06；spec.md 第 2 章。
+RV-17；D-08；ADR-0016 第 3 项；oq.md 的 V-01、V-06；spec.md 第 2 章。

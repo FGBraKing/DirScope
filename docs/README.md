@@ -6,6 +6,7 @@
 
 | 文档 | 回答的问题 | 所属阶段 |
 |---|---|---|
+| [task.md](./task.md) | 最初的任务书：产品要求、口径、各阶段的原始指令 | 动工之前 |
 | [intent.md](./intent.md) | 为什么做、给谁做、不做什么 | Phase 1 |
 | [requirement.md](./requirement.md) | 做什么、边界在哪里、怎么追溯到 task.md | Phase 1 |
 | [spec.md](./spec.md) | 对外行为与数值口径：可验证的规格 | Phase 2 与规格定义 |
@@ -16,14 +17,15 @@
 | [design/](./design/README.md) | 每个部分具体怎么实现 | Phase 3 |
 | [development/](./development/README.md) | 怎么写代码、按什么流程写、门禁是什么 | Phase 4 之前 |
 | [reviews/](./reviews/README.md) | 做过哪些评审与基准、发现了什么 | Phase 5 起 |
-| [plans/](./plans/) | 按阶段推进的实施计划，以及评审后的处理计划 | 全程 |
+| [plans/](./plans/) | 当前在推进什么：只放正在执行的计划 | 全程 |
 
 ## 阅读顺序
 
 - 了解产品：intent.md → requirement.md → roadmap.md。
 - 评审设计：architecture.md → decision/ 里待评审的记录 → design/。
 - 开始实现：development/ → roadmap.md 的 4-1 → 这一步对应的 design/ 文档。
-- 查看验证结果：reviews/ 的索引 → 最新一篇评审报告与基准报告；处理计划在 plans/。
+- 查看验证结果：reviews/ 的索引 → 最新一组评审报告、基准报告、处理记录、验收记录。
+- 接手当前工作：plans/ 里最新的那篇计划 → 它引用的决策与设计。
 
 ## 维护规则
 
@@ -38,7 +40,10 @@
    | 步骤编号与完成标志 | roadmap.md |
    | 风险（R、T、AR） | roadmap.md 第 5 章 |
    | 开放问题（V、OQ） | oq.md |
-   | 评审项（RV）与基准读数 | reviews/ 里最新的一组评审文档 |
+   | 评审项（RV）、基准读数、处理与验收的证据 | reviews/ 里最新的一组评审文档 |
+| 评审后怎么处理的决定 | decision/0016 |
+
+   plans/ 是临时目录：计划只描述"接下来做什么"。执行过程中产生的、需要长期保留的内容（决定、实测数据、执行证据、已知限制）要及时移到上表对应的文档里，然后删除执行完的计划。
 
 2. **放不进任何一篇的内容**，先问它回答哪个问题，再决定去哪里；都放不进去就新开一篇，不要塞进现有的文档。
 3. **改决策不改历史**。变更时新增一篇决策记录，旧记录只改状态。
@@ -67,4 +72,4 @@
 
 ## 状态
 
-Phase 1 至 Phase 4 已完成并确认（Phase 4 于 2026-12-05 通过 MVP 评审）。Phase 5 进行中：5-0 稳定化已完成；5-1 并发在验收后重开，原型在三种形态上过了 30% 门槛，是否并入待业主决定；5-2 的欠账已补测，数据在[基准报告](./reviews/2026-12-05-benchmark.md)第 13 章；5-3 剩余的真实终端手工验收由业主执行。MVP 验收标准五条中三条勾选，两条保持开放，理由见 [roadmap.md](./roadmap.md) 第 3 章。执行状态见 [plans/2026-12-05-remediation-plan.md](./plans/2026-12-05-remediation-plan.md) 第 4.8 节。
+Phase 1 至 Phase 5 已完成并确认（2026-12-05）。MVP 评审的 39 条评审项全部关闭，处理决定见 [ADR-0016](./decision/0016-mvp-review-remediation.md)，执行证据见[处理记录](./reviews/2026-12-05-remediation.md)。扫描默认使用 4 个工作线程（[ADR-0015](./decision/0015-bounded-concurrency.md)）。MVP 验收标准五条中三条勾选、两条保持开放，原因见 [roadmap.md](./roadmap.md) 第 3 章；Linux 端的手工验收已取消，如实记为未验证（[验收记录](./reviews/2026-12-05-acceptance.md)）。接下来的方向见 [plans/](./plans/) 里最新的计划。

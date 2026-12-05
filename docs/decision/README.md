@@ -20,6 +20,8 @@
 | [ADR-0012](./0012-exclude-pattern-semantics.md) | 排除规则的匹配语义 | 已确认（2026-12-05） | 任意层级同名条目，`*` 跨分隔符 |
 | [ADR-0013](./0013-directory-inode-overhead.md) | 目录自身 inode 占用 | 已确认（2026-12-05） | D-08 计入；Linux 生效，APFS 等效为 0 |
 | [ADR-0014](./0014-path-accessibility.md) | 路径可访问性不做缓存 | 已确认（2026-12-05） | 查询时用规范路径实时派生 |
+| [ADR-0015](./0015-bounded-concurrency.md) | 扫描默认使用有界并发 | 已确认（2026-12-05） | 默认 4 与逻辑核心数的较小者 |
+| [ADR-0016](./0016-mvp-review-remediation.md) | MVP 评审后的处理决定 | 已确认（2026-12-05） | 14 项，第 5 项由 ADR-0015 取代 |
 
 ## 状态流转
 
