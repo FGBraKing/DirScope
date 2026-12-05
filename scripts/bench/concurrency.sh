@@ -6,6 +6,9 @@
 # 报告各档的中位数与相对 1 线程的加速比。先做一次不计入的预热。
 # 判定门槛（业主确认）：暖缓存下 8 线程的吞吐比串行至少高 30%，即中位数耗时不超过串行的 77%。
 # 需要 `scan --jobs` 大于 1 时走并行路径的实现（exp/concurrency 分支）。
+# 半冷一轮：树闲置几分钟后，用 SKIP_WARMUP=1 RUNS=1 JOBS="<顺序>" 跑，树的第一次读数就是结果。
+# 冷状态只能落在一个线程数上，所以换顺序再测一轮来对冲；半冷读数只用来回答 T-03
+# （冷缓存下并发是否反而更慢），不作为门槛依据。
 
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
@@ -46,8 +49,10 @@ for tree in "$@"; do
   }
 
   {
-    echo "=== $tree ($(find "$root" | wc -l | tr -d ' ') entries), $RUNS rounds ==="
-    scan_with 1 warmup >/dev/null
+    echo "=== $tree ($(find "$root" | wc -l | tr -d ' ') entries), $RUNS rounds, warmup=${SKIP_WARMUP:+skipped} ==="
+    if [ "${SKIP_WARMUP:-0}" != 1 ]; then
+      scan_with 1 warmup >/dev/null
+    fi
     for round in $(seq 1 "$RUNS"); do
       printf 'round %s ' "$round"
       for jobs in $JOBS; do
