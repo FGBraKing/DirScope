@@ -124,8 +124,14 @@ impl ScanEngine {
                     let mut processed = 0_u64;
                     for entry in entries {
                         processed += 1;
-                        if processed.is_multiple_of(256) && cancel.is_set() {
-                            return Err(ScanFatalError::Cancelled);
+                        if processed.is_multiple_of(256) {
+                            if cancel.is_set() {
+                                return Err(ScanFatalError::Cancelled);
+                            }
+                            // 宽目录可能长时间待在同一个 read_dir 里，按节流间隔发进度。
+                            if counter.due() {
+                                progress(counter.snapshot(&current_path));
+                            }
                         }
                         match entry {
                             Ok(stat) => self.process_entry(

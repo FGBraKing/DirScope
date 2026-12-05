@@ -443,11 +443,7 @@ fn service_errors_and_report() {
 
 #[test]
 fn service_running_scan_without_progress_is_running() {
-    let fs = MemFs::builder()
-        .dir("/w")
-        .file("/w/a", 1)
-        .hold(1)
-        .build();
+    let fs = MemFs::builder().dir("/w").file("/w/a", 1).hold(1).build();
     let (app, _dir) = service(fs.clone());
     let id = add(&app, "/w");
     app.enqueue_scan(&id, ScanScope::Full).expect("enqueue");

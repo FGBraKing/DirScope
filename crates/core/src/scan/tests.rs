@@ -2,8 +2,10 @@
 // 固定装置失败时直接 panic 能定位到具体用例，这里允许 unwrap/expect。
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use std::path::Path;
+use std::io;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use super::ScanEngine;
 use super::policy::{ScanPolicy, build_exclude};
@@ -11,6 +13,7 @@ use crate::domain::{
     CancelToken, ProgressSnapshot, ScanFatalError, ScanScope, ScanState, Timestamp,
 };
 use crate::fs::mem::MemFs;
+use crate::fs::{DeviceId, EntryError, EntryStat, FsBackend, PathInfo};
 
 fn run(fs: MemFs, root: &str, scope: ScanScope, policy: ScanPolicy) -> crate::domain::ScanOutcome {
     let engine = ScanEngine::new(Arc::new(fs), policy);
@@ -24,6 +27,71 @@ fn run(fs: MemFs, root: &str, scope: ScanScope, policy: ScanPolicy) -> crate::do
             &|_| {},
         )
         .expect("scan should finish")
+}
+
+#[derive(Clone)]
+struct SlowFs {
+    inner: MemFs,
+    delay: Duration,
+}
+
+impl FsBackend for SlowFs {
+    fn stat_root(&self, path: &Path) -> Result<DeviceId, EntryError> {
+        self.inner.stat_root(path)
+    }
+
+    fn stat_path(&self, path: &Path) -> Result<PathInfo, EntryError> {
+        self.inner.stat_path(path)
+    }
+
+    fn read_dir(
+        &self,
+        dir: &Path,
+    ) -> Result<Box<dyn Iterator<Item = Result<EntryStat, EntryError>> + Send>, EntryError> {
+        let iter = self.inner.read_dir(dir)?;
+        let delay = self.delay;
+        Ok(Box::new(iter.map(move |entry| {
+            std::thread::sleep(delay);
+            entry
+        })))
+    }
+
+    fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
+        self.inner.canonicalize(path)
+    }
+
+    fn same_device(&self, a: DeviceId, b: DeviceId) -> bool {
+        self.inner.same_device(a, b)
+    }
+}
+
+#[test]
+fn scan_emits_progress_inside_a_wide_directory() {
+    let mut builder = MemFs::builder().dir("/w");
+    for index in 0..600 {
+        builder = builder.file(&format!("/w/f{index}"), 1);
+    }
+    let fs = SlowFs {
+        inner: builder.build(),
+        delay: Duration::from_millis(1),
+    };
+    let progress = std::cell::RefCell::new(Vec::new());
+    let engine = ScanEngine::new(Arc::new(fs), ScanPolicy::default());
+    engine
+        .run(
+            Path::new("/w"),
+            ScanScope::Full,
+            &CancelToken::new(),
+            Timestamp::UNIX_EPOCH,
+            None,
+            &|snapshot| progress.borrow_mut().push(snapshot),
+        )
+        .expect("scan should finish");
+    let count = progress.borrow().len();
+    assert!(
+        count > 1,
+        "a wide directory must emit progress while traversing, got {count} event(s)"
+    );
 }
 
 #[test]
