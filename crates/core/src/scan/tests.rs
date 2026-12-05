@@ -4,6 +4,7 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -62,6 +63,87 @@ impl FsBackend for SlowFs {
     fn same_device(&self, a: DeviceId, b: DeviceId) -> bool {
         self.inner.same_device(a, b)
     }
+}
+
+struct ExhaustedFs {
+    inner: MemFs,
+    spent: Arc<AtomicBool>,
+    forever: bool,
+}
+
+impl FsBackend for ExhaustedFs {
+    fn stat_root(&self, path: &Path) -> Result<DeviceId, EntryError> {
+        self.inner.stat_root(path)
+    }
+
+    fn stat_path(&self, path: &Path) -> Result<PathInfo, EntryError> {
+        self.inner.stat_path(path)
+    }
+
+    fn read_dir(
+        &self,
+        dir: &Path,
+    ) -> Result<Box<dyn Iterator<Item = Result<EntryStat, EntryError>> + Send>, EntryError> {
+        if self.forever || !self.spent.swap(true, Ordering::SeqCst) {
+            return Err(EntryError::new(
+                crate::domain::EntryErrorKind::ResourceExhausted,
+                "too many open files",
+            ));
+        }
+        self.inner.read_dir(dir)
+    }
+
+    fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
+        self.inner.canonicalize(path)
+    }
+
+    fn same_device(&self, a: DeviceId, b: DeviceId) -> bool {
+        self.inner.same_device(a, b)
+    }
+}
+
+#[test]
+fn scan_retries_resource_exhaustion_before_failing() {
+    let fs = ExhaustedFs {
+        inner: MemFs::builder().dir("/w").file("/w/a", 1).build(),
+        spent: Arc::new(AtomicBool::new(false)),
+        forever: false,
+    };
+    let engine = ScanEngine::new(Arc::new(fs), ScanPolicy::default());
+    let outcome = engine
+        .run(
+            Path::new("/w"),
+            ScanScope::Full,
+            &CancelToken::new(),
+            Timestamp::UNIX_EPOCH,
+            None,
+            &|_| {},
+        )
+        .expect("resource exhaustion must be retried");
+    assert_eq!(outcome.status, ScanState::Complete);
+    assert_eq!(outcome.dirs[0].own.direct_files, 1);
+}
+
+#[test]
+fn scan_fails_after_retries_are_exhausted() {
+    let fs = ExhaustedFs {
+        inner: MemFs::builder().dir("/w").file("/w/a", 1).build(),
+        spent: Arc::new(AtomicBool::new(false)),
+        forever: true,
+    };
+    let engine = ScanEngine::new(Arc::new(fs), ScanPolicy::default());
+    let result = engine.run(
+        Path::new("/w"),
+        ScanScope::Full,
+        &CancelToken::new(),
+        Timestamp::UNIX_EPOCH,
+        None,
+        &|_| {},
+    );
+    assert!(
+        matches!(&result, Err(ScanFatalError::Internal(message)) if message.contains("resource exhausted")),
+        "repeated resource exhaustion must abort the scan: {result:?}"
+    );
 }
 
 #[test]

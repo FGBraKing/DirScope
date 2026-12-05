@@ -14,15 +14,17 @@ mod tests;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use crate::accounting::classify::{self, Action};
 use crate::accounting::hardlink::HardLinkSet;
 use crate::domain::{
-    CancelToken, Clock, DirRecord, ErrorListBuilder, ProgressSnapshot, ScanFatalError, ScanOutcome,
-    ScanScope, ScanState, SystemClock, Timestamp, dir_flags,
+    CancelToken, Clock, DirRecord, EntryErrorKind, ErrorListBuilder, ProgressSnapshot,
+    ScanFatalError, ScanOutcome, ScanScope, ScanState, SystemClock, Timestamp, dir_flags,
 };
-use crate::fs::{DeviceId, EntryStat, FsBackend};
+use crate::fs::{DeviceId, EntryError, EntryStat, FsBackend};
 
+use self::error_class::exhausted;
 use self::exclude::{is_excluded, join_path};
 use self::node::DirNode;
 use self::policy::ScanPolicy;
@@ -119,7 +121,7 @@ impl ScanEngine {
             let current_path = self.absolute_path(root, &nodes[index as usize].path);
             let relative = nodes[index as usize].path.clone();
 
-            match self.backend.read_dir(&current_path) {
+            match self.read_dir_with_retry(&current_path, cancel) {
                 Ok(entries) => {
                     let mut processed = 0_u64;
                     for entry in entries {
@@ -149,7 +151,7 @@ impl ScanEngine {
                             ),
                             Err(error) => {
                                 // 文件条目在扫描中消失不算错误；其他条目级错误不中断遍历。
-                                if error.vanished {
+                                if error_class::entry_vanished(&error) {
                                     vanished += 1;
                                 } else {
                                     let path = join_path(&relative, "<unknown>");
@@ -161,6 +163,13 @@ impl ScanEngine {
                     }
                 }
                 Err(error) => {
+                    if exhausted(&error) {
+                        // 资源耗尽是引擎级故障：退避重试仍失败就中止，不交付残缺快照。
+                        return Err(ScanFatalError::Internal(format!(
+                            "resource exhausted: {}",
+                            error.message
+                        )));
+                    }
                     if index == 0 {
                         // 根目录读不到就没有任何数据可交付；返回致命错误，避免覆盖上一份快照。
                         return Err(ScanFatalError::RootInaccessible(error.message));
@@ -229,6 +238,32 @@ impl ScanEngine {
         } else {
             root.join(relative)
         }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    /// 目录读取遇到资源耗尽时按 10/20 ms 退避重试，最多三次。
+    fn read_dir_with_retry(
+        &self,
+        path: &Path,
+        cancel: &CancelToken,
+    ) -> Result<Box<dyn Iterator<Item = Result<EntryStat, EntryError>> + Send>, EntryError> {
+        const ATTEMPTS: u32 = 3;
+        for attempt in 0..ATTEMPTS {
+            match self.backend.read_dir(path) {
+                Ok(entries) => return Ok(entries),
+                Err(error) if exhausted(&error) && attempt + 1 < ATTEMPTS => {
+                    std::thread::sleep(Duration::from_millis(10_u64 << attempt));
+                    if cancel.is_set() {
+                        return Err(EntryError::new(EntryErrorKind::Other, "scan cancelled"));
+                    }
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        Err(EntryError::new(
+            EntryErrorKind::ResourceExhausted,
+            "resource exhausted after retries",
+        ))
     }
 
     #[allow(clippy::too_many_arguments)]
