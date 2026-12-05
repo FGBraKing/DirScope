@@ -15,12 +15,15 @@
 | [decision/](./decision/README.md) | 做过哪些决定，为什么 | 全程 |
 | [design/](./design/README.md) | 每个部分具体怎么实现 | Phase 3 |
 | [development/](./development/README.md) | 怎么写代码、按什么流程写、门禁是什么 | Phase 4 之前 |
+| [reviews/](./reviews/README.md) | 做过哪些评审与基准、发现了什么 | Phase 5 起 |
+| [plans/](./plans/) | 按阶段推进的实施计划，以及评审后的处理计划 | 全程 |
 
 ## 阅读顺序
 
 - 了解产品：intent.md → requirement.md → roadmap.md。
 - 评审设计：architecture.md → decision/ 里待评审的记录 → design/。
 - 开始实现：development/ → roadmap.md 的 4-1 → 这一步对应的 design/ 文档。
+- 查看验证结果：reviews/ 的索引 → 最新一篇评审报告与基准报告；处理计划在 plans/。
 
 ## 维护规则
 
@@ -35,6 +38,7 @@
    | 步骤编号与完成标志 | roadmap.md |
    | 风险（R、T、AR） | roadmap.md 第 5 章 |
    | 开放问题（V、OQ） | oq.md |
+   | 评审项（RV）与基准读数 | reviews/ 里最新的一组评审文档 |
 
 2. **放不进任何一篇的内容**，先问它回答哪个问题，再决定去哪里；都放不进去就新开一篇，不要塞进现有的文档。
 3. **改决策不改历史**。变更时新增一篇决策记录，旧记录只改状态。
