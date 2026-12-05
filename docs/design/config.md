@@ -29,6 +29,7 @@
 优先级与规则：
 
 - 配置文件的位置：命令行 `--config <file>` 优先，它所在的目录同时作为配置目录（清单文件也在这里）。
+- 只给出 `--data-dir` 而没有 `--config` 时，配置目录取数据目录：`config.toml`（不存在则用默认值）与 `watchlist.toml` 都在这里。这样 `--data-dir` 单独就能把一次运行完全隔离，不读写平台默认的配置目录（NFR-D-02）。
 - 数据目录：命令行 `--data-dir`，其次是配置里的 `storage.data_dir`，最后是平台默认值。
 - `config.toml` 不存在时使用默认值，不自动创建。`watchlist.toml` 不存在时视同空清单。
 - 数据目录不存在时创建，连同 `locks/` 与 `logs/`。

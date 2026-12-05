@@ -47,7 +47,8 @@ pub use views::{
     WatchReport, WatchView,
 };
 
-use std::path::PathBuf;
+use std::env;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::config::app_config::{AppConfig, load_config_file};
@@ -85,13 +86,26 @@ pub struct AppPaths {
     pub data_dir: PathBuf,
 }
 
+/// 把可能相对的数据目录转成绝对路径，因为配置文件要放进它里面。
+fn absolute(path: &Path) -> Result<PathBuf, ConfigError> {
+    if path.is_absolute() {
+        return Ok(path.to_path_buf());
+    }
+    Ok(env::current_dir()?.join(path))
+}
+
 impl AppPaths {
     /// 先定位配置文件并读取其中的 `storage.data_dir`，再解析全部路径。
     /// 命令行 `--data-dir` 优先于配置文件。
+    ///
+    /// 只给出 `--data-dir` 而没有 `--config` 时，配置目录也取数据目录：
+    /// 清单文件跟着配置目录走，否则 `--data-dir` 只隔离了数据库，
+    /// `add` 仍会写进用户平台默认目录里的清单（NFR-D-02）。
     pub fn resolve(overrides: &RunOverrides) -> Result<Self, ServiceError> {
-        let config_file = match overrides.config.as_deref() {
-            Some(path) => path.to_path_buf(),
-            None => default_config_dir()?.join("config.toml"),
+        let config_file = match (overrides.config.as_deref(), overrides.data_dir.as_deref()) {
+            (Some(path), _) => path.to_path_buf(),
+            (None, Some(data_dir)) => absolute(data_dir)?.join("config.toml"),
+            (None, None) => default_config_dir()?.join("config.toml"),
         };
         let (config, _warnings) = load_config_file(&config_file)?;
         let resolved = resolve_paths(

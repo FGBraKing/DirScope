@@ -352,6 +352,58 @@ fn storage_data_dir_from_config_is_used() {
     assert!(!dir.path().join("dirscope.db").exists());
 }
 
+/// 只传 `--data-dir` 时，清单与配置也必须落在数据目录里，
+/// 不得读写用户平台默认的配置目录（NFR-D-02）。
+#[test]
+fn data_dir_alone_keeps_watchlist_out_of_default_config_dir() {
+    let home = tempfile::tempdir().expect("fake home");
+    let dir = tempfile::tempdir().expect("temp dir");
+    let data = dir.path().join("data");
+    let watch = dir.path().join("watch");
+    std::fs::create_dir_all(&watch).expect("create watch dir");
+    let run = |args: &[&str]| {
+        Command::new(bin())
+            .args(args)
+            .arg("--data-dir")
+            .arg(&data)
+            // 把所有平台默认位置都指进临时的 HOME，断言才有判别力。
+            .env("HOME", home.path())
+            .env("XDG_CONFIG_HOME", home.path().join("xdg-config"))
+            .env("XDG_DATA_HOME", home.path().join("xdg-data"))
+            .output()
+            .expect("run binary")
+    };
+
+    let added = run(&["add", watch.to_str().expect("utf-8 path")]);
+    assert_eq!(
+        added.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&added.stderr)
+    );
+
+    let watchlist = std::fs::read_to_string(data.join("watchlist.toml"))
+        .expect("watchlist lives in the data dir");
+    assert!(watchlist.contains("watch"), "{watchlist}");
+    for default_location in [
+        home.path().join("Library/Application Support/dirscope"),
+        home.path().join(".config/dirscope"),
+        home.path().join("xdg-config/dirscope"),
+        home.path().join("xdg-data/dirscope"),
+    ] {
+        assert!(
+            !default_location.exists(),
+            "data-dir alone must not touch {}",
+            default_location.display()
+        );
+    }
+
+    let listed = run(&["list"]);
+    assert_eq!(listed.status.code(), Some(0));
+    let output = stdout(&listed);
+    assert!(output.contains("/watch"), "{output}");
+}
+
 #[test]
 fn text_output_uses_display_units_and_precision() {
     let dir = tempfile::tempdir().expect("temp dir");

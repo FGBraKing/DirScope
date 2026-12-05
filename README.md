@@ -34,7 +34,7 @@ dirscope
 - macOS：`~/Library/Application Support/dirscope/`
 - Linux：`$XDG_CONFIG_HOME/dirscope` 或 `~/.config/dirscope`；数据在 `$XDG_DATA_HOME/dirscope`
 
-可以用 `--config <file>` 与 `--data-dir <dir>` 覆盖。
+可以用 `--config <file>` 与 `--data-dir <dir>` 覆盖。只传 `--data-dir <dir>` 时，清单与配置也放在该目录下（`watchlist.toml`、可选的 `config.toml`），适合把一次运行完全隔离出来，例如做基准或试用。
 
 ## CLI 用法
 

@@ -98,7 +98,7 @@ impl AppService {
 }
 ```
 
-`RunOverrides` 是命令行传入的覆盖项：数据目录与并发度。
+`RunOverrides` 是命令行传入的覆盖项：配置文件、数据目录与并发度。只给出数据目录时，配置文件与清单也定位到数据目录（规则见 [config.md](./config.md) 第 2 章）。
 
 ## 4. 启动
 
