@@ -636,6 +636,103 @@ fn scan_mount_skipped_when_same_filesystem() {
 }
 
 #[test]
+fn serial_and_parallel_mount_skipping_agree() {
+    let build = || {
+        MemFs::builder()
+            .dir("/w")
+            .mount("/w/mnt", crate::fs::DeviceId(2))
+            .file("/w/mnt/f", 1000)
+            .build()
+    };
+    for jobs in [1, 4] {
+        let outcome = run_with_jobs(build(), "/w", ScanScope::Full, ScanPolicy::default(), jobs);
+        let mount = outcome
+            .dirs
+            .iter()
+            .find(|dir| dir.path == "mnt")
+            .unwrap_or_else(|| panic!("missing mount node with jobs={jobs}"));
+        assert_eq!(mount.own.direct_files, 0, "jobs={jobs}");
+        assert_eq!(mount.own.logical_size, 0, "jobs={jobs}");
+        assert!(!outcome.dirs.iter().any(|dir| dir.path == "mnt/f"));
+    }
+}
+
+/// Filesystem that panics while reading one directory, to check worker failure isolation.
+#[derive(Clone)]
+struct PanicFs {
+    inner: MemFs,
+    panic_at: PathBuf,
+}
+
+impl FsBackend for PanicFs {
+    fn stat_root(&self, path: &Path) -> Result<DeviceId, EntryError> {
+        self.inner.stat_root(path)
+    }
+
+    fn stat_path(&self, path: &Path) -> Result<PathInfo, EntryError> {
+        self.inner.stat_path(path)
+    }
+
+    fn stat_follow(&self, path: &Path) -> Result<FollowStat, EntryError> {
+        self.inner.stat_follow(path)
+    }
+
+    fn read_dir(
+        &self,
+        dir: &Path,
+    ) -> Result<Box<dyn Iterator<Item = Result<EntryStat, EntryError>> + Send>, EntryError> {
+        if dir == self.panic_at {
+            panic!("injected worker panic");
+        }
+        self.inner.read_dir(dir)
+    }
+
+    fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
+        self.inner.canonicalize(path)
+    }
+
+    fn same_device(&self, a: DeviceId, b: DeviceId) -> bool {
+        self.inner.same_device(a, b)
+    }
+}
+
+#[test]
+fn worker_panic_fails_scan_within_bounded_time() {
+    let mut builder = MemFs::builder().dir("/w");
+    for index in 0..12 {
+        builder = builder.dir(&format!("/w/child-{index:02}"));
+    }
+    let fs = PanicFs {
+        inner: builder.build(),
+        panic_at: PathBuf::from("/w/child-03"),
+    };
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let engine = ScanEngine::new(Arc::new(fs), ScanPolicy::default()).with_jobs(4);
+        let result = engine.run(
+            Path::new("/w"),
+            ScanScope::Full,
+            &CancelToken::new(),
+            Timestamp::UNIX_EPOCH,
+            None,
+            &|_| {},
+        );
+        let message = match result {
+            Ok(_) => "unexpected success".to_owned(),
+            Err(error) => error.to_string(),
+        };
+        let _ = sender.send(message);
+    });
+    let message = receiver
+        .recv_timeout(Duration::from_secs(5))
+        .expect("a worker panic must not hang the scan");
+    assert!(
+        message.contains("panic") || message.contains("internal"),
+        "unexpected result: {message}"
+    );
+}
+
+#[test]
 fn scan_crosses_mount_when_allowed() {
     let fs = MemFs::builder()
         .dir("/w")

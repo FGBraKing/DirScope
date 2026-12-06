@@ -288,19 +288,23 @@ impl ScanEngine {
             scratch.top_candidates[index as usize] = visit.top_files;
             for child in visit.children {
                 let child_index = nodes.len() as u32;
+                let mount_skipped = child.mount_skipped;
                 nodes.push(child_record(
                     Some(index),
                     parent_depth + 1,
                     child.name,
                     child.relative,
-                    child.mount_skipped,
+                    mount_skipped,
                 ));
                 scratch.top_candidates.push(Vec::new());
-                queue.push(PendingDir {
-                    index: child_index,
-                    actual_path: child.actual_path,
-                    ancestors: child.ancestors,
-                });
+                // Cross-filesystem children are recorded but never traversed, matching the parallel path.
+                if !mount_skipped {
+                    queue.push(PendingDir {
+                        index: child_index,
+                        actual_path: child.actual_path,
+                        ancestors: child.ancestors,
+                    });
+                }
             }
             if ctx.counter.due() {
                 progress(ctx.counter.snapshot(&current_path));
@@ -447,6 +451,10 @@ impl ScanEngine {
             let Some(pending) = self.take_dir(ctx, shared) else {
                 return Ok(());
             };
+            // `take_dir` has registered this worker in `active`. The guard releases it on every
+            // exit path, including a panic inside `visit_dir`; a panic also sets `abort` so peers
+            // waiting on an empty stack stop instead of parking forever.
+            let _active = ActiveGuard { shared };
             let index = pending.index;
             let current_path = pending.actual_path;
             let ancestors = pending.ancestors;
@@ -455,7 +463,7 @@ impl ScanEngine {
                 let node = &nodes[index as usize];
                 (node.path.clone(), node.depth)
             };
-            let visit = match self.visit_dir(
+            let visit = self.visit_dir(
                 ctx,
                 index,
                 &relative,
@@ -463,14 +471,7 @@ impl ScanEngine {
                 &ancestors,
                 state,
                 None,
-            ) {
-                Ok(visit) => visit,
-                Err(error) => {
-                    // The failing thread must also release `active`; otherwise waiting threads never see "all work done".
-                    shared.active.fetch_sub(1, Ordering::SeqCst);
-                    return Err(error);
-                }
-            };
+            )?;
 
             {
                 let mut nodes = shared.nodes.lock().unwrap_or_else(|e| e.into_inner());
@@ -502,8 +503,6 @@ impl ScanEngine {
                     }
                 }
             }
-            // All subdirectories have been registered; this thread no longer holds a directory.
-            shared.active.fetch_sub(1, Ordering::SeqCst);
             // Worker threads do not invoke progress callbacks; they only record the current directory; callbacks are emitted by the initiating thread.
             *ctx.current.lock().unwrap_or_else(|e| e.into_inner()) =
                 Some(std::sync::Arc::from(current_path));
@@ -933,6 +932,23 @@ struct Child {
     ancestors: Arc<Vec<InodeKey>>,
     /// On another filesystem: register the node but do not descend into it.
     mount_skipped: bool,
+}
+
+/// RAII release of one worker's `active` slot. On unwind from a worker panic, it also records an
+/// internal failure so peers parked in `take_dir` exit instead of waiting forever.
+struct ActiveGuard<'a> {
+    shared: &'a SharedWalk,
+}
+
+impl Drop for ActiveGuard<'_> {
+    fn drop(&mut self) {
+        self.shared.active.fetch_sub(1, Ordering::SeqCst);
+        if std::thread::panicking() {
+            let mut abort = self.shared.abort.lock().unwrap_or_else(|e| e.into_inner());
+            abort
+                .get_or_insert_with(|| ScanFatalError::Internal("scan worker panicked".to_owned()));
+        }
+    }
 }
 
 /// Mutable state shared between threads during parallel traversal.

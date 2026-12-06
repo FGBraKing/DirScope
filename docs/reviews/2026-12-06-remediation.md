@@ -33,3 +33,11 @@
 - **修复前**：`--jobs` 无上限；逗号碰撞；`blocks=None` 进度膨胀 512 倍；多处 `+=` 在 debug 溢出、`by_kind` 回绕；非法父节点静默通过；测试用 `queued_count` 暴露在公共 API。
 - **修复后**：越界参数退出 2；摘要区分逗号；进度与统计一致；极值饱和；非法父节点在 debug 断言失败；`queued_count` 对外不可见。
 - **门禁**：`cargo fmt --all --check` 退出 0；`cargo clippy --workspace --all-targets -- -D warnings` 退出 0；`cargo test --workspace` 为 5 + 26 + 186 + 20 + 40 + 1 doctest = 278 passed、0 failed；`node scripts/check-docs.mjs` → `文档校验通过（66 个文档，188 个已定义的编号）`。
+
+### P3 扫描引擎串行/并行语义一致（CR-02、CR-03）
+
+- **变更**：串行遍历对跨文件系统子目录只登记节点、不入队，与并行路径一致；新增 `ActiveGuard`，在任何退出路径（含 panic unwind）释放 `active`，panic 时写入 `Internal` 中止信号，其它 worker 在 `take_dir` 退出而不是持续 park。
+- **失败测试先行**：`serial_and_parallel_mount_skipping_agree` 修复前 `jobs=1` 时挂载节点的 `direct_files` 非零（断言 `left == right failed: jobs=1`）；`worker_panic_fails_scan_within_bounded_time` 修复前 5 秒内无结果，测试以 `a worker panic must not hang the scan` 失败。两处修复后均通过。
+- **修复前**：`jobs=1` 跨挂载点统计文件与字节；一次 worker panic 永久占用 `active` 槽位，整次扫描挂起。
+- **修复后**：`jobs=1/4` 对挂载点一致（`direct_files=0`、`logical_size=0`）；注入 panic 后立即返回 `internal error: scan worker panicked`。
+- **门禁**：`cargo fmt --all --check` 退出 0；`cargo clippy --workspace --all-targets -- -D warnings` 退出 0（按提示把 `match` 改为 `?`）；`cargo test --workspace` 为 5 + 26 + 188 + 20 + 40 + 1 doctest = 280 passed、0 failed；`node scripts/check-docs.mjs` → `文档校验通过（66 个文档，188 个已定义的编号）`。
