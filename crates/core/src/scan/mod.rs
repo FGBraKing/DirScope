@@ -34,7 +34,7 @@ use self::exclude::{is_excluded, join_path};
 use self::node::{ScanScratch, child_record, seal_records};
 use self::policy::ScanPolicy;
 use self::progress::ProgressCounter;
-use self::queue::DirQueue;
+use self::queue::{DirQueue, PendingDir};
 
 /// The scan engine, holding one filesystem backend and one effective configuration.
 pub struct ScanEngine {
@@ -123,9 +123,12 @@ impl ScanEngine {
         };
         let root_node = child_record(None, root_depth, root_name, subtree_prefix, false);
         let mut scratch = ScanScratch::default();
-        scratch.actual_paths.push(root_actual_path);
-        scratch.ancestors.push(Arc::clone(&root_ancestors));
         scratch.top_candidates.push(Vec::new());
+        let root_pending = PendingDir {
+            index: 0,
+            actual_path: root_actual_path,
+            ancestors: Arc::clone(&root_ancestors),
+        };
 
         let jobs = self.worker_count();
         let walk_context = WalkContext {
@@ -137,8 +140,14 @@ impl ScanEngine {
             hardlinks: HardLinkSet::new(),
             top_file_inodes: Mutex::new(HashSet::new()),
         };
-        let (mut nodes, mut scratch, state) =
-            self.walk(&walk_context, jobs, root_node, scratch, progress)?;
+        let (mut nodes, mut scratch, state) = self.walk(
+            &walk_context,
+            jobs,
+            root_node,
+            root_pending,
+            scratch,
+            progress,
+        )?;
         if cancel.is_set() {
             return Err(ScanFatalError::Cancelled);
         }
@@ -231,13 +240,14 @@ impl ScanEngine {
         ctx: &WalkContext<'_>,
         jobs: usize,
         root_node: DirRecord,
+        root_pending: PendingDir,
         scratch: ScanScratch,
         progress: &dyn Fn(ProgressSnapshot),
     ) -> Result<(Vec<DirRecord>, ScanScratch, WalkState), ScanFatalError> {
         if jobs <= 1 {
-            return self.walk_serial(ctx, root_node, scratch, progress);
+            return self.walk_serial(ctx, root_node, root_pending, scratch, progress);
         }
-        self.walk_parallel(ctx, jobs, root_node, scratch, progress)
+        self.walk_parallel(ctx, jobs, root_node, root_pending, scratch, progress)
     }
 
     /// Serial traversal: the calling thread exclusively owns the node array and directory stack.
@@ -245,25 +255,23 @@ impl ScanEngine {
         &self,
         ctx: &WalkContext<'_>,
         root_node: DirRecord,
+        root_pending: PendingDir,
         mut scratch: ScanScratch,
         progress: &dyn Fn(ProgressSnapshot),
     ) -> Result<(Vec<DirRecord>, ScanScratch, WalkState), ScanFatalError> {
         let mut nodes = vec![root_node];
         let mut queue = DirQueue::new();
-        queue.push(0);
+        queue.push(root_pending);
         let mut state = WalkState::default();
 
-        while let Some(index) = queue.pop() {
+        while let Some(pending) = queue.pop() {
             if ctx.cancel.is_set() {
                 return Err(ScanFatalError::Cancelled);
             }
+            let index = pending.index;
             let relative = nodes[index as usize].path.clone();
-            let current_path = scratch.actual_paths[index as usize].clone();
-            let ancestors = if index == 0 {
-                Arc::clone(&ctx.root_ancestors)
-            } else {
-                Arc::clone(&scratch.ancestors[index as usize])
-            };
+            let current_path = pending.actual_path;
+            let ancestors = pending.ancestors;
             let visit = self.visit_dir(
                 ctx,
                 index,
@@ -287,10 +295,12 @@ impl ScanEngine {
                     child.relative,
                     child.mount_skipped,
                 ));
-                scratch.actual_paths.push(child.actual_path);
-                scratch.ancestors.push(child.ancestors);
                 scratch.top_candidates.push(Vec::new());
-                queue.push(child_index);
+                queue.push(PendingDir {
+                    index: child_index,
+                    actual_path: child.actual_path,
+                    ancestors: child.ancestors,
+                });
             }
             if ctx.counter.due() {
                 progress(ctx.counter.snapshot(&current_path));
@@ -311,11 +321,12 @@ impl ScanEngine {
         ctx: &WalkContext<'_>,
         jobs: usize,
         root_node: DirRecord,
+        root_pending: PendingDir,
         scratch: ScanScratch,
         progress: &dyn Fn(ProgressSnapshot),
     ) -> Result<(Vec<DirRecord>, ScanScratch, WalkState), ScanFatalError> {
         let shared = SharedWalk {
-            queue: Mutex::new(vec![0]),
+            queue: Mutex::new(vec![root_pending]),
             nodes: Mutex::new(vec![root_node]),
             scratch: Mutex::new(scratch),
             abort: Mutex::new(None),
@@ -433,24 +444,16 @@ impl ScanEngine {
             }
             // An empty stack does not mean there is no work: another thread may still have unregistered subdirectories.
             // Traversal ends only when the stack is empty and no thread is processing a directory.
-            let Some(index) = self.take_dir(ctx, shared) else {
+            let Some(pending) = self.take_dir(ctx, shared) else {
                 return Ok(());
             };
-            let (relative, parent_depth, current_path, ancestors) = {
+            let index = pending.index;
+            let current_path = pending.actual_path;
+            let ancestors = pending.ancestors;
+            let (relative, parent_depth) = {
                 let nodes = shared.nodes.lock().unwrap_or_else(|e| e.into_inner());
-                let scratch = shared.scratch.lock().unwrap_or_else(|e| e.into_inner());
                 let node = &nodes[index as usize];
-                let ancestors = if index == 0 {
-                    Arc::clone(&ctx.root_ancestors)
-                } else {
-                    Arc::clone(&scratch.ancestors[index as usize])
-                };
-                (
-                    node.path.clone(),
-                    node.depth,
-                    scratch.actual_paths[index as usize].clone(),
-                    ancestors,
-                )
+                (node.path.clone(), node.depth)
             };
             let visit = match self.visit_dir(
                 ctx,
@@ -488,11 +491,13 @@ impl ScanEngine {
                             child.relative,
                             child.mount_skipped,
                         ));
-                        scratch.actual_paths.push(child.actual_path);
-                        scratch.ancestors.push(child.ancestors);
                         scratch.top_candidates.push(Vec::new());
                         if push {
-                            queue.push(child_index);
+                            queue.push(PendingDir {
+                                index: child_index,
+                                actual_path: child.actual_path,
+                                ancestors: child.ancestors,
+                            });
                         }
                     }
                 }
@@ -509,12 +514,12 @@ impl ScanEngine {
     ///
     /// A thread that takes a directory first counts itself in `active`, then decrements it after registering its subdirectories.
     /// Therefore, no new directories can be pushed once "the stack is empty and `active` is 0".
-    fn take_dir(&self, ctx: &WalkContext<'_>, shared: &SharedWalk) -> Option<u32> {
+    fn take_dir(&self, ctx: &WalkContext<'_>, shared: &SharedWalk) -> Option<PendingDir> {
         loop {
             let popped = shared.queue.lock().unwrap_or_else(|e| e.into_inner()).pop();
-            if let Some(index) = popped {
+            if let Some(pending) = popped {
                 shared.active.fetch_add(1, Ordering::SeqCst);
-                return Some(index);
+                return Some(pending);
             }
             if shared.active.load(Ordering::SeqCst) == 0 {
                 return None;
@@ -857,7 +862,7 @@ fn finalize_top_files(nodes: &mut [DirRecord], scratch: &mut ScanScratch, ctx: &
 struct WalkContext<'a> {
     /// Device containing the root directory, used to detect cross-filesystem boundaries.
     root_dev: DeviceId,
-    /// Ancestor stack of the scan root; queued children carry their own stacks in `Child`.
+    /// Ancestor stack of the scan root; queued children carry their own stacks in `PendingDir`.
     root_ancestors: Arc<Vec<InodeKey>>,
     cancel: &'a CancelToken,
     /// Progress counter, itself thread-safe.
@@ -918,8 +923,8 @@ struct Child {
 
 /// Mutable state shared between threads during parallel traversal.
 struct SharedWalk {
-    /// Stack of directories awaiting processing, last in first out.
-    queue: Mutex<Vec<u32>>,
+    /// Stack of directories awaiting processing, last in first out; each carries its own path and ancestor stack.
+    queue: Mutex<Vec<PendingDir>>,
     /// Node array, appended in creation order so a parent always precedes its children.
     nodes: Mutex<Vec<DirRecord>>,
     /// Traversal-only state indexed in lockstep with `nodes`.

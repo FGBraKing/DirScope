@@ -1,15 +1,11 @@
 //! Directory records produced by a scan, plus the scratch state needed only during traversal.
 //!
 //! The node array is created directly as `Vec<DirRecord>` so there is no end-of-scan conversion
-//! with two full arrays alive at once (ADR-0025). Traversal-only fields live in [`ScanScratch`],
-//! which is dropped as soon as `walk` returns.
-
-use std::path::PathBuf;
-use std::sync::Arc;
+//! with two full arrays alive at once (ADR-0025). Top-N candidates live in [`ScanScratch`], which
+//! is dropped as soon as `walk` returns; paths and ancestor stacks travel with the traversal queue.
 
 use super::TopFileCandidate;
 use crate::domain::{DirRecord, Timestamp};
-use crate::fs::InodeKey;
 
 /// Build one record in creation order; `dir_id` and `scanned_at` are sealed after traversal.
 pub(crate) fn child_record(
@@ -38,12 +34,11 @@ pub(crate) fn child_record(
 }
 
 /// Traversal-only state indexed by node position. Dropped before the outcome is assembled.
+///
+/// Real paths and ancestor stacks live in the traversal queue so they are released as soon
+/// as a directory is visited instead of being retained for the whole scan (ADR-0025).
 #[derive(Default)]
 pub(crate) struct ScanScratch {
-    /// Real path used for `read_dir`; differs from `root.join(path)` only for followed symlinks.
-    pub(crate) actual_paths: Vec<PathBuf>,
-    /// Ancestor stacks for symlink loop detection; empty when symlink following is off.
-    pub(crate) ancestors: Vec<Arc<Vec<InodeKey>>>,
     /// Bounded Top-N candidates pending global inode deduplication; moved into `DirRecord.top_files` at finalize.
     pub(crate) top_candidates: Vec<Vec<TopFileCandidate>>,
 }
@@ -58,6 +53,7 @@ pub(crate) fn seal_records(nodes: &mut [DirRecord], scanned_at: Timestamp) {
 
 #[cfg(test)]
 mod tests {
+    use super::{ScanScratch, TopFileCandidate};
     use crate::domain::DirRecord;
 
     /// ADR-0025: cap the in-scan record so a field added without a memory-budget decision fails.
@@ -67,6 +63,15 @@ mod tests {
         assert!(
             size <= 240,
             "DirRecord grew to {size} bytes; update ADR-0025 first"
+        );
+    }
+
+    /// ADR-0025: traversal paths and ancestor stacks belong to the queue, not to a node-indexed side table.
+    #[test]
+    fn scratch_holds_only_top_candidates() {
+        assert_eq!(
+            std::mem::size_of::<ScanScratch>(),
+            std::mem::size_of::<Vec<Vec<TopFileCandidate>>>()
         );
     }
 }
