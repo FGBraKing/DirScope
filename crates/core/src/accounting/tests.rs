@@ -377,6 +377,7 @@ fn own_bytes_subtracts_children() {
         },
         flags: 0,
         scanned_at: Timestamp::UNIX_EPOCH,
+        top_files: Vec::new(),
     };
     let child = DirRecord {
         dir_id: 1,
@@ -392,6 +393,7 @@ fn own_bytes_subtracts_children() {
         },
         flags: 0,
         scanned_at: Timestamp::UNIX_EPOCH,
+        top_files: Vec::new(),
     };
     assert_eq!(
         own_bytes(&parent, std::slice::from_ref(&child), SizeBasis::Logical),
@@ -415,6 +417,7 @@ fn own_bytes_clamps_negative() {
         },
         flags: 0,
         scanned_at: Timestamp::UNIX_EPOCH,
+        top_files: Vec::new(),
     };
     let child = DirRecord {
         dir_id: 1,
@@ -429,6 +432,7 @@ fn own_bytes_clamps_negative() {
         },
         flags: 0,
         scanned_at: Timestamp::UNIX_EPOCH,
+        top_files: Vec::new(),
     };
     assert_eq!(own_bytes(&parent, &[child], SizeBasis::Logical), 0);
 }

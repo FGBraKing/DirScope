@@ -24,12 +24,15 @@ pub(crate) fn commit_full_scan(
     connection: &mut Connection,
     watch_id: &WatchId,
     outcome: &ScanOutcome,
+    retain: u32,
 ) -> Result<SnapshotMeta, StorageError> {
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let root = outcome.dirs.first().ok_or(StorageError::NotFound)?;
 
-    // Query the status and delete the oldest snapshot first so the freed pages can be reused by the new snapshot within this transaction.
-    let (current, previous): (Option<i64>, Option<i64>) = transaction
+    // watch_state keeps serving the overview delta: after a commit, `previous` is the old `current`.
+    // Read those pointers before eviction, then delete the oldest snapshots before inserting so the
+    // freed pages are reused by the new snapshot inside this transaction.
+    let (current, _previous): (Option<i64>, Option<i64>) = transaction
         .query_row(
             "SELECT current_scan_id, previous_scan_id FROM watch_state WHERE watch_id = ?1",
             params![watch_id.as_str()],
@@ -37,11 +40,24 @@ pub(crate) fn commit_full_scan(
         )
         .optional()?
         .unwrap_or((None, None));
-    if let Some(old) = previous {
-        // watch_state still references the oldest snapshot; clear the reference before deleting, or the foreign key will reject the deletion.
+    let ids: Vec<i64> = {
+        let mut statement = transaction
+            .prepare("SELECT scan_id FROM scans WHERE watch_id = ?1 ORDER BY scan_id DESC")?;
+        let rows = statement.query_map(params![watch_id.as_str()], |row| row.get(0))?;
+        rows.collect::<Result<Vec<_>, _>>()?
+    };
+    // The store never drops the snapshot about to become `previous`, even if a caller bypasses config validation.
+    let retain = retain.max(2) as usize;
+    let evict = ids.len().saturating_add(1).saturating_sub(retain);
+    for old in ids.iter().rev().take(evict) {
+        // Clear both references before deleting, or the foreign key will reject the deletion.
         transaction.execute(
-            "UPDATE watch_state SET previous_scan_id = NULL WHERE watch_id = ?1",
-            params![watch_id.as_str()],
+            "UPDATE watch_state SET current_scan_id = NULL WHERE watch_id = ?1 AND current_scan_id = ?2",
+            params![watch_id.as_str(), old],
+        )?;
+        transaction.execute(
+            "UPDATE watch_state SET previous_scan_id = NULL WHERE watch_id = ?1 AND previous_scan_id = ?2",
+            params![watch_id.as_str(), old],
         )?;
         transaction.execute("DELETE FROM scans WHERE scan_id = ?1", params![old])?;
     }
@@ -107,6 +123,13 @@ pub(crate) fn apply_subtree_refresh(
     // Path-prefix deletion: the range [P/, P0) covers all paths under P.
     let descendant_lower = format!("{subtree_path}/");
     let descendant_upper = format!("{subtree_path}0");
+    transaction.execute(
+        "DELETE FROM top_files WHERE scan_id = ?1 AND dir_id IN (
+           SELECT dir_id FROM dir_stats
+           WHERE scan_id = ?1 AND (path = ?2 OR (path >= ?3 AND path < ?4))
+         )",
+        params![scan_id, subtree_path, descendant_lower, descendant_upper],
+    )?;
     transaction.execute(
         "DELETE FROM dir_stats WHERE scan_id = ?1 AND path >= ?2 AND path < ?3",
         params![scan_id, descendant_lower, descendant_upper],
@@ -424,6 +447,33 @@ fn insert_dirs_with_base(
             dir.flags,
             dir.scanned_at.to_string(),
         ])?;
+    }
+    insert_top_files(transaction, scan_id, dirs, base)?;
+    Ok(())
+}
+
+fn insert_top_files(
+    transaction: &Transaction<'_>,
+    scan_id: i64,
+    dirs: &[DirRecord],
+    base: i64,
+) -> Result<(), StorageError> {
+    let mut statement = transaction.prepare(
+        "INSERT INTO top_files (scan_id, dir_id, seq, name, allocated_size, logical_size)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+    )?;
+    for (index, dir) in dirs.iter().enumerate() {
+        let dir_id = base + index as i64 + 1;
+        for (seq, file) in dir.top_files.iter().enumerate() {
+            statement.execute(params![
+                scan_id,
+                dir_id,
+                seq as u32,
+                file.name,
+                file.allocated_size,
+                file.logical_size,
+            ])?;
+        }
     }
     Ok(())
 }

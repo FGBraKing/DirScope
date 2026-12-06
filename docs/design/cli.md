@@ -4,6 +4,7 @@
 |---|---|
 | 对应需求 | FR-K-01 至 FR-K-05 |
 | 关联规格 | spec.md 第 3 章（命令、退出码、JSON 约定是这里的硬性输入） |
+| 关联决策 | [ADR-0020](../decision/0020-top-n-files.md) |
 | 位置 | `crates/cli/src/` |
 
 ## 1. 结构
@@ -42,7 +43,11 @@ pub enum Command {
     List { #[arg(long)] sort: Option<SortOpt>, #[arg(long)] ascending: bool },
     Scan { paths: Vec<PathBuf>, #[arg(long)] all: bool, #[arg(long)] jobs: Option<usize> },
     Status,
-    Report { path: Option<PathBuf>, #[arg(long, default_value_t = 1)] depth: u32 },
+    Report {
+        path: Option<PathBuf>,
+        #[arg(long, default_value_t = 1)] depth: u32,
+        #[arg(long)] top: Option<usize>,
+    },
 }
 ```
 
@@ -50,6 +55,7 @@ pub enum Command {
 
 - `scan` 的路径与 `--all` 必须二选一，都不给或都给都是用法错误。
 - `remove` 与 `report` 的路径参数按规范化后的路径匹配清单；匹配不上报错，退出码 2。
+- `report --top N` 只为报告中的目录补查 Top-N；不传 `--top` 时保持原有输出结构，不查也不输出 Top-N。
 - `--json` 对所有子命令有效；`dirscope` 不带子命令时忽略它。
 - 用法错误由 clap 报告，退出码 2。
 
@@ -103,7 +109,7 @@ pub enum Command {
 | `add` | `added`（`id` 与 `path`）、`failed`（`path` 与 `reason`） |
 | `remove` | `removed`（`id`）、`data_deleted` |
 | `scan` | `results`：每个监控目录的 `id`、`path`、`state`、`scope`、两个口径的大小、`error_count`、`duration_ms`；另有汇总 `incomplete` 与 `failed` 的数量 |
-| `report` | `generated_at`、`watches`：每个监控目录的合计与 `children`（按 `--depth` 递归） |
+| `report` | `generated_at`、`watches`：每个监控目录的合计与 `children`（按 `--depth` 递归）；传入 `--top N` 时，每个 `children` 项增加 `top_files`（`name`、`allocated_size`、`logical_size`），未传时省略该字段 |
 
 `state` 的取值与 `DisplayStatus` 的小写形式一致：`queued`、`running`、`missing`、`never_scanned`、`stale`、`incomplete`、`complete`。
 
@@ -112,7 +118,7 @@ pub enum Command {
 - 表格的列之间用两个空格分隔，不画竖线。大小右对齐。
 - 状态列用简短的文字：`ok`、`incomplete`、`stale`、`missing`、`never`、`scanning`。
 - 颜色只在标准输出是终端、并且没有指定 `--no-color` 时使用。`--json` 时从不着色。
-- `report` 用缩进的树形输出，深度受 `--depth` 限制。
+- `report` 用缩进的树形输出，深度受 `--depth` 限制。传入 `--top N` 时，各报告目录在目录行后追加 Top-N 行，格式为 `  name  allocated: X  logical: Y`；未传时不输出。
 
 ## 6. 进度显示
 

@@ -25,6 +25,19 @@ pub struct AppConfig {
     pub display: DisplayConfig,
     /// Storage configuration.
     pub storage: StorageConfig,
+    /// Top-N file configuration.
+    pub top_files: TopFilesConfig,
+}
+
+impl AppConfig {
+    /// Runtime refresh interval; `None` when scheduled refresh is disabled.
+    pub fn refresh_interval(&self) -> Option<Duration> {
+        if self.refresh.schedule == "never" {
+            None
+        } else {
+            parse_duration(&self.refresh.schedule).filter(|duration| !duration.is_zero())
+        }
+    }
 }
 
 /// Scan configuration.
@@ -35,7 +48,7 @@ pub struct ScanConfig {
     pub jobs: usize,
     /// Whether to include hidden entries.
     pub include_hidden: bool,
-    /// The MVP supports only false.
+    /// Whether to follow symbolic links while scanning (ADR-0022).
     pub follow_symlinks: bool,
     /// Whether to stay within a single file system.
     pub same_filesystem: bool,
@@ -57,17 +70,22 @@ pub struct ExcludeConfig {
 pub struct RefreshConfig {
     /// Whether to scan automatically at startup.
     pub on_startup: bool,
-    /// The MVP accepts only never.
+    /// `never` or a duration such as `5m` (ADR-0017).
     pub schedule: String,
 }
+
+/// Lower bound of `history.retain` (ADR-0021).
+pub const MIN_HISTORY_RETAIN: u32 = 2;
+/// Upper bound of `history.retain` (ADR-0021).
+pub const MAX_HISTORY_RETAIN: u32 = 20;
 
 /// History configuration.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(default)]
 pub struct HistoryConfig {
-    /// The MVP fixes this to true.
+    /// History is always enabled; only `true` is accepted.
     pub enabled: bool,
-    /// The MVP fixes this to 2.
+    /// Number of snapshots kept per watch, including the current one (ADR-0021).
     pub retain: u32,
 }
 
@@ -97,6 +115,22 @@ pub struct StorageConfig {
     pub data_dir: Option<PathBuf>,
 }
 
+/// Top-N file configuration (ADR-0020).
+#[derive(Clone, Debug, Deserialize)]
+#[serde(default)]
+pub struct TopFilesConfig {
+    /// Number of largest direct files retained per directory.
+    pub count: usize,
+}
+
+impl Default for TopFilesConfig {
+    fn default() -> Self {
+        Self {
+            count: crate::scan::policy::DEFAULT_TOP_FILES,
+        }
+    }
+}
+
 impl Default for ScanConfig {
     fn default() -> Self {
         Self {
@@ -113,7 +147,7 @@ impl Default for RefreshConfig {
     fn default() -> Self {
         Self {
             on_startup: false,
-            schedule: "never".to_owned(),
+            schedule: "5m".to_owned(),
         }
     }
 }
@@ -122,7 +156,7 @@ impl Default for HistoryConfig {
     fn default() -> Self {
         Self {
             enabled: true,
-            retain: 2,
+            retain: 5,
         }
     }
 }
@@ -160,6 +194,7 @@ fn known_keys() -> BTreeSet<&'static str> {
         "display.stale_after",
         "display.color",
         "storage.data_dir",
+        "top_files.count",
     ]
     .into_iter()
     .collect()
@@ -172,7 +207,13 @@ pub fn collect_unknown_keys(text: &str) -> Vec<ConfigWarning> {
     };
     let known = known_keys();
     let sections = [
-        "scan", "exclude", "refresh", "history", "display", "storage",
+        "scan",
+        "exclude",
+        "refresh",
+        "history",
+        "display",
+        "storage",
+        "top_files",
     ];
     let mut warnings = Vec::new();
     for (name, value) in &root {
@@ -203,12 +244,6 @@ pub fn collect_unknown_keys(text: &str) -> Vec<ConfigWarning> {
 /// Validate configuration values.
 pub fn validate(config: &AppConfig) -> Result<Vec<ConfigWarning>, ConfigError> {
     let mut warnings = Vec::new();
-    if config.scan.follow_symlinks {
-        return Err(ConfigError::InvalidValue {
-            key: "scan.follow_symlinks".to_owned(),
-            message: "MVP only supports false".to_owned(),
-        });
-    }
     if config.scan.jobs > crate::scan::policy::MAX_JOBS {
         return Err(ConfigError::InvalidValue {
             key: "scan.jobs".to_owned(),
@@ -218,28 +253,39 @@ pub fn validate(config: &AppConfig) -> Result<Vec<ConfigWarning>, ConfigError> {
             ),
         });
     }
+    if config.top_files.count == 0 || config.top_files.count > crate::scan::policy::MAX_TOP_FILES {
+        return Err(ConfigError::InvalidValue {
+            key: "top_files.count".to_owned(),
+            message: format!(
+                "must be between 1 and {}",
+                crate::scan::policy::MAX_TOP_FILES
+            ),
+        });
+    }
     if config.refresh.on_startup {
         warnings.push(ConfigWarning {
             key: "refresh.on_startup".to_owned(),
             message: "startup scanning is not supported in the MVP; value ignored".to_owned(),
         });
     }
-    if config.refresh.schedule != "never" {
-        warnings.push(ConfigWarning {
+    if config.refresh.schedule != "never"
+        && parse_duration(&config.refresh.schedule).is_none_or(|duration| duration.is_zero())
+    {
+        return Err(ConfigError::InvalidValue {
             key: "refresh.schedule".to_owned(),
-            message: "only 'never' is supported in the MVP; value ignored".to_owned(),
+            message: "must be 'never' or a positive duration such as 5m".to_owned(),
         });
     }
     if !config.history.enabled {
         warnings.push(ConfigWarning {
             key: "history.enabled".to_owned(),
-            message: "MVP always keeps the previous snapshot; value ignored".to_owned(),
+            message: "history is always enabled; value ignored".to_owned(),
         });
     }
-    if config.history.retain != 2 {
-        warnings.push(ConfigWarning {
+    if !(MIN_HISTORY_RETAIN..=MAX_HISTORY_RETAIN).contains(&config.history.retain) {
+        return Err(ConfigError::InvalidValue {
             key: "history.retain".to_owned(),
-            message: "MVP always retains 2 snapshots; value ignored".to_owned(),
+            message: format!("must be between {MIN_HISTORY_RETAIN} and {MAX_HISTORY_RETAIN}"),
         });
     }
     for (key, valid) in [

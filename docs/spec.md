@@ -29,6 +29,7 @@
 | 分配大小 | Allocated Size | 文件系统报告的已分配块之和 |
 | 目录合计 | Directory Total | 归属到某目录及其后代的存储量，默认口径为分配大小 |
 | 直属占用 | Own Bytes | 目录合计减去其直接子目录合计之和，即落在该目录"散文件"上的量 |
+| Top-N 大文件 | Top-N Files | 每个目录按 allocated size 降序、同大小按 name 升序保留的前 N 个直属常规文件，并保存 logical size |
 | 错误条目 | Error Entry | 扫描时无法访问的路径及其原因 |
 | 估算值 | Estimated | 由推算得出、可能与真实值有偏差的数字 |
 | 重叠 | Overlap | 两个受监控目录构成祖先–后代关系 |
@@ -81,22 +82,24 @@
 |---|---|---|---|
 | 常规文件 | 类型为普通文件 | 是 | `files` |
 | 子目录 | 类型为目录，排除 `.` 与 `..` | 目录自身 inode 的块计入其直属占用（D-08、ADR-0013）；Linux 实测 8 块，APFS 恒为 0 块 | `dirs` |
-| 符号链接 | 类型为符号链接，不跟随 | 否 | `symlinks` |
+| 符号链接 | 类型为符号链接；默认不跟随，开启 `scan.follow_symlinks` 后解析目标 | 目标为文件时计入目标大小；目标为目录时以链接路径生成子树 | `symlinks`（目标目录另计 `dirs`） |
 | 其他 | FIFO、socket、设备等 | 否 | `others` |
 | 隐藏条目 | 名称以 `.` 开头 | 按上述规则 | 按上述规则 |
 
 每个目录保存四个计数：`direct_files` 与 `direct_dirs` 是直接子项数，`total_files` 与 `total_dirs` 含全部后代（G-18）。
+
+Top-N 候选只取常规文件；目录、符号链接、其他条目与通过符号链接跟随到的目标文件都不进入 Top-N。隐藏条目和排除规则按上表与 §5 的既有语义先生效：被隐藏开关跳过或被排除的条目不参与候选。
 
 ### 2.3 文件系统特性处理策略
 
 | 特性 | 默认策略 | 可配置 | 说明 |
 |---|---|---|---|
 | 隐藏文件 | 计入 | 是（`scan.include_hidden`） | |
-| 符号链接 | 不跟随，不计大小，只计数 | 预留（`scan.follow_symlinks`，MVP 只支持 false） | 监控目录根路径在添加时解析一次；已实测：符号链接自身占 0 块 |
+| 符号链接 | 不跟随，不计大小，只计数 | 是（`scan.follow_symlinks`，默认 `false`） | 开启后按 `(dev, ino)` 祖先栈检测环；悬空与解析错误记为条目错误；仍遵守 `same_filesystem`；ADR-0022 |
 | 硬链接 | `st_nlink > 1` 时按 `(st_dev, st_ino)` 在单次扫描内去重 | 是（`scan.dedupe_hardlinks`） | 见 2.4 |
 | 稀疏文件 | 分配大小小于逻辑大小，两者分别报告 | 否 | 已实测：1 GiB 的稀疏文件报告 0 块 |
 | 透明压缩 | 分配大小反映压缩后的占用 | 否 | 已实测：系统自带的压缩文件逻辑大小 200,560 字节，占用 20,480 字节 |
-| 权限 | 权限不足记为错误条目，结果为 `incomplete` | 否 | macOS 隐私保护（TCC）也走这条路径 |
+| 权限 | 权限不足记为错误条目，结果为 `incomplete` | 否 | macOS 隐私保护（TCC）也走这条路径；已知受保护路径追加授权提示（ADR-0019） |
 | 挂载点 | 默认不跨文件系统；挂载点在列表中显示为"挂载点（已跳过）" | 是（`scan.same_filesystem`，每个目录可覆盖） | 比较设备号。macOS 上系统卷与数据卷的设备号相同，见 OQ-16 |
 | 特殊文件 | 不计大小 | 否 | 归入 `others` 计数 |
 | 克隆（写时复制） | 无法识别，分配大小可能高估 | 否 | 已实测：克隆双方各报告完整的分配量。已知限制 |
@@ -110,6 +113,7 @@
 - 去重范围是**单次扫描**。跨扫描、跨受监控目录不去重（A-05）。
 - `files` 计数不因去重而减少，它数的是目录项。
 - 只记录多链接文件，所以内存开销取决于硬链接的数量，而不是文件总数。
+- Top-N 使用独立的 `(dev, ino)` 集合：计量合计的去重不影响候选是否保留。遍历结束后按目录 path 字典序、目录内候选排序顺序去重，保证并行与串行结果相同；去重后某目录可能少于 N，不回补未进入候选的文件（ADR-0020）。
 
 **估算值**（界面带 `≈`，JSON 带 `estimated: true`）
 
@@ -128,7 +132,7 @@
 - APFS 本地快照（Time Machine）占用的空间不归属任何现存文件，不在统计范围内。
 - 跨目录、跨受监控目录的硬链接会被重复计入。
 - 扫描不是原子的：扫描期间文件系统可能变化，快照是某一时间窗口内的近似。
-- macOS 隐私保护会让部分目录返回"不允许访问"，表现为不完整扫描。
+- macOS 隐私保护会让部分目录返回"不允许访问"，表现为不完整扫描；已知受保护路径会追加授权提示（ADR-0019）。
 
 ### 2.6 实测记录
 
@@ -145,7 +149,7 @@ V-01 至 V-06 已于 2026-12-05 在 macOS/APFS 上完成，结论并入 2.2 与 
 | `dirscope list` | 列出监控目录 | 复用总览的数据；`--sort=size,name`、`--ascending`、`--json` |
 | `dirscope scan [--all 或 <path>...]` | 触发扫描 | 前台执行并打印进度；`--jobs N` 临时覆盖并发度；`--json` 输出结果 |
 | `dirscope status` | 查看状态 | 不扫描；输出每个目录的状态、上次扫描时间、是否陈旧 |
-| `dirscope report [<path>]` | 输出占用报告 | 基于已缓存的快照，不触发扫描；含相对上一份快照的增减量；`--depth N` 限制层级；`--json` |
+| `dirscope report [<path>]` | 输出占用报告 | 基于已缓存的快照，不触发扫描；含相对上一份快照的增减量；`--depth N` 限制层级；`--top N` 为各报告目录输出 Top-N；`--json` |
 
 全局选项：`--config <file>`、`--data-dir <dir>`、`--no-color`、`--json`、`--quiet`、`--verbose`。
 
@@ -162,6 +166,8 @@ V-01 至 V-06 已于 2026-12-05 在 macOS/APFS 上完成，结论并入 2.2 与 
 JSON 约定：顶层带 `schema_version`；大小同时给出整数字节和格式化字符串；估算值带 `estimated: true`；时间用 RFC 3339 UTC。
 
 CLI 与 TUI 必须经过同一个应用服务层，不允许各自实现业务规则。
+
+`report --top N` 在每个报告目录上输出当前快照的 Top-N：JSON 字段名是 `top_files`，每项含 `name`、`allocated_size`、`logical_size`；文本行格式是 `  name  allocated: X  logical: Y`。未传 `--top` 时 JSON 省略 `top_files`，文本不输出 Top-N 行。
 
 ## 4. TUI
 
@@ -182,7 +188,7 @@ CLI 与 TUI 必须经过同一个应用服务层，不允许各自实现业务�
  a add  d remove  r refresh  R refresh all  s sort  i info  ? help  q quit
 ```
 
-**读图说明**：`~` 表示估算值；`!` 表示警告（重叠或不完整）；`subset` 表示该目录被另一个监控目录包含；`CHANGE` 是相对上一份快照的增减量，首次扫描显示 `new`，没有可比快照时显示 `-`。
+**读图说明**：`~` 表示估算值；`!` 表示警告（重叠或不完整）；`subset` 表示该目录被另一个监控目录包含；`CHANGE` 是相对上一份快照的增减量，首次扫描显示 `new`，没有可比快照时显示 `-`。主列表不含趋势图；详情弹层按 ADR-0021 追加一行文本趋势与首尾差值，打开时读取一次，扫描中不自动刷新。
 
 **目录浏览器视图**（示意，80 列）
 
@@ -199,8 +205,12 @@ CLI 与 TUI 必须经过同一个应用服务层，不允许各自实现业务�
  (own files)           41.20 GiB              6.4%        -        -
  ! shard_09            inaccessible             -        -        -
 
- Backspace parent  r refresh  e errors  s sort  i info  ? help  q overview
+ Backspace parent  b crumb  r refresh  e errors  s sort  i info  ? help  q overview
 ```
+
+浏览器中按 `b` 后，头部路径切换为从监控根到当前目录的面包屑；选中级用方括号标出，`h`/`←` 向根、`l`/`→` 向当前目录，`Enter` 跳转，`Esc` 或 `b` 取消。跳转只读取已扫描数据，不触发新的扫描（ADR-0018）。
+
+按 `i` 打开目录详情时，详情弹层列出当前目录的 Top-N：标题行是 `top files: watch root` 或 `top files: <当前 path>`，空列表显示 `no top files`，每行格式为 `  N. name  allocated: X  logical: Y`。从总览打开详情传 watch 根，即空 path，显示为 `watch root`；从浏览器打开详情传浏览器当前 path。详情不新增常驻布局行，也不触发扫描（ADR-0020）。
 
 **键位**
 
@@ -208,6 +218,7 @@ CLI 与 TUI 必须经过同一个应用服务层，不允许各自实现业务�
 |---|---|---|
 | `↑` `↓` 或 `k` `j` | 移动选择 | 移动选择 |
 | `Enter` 或 `→` 或 `l` | 进入监控目录 | 进入子目录 |
+| `b` | 无操作 | 进入/退出面包屑选择；选择时 `h`/`←` 向根、`l`/`→` 向当前目录、`Enter` 跳转、`Esc` 取消 |
 | `Backspace` 或 `←` 或 `h` | 无操作 | 返回父目录；已在根目录时返回总览 |
 | `Esc` | 关闭弹层 | 关闭弹层；没有弹层时返回总览 |
 | `PgUp` `PgDn` `Home` `End` | 翻页、跳到首尾 | 翻页、跳到首尾 |
@@ -248,7 +259,7 @@ CLI 与 TUI 必须经过同一个应用服务层，不允许各自实现业务�
 [scan]
 jobs = 0                    # 0 表示使用内置默认值（4 与逻辑核心数的较小者）；1 为串行
 include_hidden = true
-follow_symlinks = false     # MVP 只支持 false
+follow_symlinks = false     # 默认关闭；设为 true 时跟随并检测环
 same_filesystem = true
 dedupe_hardlinks = true
 
@@ -257,11 +268,14 @@ patterns = []               # 全局排除规则，glob
 
 [refresh]
 on_startup = false          # 启动时不自动扫描
-schedule = "never"          # P1 实现
+schedule = "5m"             # 运行期每 5 分钟扫描一次（never 关闭）
 
 [history]
-enabled = true              # MVP 固定为 true：保留上一份快照用于对比
-retain = 2                  # MVP 固定为 2：当前快照加上一份
+enabled = true              # 只接受 true，其余值告警并忽略（ADR-0021）
+retain = 5                  # 当前快照加四份历史；允许 2 到 20（ADR-0021）
+
+[top_files]
+count = 10                  # 每目录保留的 Top-N 数，允许 1 到 100
 
 [display]
 size_basis = "allocated"    # allocated 或 logical
@@ -279,14 +293,15 @@ data_dir = "/path/to/data"  # 省略时用平台默认位置
 |---|---|---|
 | `scan.jobs` | `0` | 0 表示使用内置默认值，即 4 与逻辑核心数的较小者；1 为串行；大于 64 报错（ADR-0015） |
 | `scan.include_hidden` | `true` | 是否计入隐藏条目 |
-| `scan.follow_symlinks` | `false` | MVP 只支持 `false` |
+| `scan.follow_symlinks` | `false` | 接受 `true` 与 `false`；开启会改变体积口径并进入 config digest（ADR-0022） |
 | `scan.same_filesystem` | `true`（D-04） | 不跨挂载点 |
 | `scan.dedupe_hardlinks` | `true` | 单次扫描内按 inode 去重 |
 | `exclude.patterns` | `[]` | 全局排除规则 |
 | `refresh.on_startup` | `false` | 启动时不自动扫描 |
-| `refresh.schedule` | `"never"` | P1 实现 |
-| `history.enabled` | `true`（MVP 固定） | 保留上一份快照，用于增减量对比 |
-| `history.retain` | `2`（MVP 固定） | 每个目录保留的快照数：当前加上一份；完整历史属于 P1 |
+| `refresh.schedule` | `"5m"` | 运行期定时扫描间隔；`never` 关闭（ADR-0017） |
+| `history.enabled` | `true` | 只接受 `true`；其他值告警并忽略，历史始终生效（ADR-0021） |
+| `history.retain` | `5` | 每个目录保留的快照数（当前 + 4 份历史），允许 `2..=20`；越界报错；不进入 config digest（ADR-0021） |
+| `top_files.count` | `10` | 每目录保留的 Top-N 数，允许 `1..=100`；不进入 config digest（ADR-0020） |
 | `display.size_basis` | `"allocated"` | 显示口径 |
 | `display.units` | `"binary"` | 单位制 |
 | `display.precision` | `1` | 小数位数 |
@@ -332,22 +347,24 @@ same_filesystem = false
 | 应用配置 | `config.toml` | 人工编辑 |
 | 监控清单 | `watchlist.toml` | 程序维护 |
 | 扫描元数据 | 数据库 | 起止时间、耗时、状态、总计数、生效配置摘要 |
-| 目录统计 | 数据库 | 每个目录一行，不存逐文件数据 |
+| 目录统计 | 数据库 | 每个目录一行，不存全量逐文件数据 |
+| Top-N 大文件 | 数据库 | 每目录最多 N 条候选，记录 `name`、`allocated_size`、`logical_size`；schema v2 的 `top_files` 表 |
 | 错误列表 | 数据库 | 每次扫描最多 1000 条明细，另有完整计数 |
-| 上一份快照 | 数据库 | 用于增减量对比；每个目录最多两份（当前与上一份） |
+| 当前与上一份快照 | 数据库 | `watch_state.current/previous` 用于主列表增减量，语义不随保留份数变化 |
+| 历史快照 | 数据库 | 按 `history.retain` 有界保留（默认 5、最多 20），供详情弹层趋势使用；不做任意时间回看（ADR-0021） |
 
 **一致性要求**
 
 - 扫描结果整体提交：提交成功之前，旧快照一直可用；进程崩溃不会留下半份快照。
-- 每个监控目录最多保留两份已提交的扫描记录（当前快照与上一份快照）；更早的在提交新快照的同一个事务里清理。
-- schema 带版本号：有迁移脚本时升级；无法迁移时丢弃数据并降级为"未扫描"，不自动重扫；数据由更新版本的程序创建时拒绝打开并提示，不丢弃。
+- 每个监控目录按 `history.retain` 保留已提交的扫描记录（默认 5、允许 2..=20）；更早的在提交新快照的同一个事务里，先删旧再插新，以便复用释放的页（ADR-0021）。`watch_state.current/previous` 仍记录当前与上一份，只服务主列表 delta。
+- schema 带版本号，当前为 v2：有迁移脚本时升级；无法迁移时丢弃数据并降级为"未扫描"，不自动重扫；数据由更新版本的程序创建时拒绝打开并提示，不丢弃。v2 相对 v1 新增 `top_files` 表与 `scans(watch_id, scan_id DESC)` 索引。
 - 只向数据目录写入，不在被监控目录内创建任何文件。
 
 **引擎选型**：采用 SQLite 单文件库，理由与备选方案见 [decision/0007-persistence-engine.md](./decision/0007-persistence-engine.md)；表结构、事务与恢复机制见 [design/persistence.md](./design/persistence.md)。
 
 ## 7. 扫描引擎行为
 
-**触发源**：TUI 按键、CLI 子命令；P1 增加定时器。
+**触发源**：TUI 按键、CLI 子命令，以及 TUI 运行期间的定时器（默认 5 分钟，见 ADR-0017）。定时触发与手动触发共用同一队列，已在扫描中的目录会被跳过。
 
 **调度**
 
@@ -359,12 +376,13 @@ same_filesystem = false
 
 - 以目录为单位批量读取目录项；每个常规文件取一次不跟随符号链接的 stat。
 - 两阶段：遍历阶段产出每个目录的直属统计与父子关系；聚合阶段自底向上求合计。遍历的并发方式不影响聚合结果。
-- 不在内存中保留逐文件记录，只保留目录级聚合与多链接文件的 inode 集合。
+- 逐文件流式扫描，不保留全量逐文件记录；内存中只保留目录级聚合、多链接文件的 inode 集合，以及每目录有界 Top-N 候选与独立的 Top-N inode 集合（ADR-0020）。
+- 每个目录的 Top-N 按 allocated size 降序、同大小按 name 升序保留，最多 N 条；目录与符号链接不进入候选。
 
 **提交**
 
-- 扫描期间的结果先进暂存；结束后在单个事务里切换为当前快照。
-- 子树刷新（G-02）：以浏览器当前目录为根重扫，原子替换这部分数据，并沿祖先链更新合计。如果当前位置在重扫后消失，退到最近仍然存在的祖先。
+- 扫描期间的结果先进暂存；结束后在单个事务里切换为当前快照，并写入各目录的 Top-N。
+- 子树刷新（G-02）：以浏览器当前目录为根重扫，原子替换这部分数据，显式替换该范围的 `top_files`，并沿祖先链更新合计。如果当前位置在重扫后消失，退到最近仍然存在的祖先。
 - 每个目录记录自己的扫描时间，子树刷新后祖先的合计里会混有时间点不同的数据，头部显示当前目录自己的扫描时间。
 
 **进度**
@@ -411,8 +429,10 @@ same_filesystem = false
 | 嵌套目录聚合 | 多层树上对每个目录断言恒等式 `T(d) = own(d) + Σ T(c)` |
 | 空目录 | 计数与大小为 0，不报错 |
 | 隐藏文件 | `include_hidden` 两种取值下的结果 |
-| 符号链接 | 指向目录、指向文件、悬空、循环四种；均不跟随、不报错 |
+| 符号链接 | 默认四种（指向目录/文件/悬空/循环）均不跟随、不报错；开启后断言目标文件计数、目标目录后代、自环与父子环跳过、兄弟别名不误判、跨设备跳过、悬空记为条目错误、并行与串行一致 |
 | 硬链接 | 同一 inode 的两个链接只计一次大小；`files` 计数为 2 |
+| Top-N 大文件 | 断言每目录候选有界、按 allocated size 降序与同大小 name 升序排列，并同时保留 logical size；目录与符号链接不进入候选 |
+| Top-N 硬链接去重 | 断言 Top-N 去重独立于计量合计；跨目录别名在按目录 path 字典序处理后并行与串行结果相同，去重后允许少于 N |
 | 稀疏文件 | 用 `truncate` 生成，断言分配大小小于逻辑大小 |
 | 权限错误 | 对子目录 `chmod 000`；断言 `incomplete` 与错误路径；以 root 运行时跳过并标记 |
 | 排除规则 | 各类 glob 的命中与剪枝 |
@@ -423,6 +443,6 @@ same_filesystem = false
 | 快照对比 | 第二次扫描后，增减量等于两份快照之差；首次扫描与路径不可访问时没有增减量 |
 | 大目录树性能 | ≥ 10 万条目，分深树、宽目录、大量硬链接三种形态；记录吞吐与峰值内存，并与 `du -s` 对照 |
 | TUI | 渲染快照：总览、浏览器、空状态、各尺寸档、扫描中 |
-| CLI | 端到端：命令、退出码、JSON 结构 |
+| CLI | 端到端：命令、退出码、JSON 结构；`report --top N` 的 JSON 字段与文本行，未传时省略 |
 
 全部测试在 macOS 与 Linux 两个平台上运行；与平台相关的测试按操作系统和是否 root 决定跳过，并明确标记原因。全部测试使用临时目录与生成的文件，不触碰真实用户数据。

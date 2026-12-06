@@ -182,8 +182,10 @@ impl AppService {
             .clone()
     }
 
-    /// Read details for a watched directory.
-    pub fn watch_details(&self, id: &WatchId) -> Result<WatchDetails, ServiceError> {
+    /// Read details for a watched directory and the Top-N files of `path`.
+    ///
+    /// The overview passes the watch root (an empty path); the explorer passes the currently displayed directory path.
+    pub fn watch_details(&self, id: &WatchId, path: &str) -> Result<WatchDetails, ServiceError> {
         let watches = self
             .inner
             .watchlist
@@ -196,12 +198,25 @@ impl AppService {
             .clone();
         drop(watches);
         let (current, previous) = self.inner.store.snapshots(id)?.unzip();
+        // Details are a point-in-time read: the UI fetches once when the overlay opens and does not refresh it during a scan.
+        let history = self
+            .inner
+            .store
+            .snapshot_history(id, self.inner.config.history.retain)?;
         let status = self.derive_status(&watch)?;
+        let top_files = if current.is_some() {
+            self.top_files(id, path, self.inner.config.top_files.count)?
+        } else {
+            Vec::new()
+        };
         Ok(WatchDetails {
             watch,
             status,
             current,
             previous: previous.flatten(),
+            history,
+            top_files_path: path.to_owned(),
+            top_files,
         })
     }
 }
@@ -279,6 +294,24 @@ impl AppService {
             last_attempt,
             data_from: Some(current),
         })
+    }
+
+    /// Start the runtime refresh timer. CLI commands never call this; the TUI does at startup.
+    pub fn start_refresh(&self) {
+        let Some(interval) = self.inner.config.refresh_interval() else {
+            return;
+        };
+        let inner = self.inner.clone();
+        let provider: super::coordinator::WatchProvider = Arc::new(move || {
+            inner
+                .watchlist
+                .read()
+                .unwrap_or_else(|error| error.into_inner())
+                .iter()
+                .map(|watch| watch.id.clone())
+                .collect()
+        });
+        self.coordinator.start_refresh(provider, interval);
     }
 
     /// Enqueue a scan task.
@@ -414,6 +447,15 @@ impl AppService {
         depth: u32,
     ) -> Result<Vec<crate::domain::DirRecord>, ServiceError> {
         Ok(self.inner.store.directories_up_to_depth(scan_id, depth)?)
+    }
+
+    pub(super) fn inner_store_top_files(
+        &self,
+        scan_id: i64,
+        dir_id: u64,
+        limit: usize,
+    ) -> Result<Vec<crate::domain::TopFile>, ServiceError> {
+        Ok(self.inner.store.top_files(scan_id, dir_id, limit)?)
     }
 
     pub(super) fn inner_now(&self) -> Timestamp {

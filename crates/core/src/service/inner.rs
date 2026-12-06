@@ -54,6 +54,7 @@ impl Inner {
                 .overrides
                 .include_hidden
                 .unwrap_or(self.config.scan.include_hidden),
+            follow_symlinks: self.config.scan.follow_symlinks,
             same_filesystem: watch
                 .overrides
                 .same_filesystem
@@ -68,6 +69,7 @@ impl Inner {
             exclude,
             exclude_patterns: patterns,
             case_sensitive_exclude: cfg!(target_os = "linux"),
+            top_files: self.config.top_files.count,
         })
     }
 
@@ -153,8 +155,9 @@ impl Inner {
         };
         outcome.config_digest = digest.clone();
 
+        let retain = self.config.history.retain;
         let meta = match effective_scope.clone() {
-            ScanScope::Full => self.store.commit_full_scan(watch_id, &outcome)?,
+            ScanScope::Full => self.store.commit_full_scan(watch_id, &outcome, retain)?,
             ScanScope::Subtree { .. } => match self.store.apply_subtree_refresh(watch_id, &outcome)
             {
                 Ok(meta) => meta,
@@ -167,7 +170,7 @@ impl Inner {
                     full.config_digest = digest.clone();
                     outcome = full;
                     effective_scope = ScanScope::Full;
-                    self.store.commit_full_scan(watch_id, &outcome)?
+                    self.store.commit_full_scan(watch_id, &outcome, retain)?
                 }
                 Err(error) => return Err(ServiceError::Storage(error)),
             },

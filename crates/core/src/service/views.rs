@@ -4,7 +4,7 @@ use crate::accounting::estimate::Estimate;
 use crate::accounting::overview::{Delta, DeltaUnavailable, OverviewAggregate};
 use crate::domain::{
     DirRecord, EntryErrorKind, ErrorEntry, ProgressSnapshot, ScanState, SnapshotMeta, Timestamp,
-    Watch, WatchId, WatchStatus,
+    TopFile, Watch, WatchId, WatchStatus,
 };
 
 /// Sort key.
@@ -87,6 +87,8 @@ pub struct DirViewModel {
     pub snapshot: SnapshotMeta,
     /// Whether the snapshot is stale.
     pub stale: bool,
+    /// Largest direct files in the current directory.
+    pub top_files: Vec<TopFile>,
 }
 
 /// Watched directory details.
@@ -100,6 +102,12 @@ pub struct WatchDetails {
     pub current: Option<SnapshotMeta>,
     /// Previous snapshot.
     pub previous: Option<SnapshotMeta>,
+    /// Retained snapshots, newest first, for the details trend (ADR-0021).
+    pub history: Vec<SnapshotMeta>,
+    /// Directory whose Top-N files are listed.
+    pub top_files_path: String,
+    /// Largest direct files in `top_files_path`.
+    pub top_files: Vec<TopFile>,
 }
 
 /// One page of the error list.

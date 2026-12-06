@@ -1,12 +1,17 @@
 //! Rendering: draws the App view model into a Ratatui buffer.
 
+use std::path::Path;
+
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::widgets::{Block, Borders, Clear, List, ListItem, Paragraph};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use dirscope_core::domain::{DisplayStatus, EntryErrorKind};
-use dirscope_core::service::{DisplayPreferences, format_absolute_time, format_relative_time};
+use dirscope_core::service::{
+    Delta, DeltaUnavailable, DisplayPreferences, SizeBasis, delta, format_absolute_time,
+    format_relative_time, is_known_privacy_protected_path,
+};
 
 use crate::app::{App, Overlay, Screen, sort_keys};
 use crate::strings;
@@ -225,12 +230,38 @@ fn render_explorer(frame: &mut Frame<'_>, area: Rect, app: &App, prefs: DisplayP
     let Some(view) = app.explorer_cache.get(path) else {
         return;
     };
+    let title = match app.breadcrumb {
+        Some(selected) => {
+            let names = std::iter::once(view.watch.path.display().to_string())
+                .chain(
+                    path.split('/')
+                        .filter(|part| !part.is_empty())
+                        .map(str::to_owned),
+                )
+                .collect::<Vec<_>>();
+            let selected = selected.min(names.len().saturating_sub(1));
+            names
+                .iter()
+                .enumerate()
+                .map(|(index, name)| {
+                    if index == selected {
+                        format!("[{name}]")
+                    } else {
+                        name.clone()
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(" / ")
+        }
+        None => format!("{}  /{}", view.watch.path.display(), path),
+    };
+    let title_style = if app.breadcrumb.is_some() {
+        app.theme.style(Role::Selected)
+    } else {
+        app.theme.style(Role::Title)
+    };
     frame.render_widget(
-        Paragraph::new(fit(
-            &format!("{}  /{}", view.watch.path.display(), path),
-            area.width as usize,
-        ))
-        .style(app.theme.style(Role::Title)),
+        Paragraph::new(fit(&title, area.width as usize)).style(title_style),
         head1,
     );
     let partial = view.dir.flags & dirscope_core::domain::dir_flags::TOTALS_PARTIAL != 0;
@@ -357,7 +388,7 @@ fn render_explorer(frame: &mut Frame<'_>, area: Rect, app: &App, prefs: DisplayP
         Paragraph::new(fit(&status_line(app, &status_text), area.width as usize)),
         status,
     );
-    frame.render_widget(Paragraph::new(strings::HELP_HINT), help);
+    frame.render_widget(Paragraph::new(strings::EXPLORER_HELP_HINT), help);
 }
 
 fn row_style(app: &App, index: usize) -> ratatui::style::Style {
@@ -451,6 +482,12 @@ fn render_overlay(frame: &mut Frame<'_>, area: Rect, app: &App, overlay: &Overla
                 .watch_id
                 .as_ref()
                 .and_then(|id| app.service.errors(id, offset, state.page_size).ok());
+            let has_privacy_hint = page.as_ref().is_some_and(|page| {
+                let root = state.watch_path.as_deref().unwrap_or_else(|| Path::new(""));
+                page.entries.iter().any(|entry| {
+                    is_known_privacy_protected_path(entry.kind, &root.join(Path::new(&entry.path)))
+                })
+            });
             match page {
                 Some(page) if !page.entries.is_empty() => {
                     lines.push(format!(
@@ -478,6 +515,9 @@ fn render_overlay(frame: &mut Frame<'_>, area: Rect, app: &App, overlay: &Overla
                     }
                 }
                 _ => lines.push(strings::NO_ERRORS.to_owned()),
+            }
+            if has_privacy_hint {
+                lines.push(strings::PRIVACY_HINT.to_owned());
             }
             lines.push(strings::ERRORS_HINT.to_owned());
             (strings::ERRORS_TITLE, lines.join("\n"))
@@ -508,6 +548,30 @@ fn render_overlay(frame: &mut Frame<'_>, area: Rect, app: &App, overlay: &Overla
                 strings::LABEL_PREVIOUS,
                 details.previous.as_ref(),
             );
+            append_trend_line(&mut lines, &details.history, app.preferences);
+            let top_path = if details.top_files_path.is_empty() {
+                strings::TOP_FILES_ROOT
+            } else {
+                &details.top_files_path
+            };
+            lines.push(format!("{} {}", strings::LABEL_TOP_FILES, top_path));
+            if details.top_files.is_empty() {
+                lines.push(strings::NO_TOP_FILES.to_owned());
+            }
+            for (index, file) in details.top_files.iter().enumerate() {
+                lines.push(fit(
+                    &format!(
+                        "  {}. {}  {} {}  {} {}",
+                        index + 1,
+                        file.name,
+                        strings::LABEL_ALLOCATED_SHORT,
+                        format_size(file.allocated_size, app.preferences),
+                        strings::LABEL_LOGICAL,
+                        format_size(file.logical_size, app.preferences),
+                    ),
+                    inner.width as usize,
+                ));
+            }
             lines.push(strings::CLOSE_HINT.to_owned());
             (strings::DETAILS_TITLE, lines.join("\n"))
         }
@@ -548,6 +612,85 @@ fn append_snapshot_lines(
             snapshot.finished_at
         )),
         None => lines.push(format!("{label}: {}", strings::NO_SNAPSHOT)),
+    }
+}
+
+/// Appends one text trend line: a sparkline over retained snapshots and the oldest-to-newest size change.
+fn append_trend_line(
+    lines: &mut Vec<String>,
+    history: &[dirscope_core::domain::SnapshotMeta],
+    prefs: DisplayPreferences,
+) {
+    let change = if history.len() >= 2
+        && let (Some(newest), Some(oldest)) = (history.first(), history.last())
+    {
+        match delta(newest, Some(oldest)) {
+            Ok(Delta { allocated, logical }) => {
+                let value = match prefs.size_basis {
+                    SizeBasis::Allocated => allocated,
+                    SizeBasis::Logical => logical,
+                };
+                format_signed_size(value, prefs)
+            }
+            Err(DeltaUnavailable::NoPrevious) => strings::DELTA_NEW.to_owned(),
+            Err(DeltaUnavailable::ConfigChanged) => strings::DELTA_UNAVAILABLE.to_owned(),
+        }
+    } else {
+        strings::DELTA_NEW.to_owned()
+    };
+    lines.push(format!(
+        "{} {}  {} {}",
+        strings::LABEL_TREND,
+        sparkline(history, prefs),
+        strings::LABEL_CHANGE,
+        change
+    ));
+}
+
+fn sparkline(history: &[dirscope_core::domain::SnapshotMeta], prefs: DisplayPreferences) -> String {
+    if history.len() < 2 {
+        return strings::DELTA_UNAVAILABLE.to_owned();
+    }
+    let blocks: Vec<char> = strings::SPARKLINE_BLOCKS.chars().collect();
+    let last = blocks.len().saturating_sub(1);
+    // `history` is newest first; the sparkline reads left to right in chronological order.
+    let sizes: Vec<u64> = history
+        .iter()
+        .rev()
+        .map(|snapshot| basis_size(&snapshot.totals, prefs.size_basis))
+        .collect();
+    let min = sizes.iter().copied().min().unwrap_or(0);
+    let max = sizes.iter().copied().max().unwrap_or(0);
+    let span = max - min;
+    sizes
+        .iter()
+        .map(|size| {
+            let index = if span == 0 {
+                0
+            } else {
+                (u128::from(size - min) * last as u128 / u128::from(span)) as usize
+            };
+            blocks[index.min(last)]
+        })
+        .collect()
+}
+
+fn basis_size(totals: &dirscope_core::domain::DirTotals, basis: SizeBasis) -> u64 {
+    match basis {
+        SizeBasis::Allocated => totals.allocated_size,
+        SizeBasis::Logical => totals.logical_size,
+    }
+}
+
+fn format_signed_size(value: i128, prefs: DisplayPreferences) -> String {
+    let magnitude = format_size(
+        u64::try_from(value.unsigned_abs()).unwrap_or(u64::MAX),
+        prefs,
+    );
+    match value.cmp(&0) {
+        std::cmp::Ordering::Greater => format!("+{magnitude}"),
+        std::cmp::Ordering::Less => format!("-{magnitude}"),
+        std::cmp::Ordering::Equal => magnitude,
     }
 }
 

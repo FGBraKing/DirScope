@@ -21,6 +21,20 @@ pub fn is_corrupt_storage_error(error: &ServiceError) -> bool {
     matches!(error, ServiceError::Storage(StorageError::Corrupt(_)))
 }
 
+/// Whether a permission error at `absolute_path` matches a known macOS protected location.
+pub fn is_known_privacy_protected_path(kind: EntryErrorKind, absolute_path: &Path) -> bool {
+    if kind != EntryErrorKind::PermissionDenied || !cfg!(target_os = "macos") {
+        return false;
+    }
+    let Some(home) = env::var_os("HOME") else {
+        return false;
+    };
+    let home = Path::new(&home);
+    ["Desktop", "Documents", "Downloads", "Library/Mail"]
+        .iter()
+        .any(|relative| absolute_path.starts_with(home.join(relative)))
+}
+
 pub mod coordinator;
 pub mod views;
 
@@ -35,7 +49,7 @@ pub use app::AppService;
 pub use coordinator::ScanEvent;
 pub use preferences::{ColorMode, DisplayPreferences};
 // Shared display conventions and formatting functions, re-exported from an internal module.
-pub use crate::accounting::overview::{Delta, DeltaUnavailable, SizeBasis};
+pub use crate::accounting::overview::{Delta, DeltaUnavailable, SizeBasis, delta};
 pub use crate::config::format::{
     Units, format_absolute_time, format_duration, format_relative_time, format_size,
 };
@@ -55,7 +69,7 @@ use crate::config::app_config::{AppConfig, load_config_file};
 
 use crate::config::ConfigError;
 use crate::config::paths::{default_config_dir, resolve_paths};
-use crate::domain::{ScanFatalError, Timestamp, WatchId};
+use crate::domain::{EntryErrorKind, ScanFatalError, Timestamp, WatchId};
 use crate::storage::StorageError;
 
 // The clock is defined in the lower-level domain to avoid scan and storage depending back on service; the original public path is preserved here.
@@ -63,6 +77,8 @@ pub use crate::domain::Clock;
 #[cfg(any(test, feature = "test-util"))]
 pub use crate::domain::FixedClock;
 pub use crate::domain::SystemClock;
+pub use crate::domain::TopFile;
+pub use crate::scan::policy::{DEFAULT_TOP_FILES, MAX_TOP_FILES};
 
 /// Overrides passed on the command line.
 #[derive(Clone, Debug, Default)]

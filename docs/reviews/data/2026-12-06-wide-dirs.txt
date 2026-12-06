@@ -1,0 +1,28 @@
+=== wide200k (jobs=default) ===
+entries: 200001
+warmup            real=0.46s maxrss=5MiB
+scan#1            real=0.44s maxrss=5MiB
+du#1              real=0.42s maxrss=62MiB
+scan#2            real=0.45s maxrss=5MiB
+du#2              real=0.41s maxrss=62MiB
+scan#3            real=0.45s maxrss=5MiB
+du#3              real=0.43s maxrss=62MiB
+median scan 0.45s   median du 0.42s   ratio 1.07
+db 1MiB
+list              real=0.00s maxrss=5MiB
+report --depth 1  real=0.00s maxrss=5MiB
+report (full)     real=0.00s maxrss=5MiB
+=== wide500k (jobs=default) ===
+entries: 500001
+warmup            real=4.58s maxrss=5MiB
+scan#1            real=4.63s maxrss=5MiB
+du#1              real=4.40s maxrss=155MiB
+scan#2            real=4.47s maxrss=5MiB
+du#2              real=4.25s maxrss=155MiB
+scan#3            real=4.49s maxrss=5MiB
+du#3              real=4.34s maxrss=155MiB
+median scan 4.49s   median du 4.34s   ratio 1.03
+db 1MiB
+list              real=0.01s maxrss=5MiB
+report --depth 1  real=0.00s maxrss=5MiB
+report (full)     real=0.00s maxrss=5MiB

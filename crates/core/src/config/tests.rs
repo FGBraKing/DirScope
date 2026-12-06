@@ -178,14 +178,19 @@ fn app_config_defaults_match_spec() {
     assert!(!config.scan.follow_symlinks);
     assert!(config.scan.same_filesystem);
     assert!(config.scan.dedupe_hardlinks);
-    assert_eq!(config.refresh.schedule, "never");
+    assert_eq!(config.refresh.schedule, "5m");
+    assert_eq!(
+        config.refresh_interval(),
+        Some(std::time::Duration::from_secs(300))
+    );
     assert!(config.history.enabled);
-    assert_eq!(config.history.retain, 2);
+    assert_eq!(config.history.retain, 5);
     assert_eq!(config.display.size_basis, "allocated");
     assert_eq!(config.display.units, "binary");
     assert_eq!(config.display.precision, 1);
     assert_eq!(config.display.stale_after, "24h");
     assert_eq!(config.display.color, "auto");
+    assert_eq!(config.top_files.count, 10);
 }
 
 #[test]
@@ -199,6 +204,8 @@ patterns = ["*.tmp"]
 [display]
 precision = 2
 size_basis = "logical"
+[top_files]
+count = 3
 "#;
     let (config, warnings) = load_config(text, std::path::Path::new("config.toml")).expect("load");
     assert_eq!(config.scan.jobs, 4);
@@ -206,6 +213,7 @@ size_basis = "logical"
     assert_eq!(config.exclude.patterns, vec!["*.tmp"]);
     assert_eq!(config.display.precision, 2);
     assert_eq!(config.display.size_basis, "logical");
+    assert_eq!(config.top_files.count, 3);
     // jobs is an effective configuration key and no longer produces a warning.
     assert!(warnings.is_empty(), "got {warnings:?}");
 }
@@ -231,6 +239,16 @@ fn jobs_resolution_prefers_cli_then_config_then_default() {
 }
 
 #[test]
+fn scan_policy_carries_follow_symlinks() {
+    assert!(!ScanPolicy::default().follow_symlinks);
+    let following = ScanPolicy {
+        follow_symlinks: true,
+        ..ScanPolicy::default()
+    };
+    assert!(following.follow_symlinks);
+}
+
+#[test]
 fn app_config_empty_uses_defaults() {
     let (config, _) = load_config("", std::path::Path::new("config.toml")).expect("load");
     assert_eq!(config.scan.jobs, 0);
@@ -238,10 +256,14 @@ fn app_config_empty_uses_defaults() {
 }
 
 #[test]
-fn app_config_rejects_follow_symlinks() {
-    let text = "[scan]\nfollow_symlinks = true\n";
-    let err = load_config(text, std::path::Path::new("config.toml")).expect_err("invalid");
-    assert!(matches!(err, ConfigError::InvalidValue { .. }));
+fn app_config_accepts_follow_symlinks_both_ways() {
+    for value in [false, true] {
+        let text = format!("[scan]\nfollow_symlinks = {value}\n");
+        let (config, warnings) =
+            load_config(&text, std::path::Path::new("config.toml")).expect("valid");
+        assert_eq!(config.scan.follow_symlinks, value);
+        assert!(warnings.is_empty(), "{text}: {warnings:?}");
+    }
 }
 
 #[test]
@@ -257,10 +279,89 @@ fn app_config_jobs_one_does_not_warn() {
 
 #[test]
 fn app_config_warns_on_non_mvp_values() {
-    let text = "[refresh]\nschedule = \"daily\"\n[history]\nretain = 5\n";
+    let text = "[refresh]\non_startup = true\n[history]\nenabled = false\n";
     let (_, warnings) = load_config(text, std::path::Path::new("config.toml")).expect("load");
-    assert!(warnings.iter().any(|w| w.key == "refresh.schedule"));
-    assert!(warnings.iter().any(|w| w.key == "history.retain"));
+    assert!(warnings.iter().any(|w| w.key == "refresh.on_startup"));
+    assert!(warnings.iter().any(|w| w.key == "history.enabled"));
+}
+
+#[test]
+fn app_config_accepts_valid_history_retain() {
+    for retain in [2, 5, 20] {
+        let text = format!("[history]\nretain = {retain}\n");
+        let (config, warnings) =
+            load_config(&text, std::path::Path::new("config.toml")).expect("valid retain");
+        assert_eq!(config.history.retain, retain);
+        assert!(warnings.is_empty(), "retain={retain}: {warnings:?}");
+    }
+}
+
+#[test]
+fn app_config_rejects_history_retain_outside_range() {
+    for retain in [1, 21] {
+        let text = format!("[history]\nretain = {retain}\n");
+        let err = load_config(&text, std::path::Path::new("config.toml")).expect_err("invalid");
+        assert!(
+            matches!(err, ConfigError::InvalidValue { ref key, .. } if key == "history.retain")
+        );
+    }
+}
+
+#[test]
+fn app_config_warns_and_ignores_disabled_history() {
+    let (config, warnings) = load_config(
+        "[history]\nenabled = false\n",
+        std::path::Path::new("config.toml"),
+    )
+    .expect("load");
+    // "Ignored" means no code path disables retention; the parsed value is kept but only a warning is emitted.
+    assert!(!config.history.enabled);
+    assert_eq!(config.history.retain, 5);
+    let warning = warnings
+        .iter()
+        .find(|w| w.key == "history.enabled")
+        .expect("warning");
+    assert!(warning.message.contains("ignored"));
+}
+
+#[test]
+fn app_config_accepts_refresh_duration_and_rejects_invalid() {
+    let (config, warnings) = load_config(
+        "[refresh]\nschedule = \"1h30m\"\n",
+        std::path::Path::new("config.toml"),
+    )
+    .expect("valid schedule");
+    assert_eq!(
+        config.refresh_interval(),
+        Some(std::time::Duration::from_secs(5400))
+    );
+    assert!(warnings.is_empty());
+
+    let err = load_config(
+        "[refresh]\nschedule = \"daily\"\n",
+        std::path::Path::new("config.toml"),
+    )
+    .expect_err("invalid schedule");
+    assert!(matches!(err, ConfigError::InvalidValue { key, .. } if key == "refresh.schedule"));
+}
+
+#[test]
+fn app_config_rejects_invalid_top_files_count() {
+    for text in ["[top_files]\ncount = 0\n", "[top_files]\ncount = 101\n"] {
+        let err = load_config(text, std::path::Path::new("config.toml")).expect_err("invalid");
+        assert!(
+            matches!(err, ConfigError::InvalidValue { ref key, .. } if key == "top_files.count"),
+            "{text}: {err}"
+        );
+    }
+}
+
+#[test]
+fn app_config_warns_on_unknown_top_files_key() {
+    let text = "[top_files]\nlimit = 5\n";
+    let (_, warnings) = load_config(text, std::path::Path::new("config.toml")).expect("load");
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(warnings[0].key, "top_files.limit");
 }
 
 #[test]
@@ -371,12 +472,26 @@ fn config_digest_ignores_jobs_and_tracks_scan_behavior() {
     };
     assert_eq!(digest_a, config_digest(&more_jobs));
 
+    // Top-N retention does not change size totals and must not make snapshots incomparable.
+    let more_top_files = ScanPolicy {
+        top_files: 25,
+        ..ScanPolicy::default()
+    };
+    assert_eq!(digest_a, config_digest(&more_top_files));
+
     // Configuration that affects results must change the digest.
     let hidden = ScanPolicy {
         include_hidden: !a.include_hidden,
         ..ScanPolicy::default()
     };
     assert_ne!(digest_a, config_digest(&hidden));
+
+    // Following symlinks changes what is counted and must make snapshots incomparable.
+    let following = ScanPolicy {
+        follow_symlinks: true,
+        ..ScanPolicy::default()
+    };
+    assert_ne!(digest_a, config_digest(&following));
 }
 
 #[test]

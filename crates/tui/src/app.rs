@@ -1,11 +1,13 @@
 //! Application state and event handling. UI state is modified only on the main thread.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 
 use crossterm::event::KeyEvent;
-use dirscope_core::domain::{ProgressSnapshot, Timestamp, WatchId};
+use dirscope_core::domain::{EntryErrorKind, ProgressSnapshot, Timestamp, Watch, WatchId};
 use dirscope_core::service::{
     AppService, DirViewModel, DisplayPreferences, OverviewModel, ScanEvent, SortKey, WatchDetails,
+    is_known_privacy_protected_path,
 };
 
 use crate::event::UiEvent;
@@ -14,6 +16,9 @@ use crate::strings;
 use crate::theme::Theme;
 use crate::widgets::list_view::ListView;
 use crate::widgets::text_input::TextInput;
+
+/// The input thread sends one tick per second; relative time refresh every 30 seconds (ADR-0017).
+pub const RELATIVE_TIME_REFRESH_TICKS: u32 = 30;
 
 /// Current screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -65,6 +70,8 @@ pub struct ErrorListState {
     pub page_size: u32,
     /// Watch directory to which the errors belong.
     pub watch_id: Option<WatchId>,
+    /// Absolute watch root used for privacy-hint detection.
+    pub watch_path: Option<PathBuf>,
 }
 
 /// State of the sort menu.
@@ -136,10 +143,14 @@ pub struct App {
     pub explorer_sort: SortKey,
     /// Browser list state.
     pub explorer_list: ListView,
+    /// Selected breadcrumb level in the browser.
+    pub breadcrumb: Option<usize>,
     /// Latest progress event, stored per watched directory.
     pub scan_progress: HashMap<WatchId, ProgressSnapshot>,
     /// Current time.
     pub now: Timestamp,
+    /// One-second ticks since the last relative-time refresh.
+    pub tick_count: u32,
     /// Whether a redraw is needed.
     pub dirty: bool,
     /// Whether to quit.
@@ -177,13 +188,31 @@ impl App {
             explorer_cache: HashMap::new(),
             explorer_sort: SortKey::default(),
             explorer_list: ListView::default(),
+            breadcrumb: None,
             scan_progress: HashMap::new(),
             now: clock_now,
+            tick_count: 0,
             dirty: true,
             quit: false,
             size,
             notice: None,
         }
+    }
+
+    /// Relative paths from the watch root to `path`, inclusive.
+    pub fn explorer_ancestor_paths(path: &str) -> Vec<String> {
+        let mut paths = vec![String::new()];
+        let mut current = String::new();
+        for part in path.split('/').filter(|part| !part.is_empty()) {
+            if current.is_empty() {
+                current = part.to_owned();
+            } else {
+                current.push('/');
+                current.push_str(part);
+            }
+            paths.push(current.clone());
+        }
+        paths
     }
 
     /// Whether the terminal is too small.
@@ -235,8 +264,11 @@ impl App {
                 self.dirty = true;
             }
             UiEvent::Tick => {
-                self.now = self.service.now_for_ui();
-                self.dirty = true;
+                self.tick_count = self.tick_count.wrapping_add(1);
+                if self.tick_count.is_multiple_of(RELATIVE_TIME_REFRESH_TICKS) {
+                    self.now = self.service.now_for_ui();
+                    self.dirty = true;
+                }
             }
             UiEvent::Scan(ScanEvent::Progress { watch_id, progress }) => {
                 self.scan_progress.insert(watch_id, progress);
@@ -245,7 +277,12 @@ impl App {
             UiEvent::Scan(ScanEvent::Finished { watch_id, result }) => {
                 self.scan_progress.remove(&watch_id);
                 if let Err(reason) = result {
-                    self.notice = Some(format!("{}: {}", strings::SCAN_FAILED, reason));
+                    let mut text = format!("{}: {}", strings::SCAN_FAILED, reason);
+                    if Self::privacy_hint_for_failure(&self.service, &watch_id, &reason) {
+                        text.push_str(" — ");
+                        text.push_str(strings::PRIVACY_HINT);
+                    }
+                    self.notice = Some(text);
                 }
                 self.explorer_cache.clear();
                 self.refresh_overview();
@@ -311,7 +348,7 @@ impl App {
             )));
         } else if key.code == crossterm::event::KeyCode::Char('i') {
             if let Some(watch) = self.selected_watch_id()
-                && let Ok(details) = self.service.watch_details(&watch)
+                && let Ok(details) = self.service.watch_details(&watch, "")
             {
                 self.overlay = Some(Overlay::Details(Box::new(details)));
             }
@@ -337,6 +374,10 @@ impl App {
     }
 
     fn handle_explorer_key(&mut self, key: &KeyEvent) {
+        if self.breadcrumb.is_some() {
+            self.handle_breadcrumb_key(key);
+            return;
+        }
         let len = self.current_children_count();
         let height = self.list_height();
         if keys::is_up(key) {
@@ -352,6 +393,10 @@ impl App {
             self.enter_child();
         } else if keys::is_back(key) {
             self.go_parent();
+        } else if keys::is_breadcrumb(key) {
+            if let Some((_, path)) = &self.explorer {
+                self.breadcrumb = Some(Self::explorer_ancestor_paths(path).len() - 1);
+            }
         } else if key.code == crossterm::event::KeyCode::Char('a') {
             self.overlay = Some(Overlay::AddPath(Box::default()));
         } else if key.code == crossterm::event::KeyCode::Char('d') {
@@ -364,8 +409,8 @@ impl App {
                 self.explorer_sort,
             )));
         } else if key.code == crossterm::event::KeyCode::Char('i') {
-            if let Some((watch, _)) = &self.explorer
-                && let Ok(details) = self.service.watch_details(watch)
+            if let Some((watch, path)) = &self.explorer
+                && let Ok(details) = self.service.watch_details(watch, path)
             {
                 self.overlay = Some(Overlay::Details(Box::new(details)));
             }
@@ -386,6 +431,38 @@ impl App {
         } else if key.code == crossterm::event::KeyCode::Esc || keys::is_quit(key) {
             self.screen = Screen::Overview;
             self.explorer = None;
+            self.breadcrumb = None;
+        }
+        self.dirty = true;
+    }
+
+    fn handle_breadcrumb_key(&mut self, key: &KeyEvent) {
+        let Some((watch, path)) = self.explorer.clone() else {
+            self.breadcrumb = None;
+            self.dirty = true;
+            return;
+        };
+        let paths = Self::explorer_ancestor_paths(&path);
+        let Some(selected) = self.breadcrumb else {
+            self.dirty = true;
+            return;
+        };
+        if keys::is_breadcrumb(key) || key.code == KeyCode::Esc {
+            self.breadcrumb = None;
+        } else if keys::is_back(key) {
+            self.breadcrumb = Some(selected.saturating_sub(1));
+        } else if key.code == KeyCode::Char('l') || key.code == KeyCode::Right {
+            self.breadcrumb = Some((selected + 1).min(paths.len() - 1));
+        } else if key.code == KeyCode::Enter {
+            let target = paths.get(selected).cloned().unwrap_or_else(|| path.clone());
+            self.breadcrumb = None;
+            if target != path {
+                self.set_explorer_path(watch, target);
+            }
+        } else if keys::is_quit(key) {
+            self.screen = Screen::Overview;
+            self.explorer = None;
+            self.breadcrumb = None;
         }
         self.dirty = true;
     }
@@ -536,15 +613,50 @@ impl App {
     }
 
     fn error_list_state(&self) -> ErrorListState {
-        let watch_id = match self.screen {
-            Screen::Overview => self.selected_watch_id(),
-            Screen::Explorer => self.explorer.as_ref().map(|(watch, _)| watch.clone()),
+        let selected = match self.screen {
+            Screen::Overview => self
+                .overview
+                .watches
+                .get(self.overview_list.cursor())
+                .map(|view| view.watch.clone()),
+            Screen::Explorer => self.explorer.as_ref().and_then(|(watch, _)| {
+                self.service
+                    .watches()
+                    .into_iter()
+                    .find(|candidate| &candidate.id == watch)
+            }),
         };
         ErrorListState {
             page: 0,
             page_size: 10,
-            watch_id,
+            watch_id: selected.as_ref().map(|watch| watch.id.clone()),
+            watch_path: selected.map(|watch| Self::watch_root(&watch)),
         }
+    }
+
+    fn watch_root(watch: &Watch) -> PathBuf {
+        if watch.canonical_path.as_os_str().is_empty() {
+            watch.path.clone()
+        } else {
+            watch.canonical_path.clone()
+        }
+    }
+
+    fn privacy_hint_for_failure(service: &AppService, id: &WatchId, reason: &str) -> bool {
+        let reason = reason.to_ascii_lowercase();
+        if !reason.contains("permission denied") && !reason.contains("operation not permitted") {
+            return false;
+        }
+        service
+            .watches()
+            .into_iter()
+            .find(|watch| &watch.id == id)
+            .is_some_and(|watch| {
+                is_known_privacy_protected_path(
+                    EntryErrorKind::PermissionDenied,
+                    &Self::watch_root(&watch),
+                )
+            })
     }
 
     fn selected_watch_id(&self) -> Option<WatchId> {
@@ -554,13 +666,18 @@ impl App {
             .map(|view| view.watch.id.clone())
     }
 
+    fn set_explorer_path(&mut self, watch: WatchId, path: String) {
+        self.explorer = Some((watch, path));
+        self.explorer_list = ListView::default();
+        self.breadcrumb = None;
+        self.reload_explorer();
+    }
+
     fn enter_explorer(&mut self) {
         let Some(watch) = self.selected_watch_id() else {
             return;
         };
-        self.explorer = Some((watch, String::new()));
-        self.explorer_list = ListView::default();
-        self.reload_explorer();
+        self.set_explorer_path(watch, String::new());
         self.screen = Screen::Explorer;
     }
 
@@ -580,9 +697,7 @@ impl App {
         } else {
             format!("{path}/{}", child.record.name)
         };
-        self.explorer = Some((watch, next_path));
-        self.explorer_list = ListView::default();
-        self.reload_explorer();
+        self.set_explorer_path(watch, next_path);
     }
 
     fn go_parent(&mut self) {
@@ -592,15 +707,14 @@ impl App {
         if path.is_empty() {
             self.screen = Screen::Overview;
             self.explorer = None;
+            self.breadcrumb = None;
             return;
         }
         let parent = match path.rsplit_once('/') {
             Some((parent, _)) => parent.to_owned(),
             None => String::new(),
         };
-        self.explorer = Some((watch, parent));
-        self.explorer_list = ListView::default();
-        self.reload_explorer();
+        self.set_explorer_path(watch, parent);
     }
 
     fn refresh_subtree(&mut self) {
@@ -635,6 +749,7 @@ impl App {
                 self.notice = Some(strings::PATH_NOT_IN_SNAPSHOT.to_owned());
                 self.screen = Screen::Overview;
                 self.explorer = None;
+                self.breadcrumb = None;
             }
         }
     }
@@ -664,7 +779,8 @@ use crossterm::event::KeyCode;
 mod tests {
     #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-    use super::{App, Screen, SortMenuState, sort_keys};
+    use super::{App, RELATIVE_TIME_REFRESH_TICKS, Screen, SortMenuState, sort_keys};
+    use crate::event::UiEvent;
     use dirscope_core::domain::ScanScope;
     use dirscope_core::service::{AppPaths, AppService, RunOverrides, SortKey};
 
@@ -676,6 +792,15 @@ mod tests {
             ScanScope::Subtree {
                 path: "a/x".to_owned()
             }
+        );
+    }
+
+    #[test]
+    fn explorer_ancestor_paths_cover_root_and_each_level() {
+        assert_eq!(App::explorer_ancestor_paths(""), vec![String::new()]);
+        assert_eq!(
+            App::explorer_ancestor_paths("a/b"),
+            vec![String::new(), "a".to_owned(), "a/b".to_owned()]
         );
     }
 
@@ -698,6 +823,33 @@ mod tests {
         assert_eq!(app.list_height(), 20);
         app.screen = Screen::Explorer;
         assert_eq!(app.list_height(), 18);
+    }
+
+    #[test]
+    fn relative_time_refreshes_every_thirty_ticks() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let paths = AppPaths::new(
+            temp.path().join("config.toml"),
+            temp.path().join("watchlist.toml"),
+            temp.path().to_path_buf(),
+        );
+        let (service, _) = AppService::open(paths, &RunOverrides::default()).expect("service");
+        let preferences = service.display_preferences();
+        let mut app = App::new(
+            service,
+            (100, 24),
+            preferences,
+            crate::theme::Theme::plain(),
+        );
+        app.dirty = false;
+        for _ in 0..RELATIVE_TIME_REFRESH_TICKS - 1 {
+            app.handle(UiEvent::Tick);
+        }
+        assert_eq!(app.tick_count, RELATIVE_TIME_REFRESH_TICKS - 1);
+        assert!(!app.dirty, "one-second ticks must not repaint every second");
+        app.handle(UiEvent::Tick);
+        assert_eq!(app.tick_count, RELATIVE_TIME_REFRESH_TICKS);
+        assert!(app.dirty, "the 30th tick refreshes relative time");
     }
 
     #[test]

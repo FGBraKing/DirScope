@@ -71,6 +71,7 @@ fn outcome_at(finished_at: Timestamp) -> crate::domain::ScanOutcome {
             },
             flags: 0,
             scanned_at: finished_at,
+            top_files: Vec::new(),
         }],
         errors: crate::domain::ErrorList::default(),
         vanished: 0,
@@ -235,7 +236,7 @@ fn service_error_kind_counts_cover_the_whole_snapshot() {
     }
     let mut outcome = outcome_at(Timestamp::UNIX_EPOCH);
     outcome.errors = builder.into_list();
-    store.commit_full_scan(&id, &outcome).expect("seed");
+    store.commit_full_scan(&id, &outcome, 5).expect("seed");
 
     let page = app.errors(&id, 0, 10).expect("first page");
     assert_eq!(page.entries.len(), 10);
@@ -265,11 +266,47 @@ fn service_stale_status_uses_configured_threshold() {
     let (app, store, _dir) = service_with_store(fs, config);
     let id = add(&app, "/w");
     store
-        .commit_full_scan(&id, &outcome_at(older))
+        .commit_full_scan(&id, &outcome_at(older), 5)
         .expect("seed");
 
-    let status = app.watch_details(&id).expect("details").status.display;
+    let status = app.watch_details(&id, "").expect("details").status.display;
     assert_eq!(status, crate::domain::DisplayStatus::Stale);
+}
+
+#[test]
+fn service_watch_details_exposes_retained_history_newest_first() {
+    let (app, store, _dir) =
+        service_with_store(MemFs::builder().dir("/w").build(), AppConfig::default());
+    let id = add(&app, "/w");
+    let mut ids = Vec::new();
+    for (index, digest) in ["a", "a", "b", "b", "a", "b"].into_iter().enumerate() {
+        let at =
+            Timestamp::from_nanoseconds(1_000_000_000_i128 * index as i128).expect("timestamp");
+        let mut scan = outcome_at(at);
+        scan.config_digest = digest.to_owned();
+        ids.push(store.commit_full_scan(&id, &scan, 5).expect("seed").scan_id);
+    }
+    let details = app.watch_details(&id, "").expect("details");
+    assert_eq!(details.history.len(), 5);
+    assert_eq!(
+        details
+            .history
+            .iter()
+            .map(|meta| meta.scan_id)
+            .collect::<Vec<_>>(),
+        ids[1..].iter().rev().copied().collect::<Vec<_>>(),
+        "history is newest first and bounded by configured retain"
+    );
+    assert_eq!(details.history.first().expect("newest").config_digest, "b");
+    assert_eq!(details.history.last().expect("oldest").config_digest, "a");
+    assert_eq!(
+        details.current.as_ref().map(|meta| meta.scan_id),
+        Some(ids[5])
+    );
+    assert_eq!(
+        details.previous.as_ref().map(|meta| meta.scan_id),
+        Some(ids[4])
+    );
 }
 
 #[test]
@@ -302,7 +339,7 @@ fn service_symlink_root_status_is_not_missing() {
     app.scan_blocking(&id, ScanScope::Full, &mut |_| {})
         .expect("scan");
 
-    let status = app.watch_details(&id).expect("details").status.display;
+    let status = app.watch_details(&id, "").expect("details").status.display;
     assert_ne!(
         status,
         crate::domain::DisplayStatus::Missing,
@@ -384,7 +421,7 @@ fn service_scan_persists_config_digest() {
     app.scan_blocking(&id, ScanScope::Full, &mut |_| {})
         .expect("scan");
 
-    let details = app.watch_details(&id).expect("details");
+    let details = app.watch_details(&id, "").expect("details");
     let digest = details.current.expect("current snapshot").config_digest;
     assert_eq!(
         digest.len(),
@@ -412,6 +449,44 @@ fn service_explorer_reads_snapshot_without_scanning() {
     let child = app.explorer(&id, "sub", SortKey::default()).expect("child");
     assert_eq!(child.path, "sub");
     assert_eq!(child.watch.id, id);
+}
+
+#[test]
+fn service_explorer_and_top_files_use_configured_count() {
+    let fs = MemFs::builder()
+        .dir("/w")
+        .dir("/w/sub")
+        .sparse("/w/small", 50, 512)
+        .sparse("/w/big", 100, 1024)
+        .sparse("/w/sub/deep", 200, 2048)
+        .build();
+    let mut config = AppConfig::default();
+    config.top_files.count = 1;
+    let (app, _store, _dir) = service_with_store(fs, config);
+    let id = add(&app, "/w");
+    app.scan_blocking(&id, ScanScope::Full, &mut |_| {})
+        .expect("scan");
+
+    let view = app.explorer(&id, "", SortKey::default()).expect("explorer");
+    assert_eq!(view.top_files.len(), 1);
+    assert_eq!(view.top_files[0].name, "big");
+    assert_eq!(view.top_files[0].logical_size, 100);
+
+    let root_files = app.top_files(&id, "", 10).expect("top files");
+    assert_eq!(
+        root_files
+            .iter()
+            .map(|file| file.name.as_str())
+            .collect::<Vec<_>>(),
+        vec!["big"]
+    );
+    assert!(app.top_files(&id, "", 0).expect("empty limit").is_empty());
+    let sub_files = app.top_files(&id, "sub", 10).expect("sub top files");
+    assert_eq!(sub_files[0].name, "deep");
+
+    let details = app.watch_details(&id, "sub").expect("details");
+    assert_eq!(details.top_files_path, "sub");
+    assert_eq!(details.top_files[0].name, "deep");
 }
 
 #[test]
@@ -455,7 +530,7 @@ fn service_running_scan_without_progress_is_running() {
     }
     assert_eq!(fs.held_count(), 1, "scan must be executing");
 
-    let status = app.watch_details(&id).expect("details").status.display;
+    let status = app.watch_details(&id, "").expect("details").status.display;
     assert_eq!(
         status,
         crate::domain::DisplayStatus::Running,
@@ -557,6 +632,7 @@ fn service_reconcile_and_reset() {
             totals: crate::domain::DirTotals::default(),
             flags: 0,
             scanned_at: Timestamp::UNIX_EPOCH,
+            top_files: Vec::new(),
         }],
         errors: crate::domain::ErrorList::default(),
         vanished: 0,
@@ -565,10 +641,10 @@ fn service_reconcile_and_reset() {
         allocated_is_estimate: false,
         config_digest: "d".to_owned(),
     };
-    store.commit_full_scan(&ghost, &outcome).expect("seed");
+    store.commit_full_scan(&ghost, &outcome, 5).expect("seed");
     assert_eq!(app.reconcile().expect("reconcile"), 1);
     store
-        .commit_full_scan(&ghost, &outcome)
+        .commit_full_scan(&ghost, &outcome, 5)
         .expect("seed again");
     app.reset_cache().expect("reset");
     assert!(store.snapshots(&ghost).expect("snapshots").is_none());
@@ -629,6 +705,7 @@ fn explorer_dir(
         },
         flags: 0,
         scanned_at: at,
+        top_files: Vec::new(),
     }
 }
 
@@ -656,7 +733,7 @@ fn service_explorer_percent_follows_configured_size_basis() {
         allocated_is_estimate: false,
         config_digest: "d".to_owned(),
     };
-    store.commit_full_scan(&id, &outcome).expect("seed");
+    store.commit_full_scan(&id, &outcome, 5).expect("seed");
 
     let view = app.explorer(&id, "", SortKey::default()).expect("explorer");
     assert_eq!(view.children.len(), 1);
@@ -689,7 +766,7 @@ fn service_explorer_percent_uses_logical_basis_when_configured() {
         allocated_is_estimate: false,
         config_digest: "d".to_owned(),
     };
-    store.commit_full_scan(&id, &outcome).expect("seed");
+    store.commit_full_scan(&id, &outcome, 5).expect("seed");
 
     let view = app.explorer(&id, "", SortKey::default()).expect("explorer");
     assert_eq!(view.children[0].percent, Some(0.9));
@@ -937,4 +1014,32 @@ fn service_subtree_refresh_falls_back_when_path_not_in_snapshot() {
     );
     let (after, _) = store.snapshots(&id).expect("snapshots").expect("current");
     assert_eq!(after.totals.logical_size, 50);
+}
+
+#[test]
+fn privacy_hint_matches_known_macos_paths() {
+    let home = PathBuf::from(std::env::var_os("HOME").expect("HOME"));
+    let expected = cfg!(target_os = "macos");
+    assert_eq!(
+        super::is_known_privacy_protected_path(
+            EntryErrorKind::PermissionDenied,
+            &home.join("Desktop/subdir")
+        ),
+        expected
+    );
+    assert_eq!(
+        super::is_known_privacy_protected_path(
+            EntryErrorKind::PermissionDenied,
+            &home.join("Library/Mail")
+        ),
+        expected
+    );
+    assert!(!super::is_known_privacy_protected_path(
+        EntryErrorKind::PermissionDenied,
+        &home.join("DesktopBackup")
+    ));
+    assert!(!super::is_known_privacy_protected_path(
+        EntryErrorKind::Io,
+        &home.join("Documents")
+    ));
 }

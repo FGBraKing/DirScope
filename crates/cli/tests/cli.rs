@@ -147,6 +147,47 @@ fn remove_keep_data_and_report() {
 }
 
 #[test]
+fn report_top_json_and_text() {
+    let (_dir, config, data) = setup();
+    let target = tempfile::tempdir().expect("target dir");
+    let big: Vec<u8> = (0..8192).map(|index| (index % 251) as u8).collect();
+    std::fs::write(target.path().join("big.bin"), big).expect("big file");
+    std::fs::write(target.path().join("small.bin"), b"small").expect("small file");
+    let path = target.path().to_string_lossy();
+    run(&["add", &path], &config, &data);
+    run(&["scan", &path], &config, &data);
+
+    let output = run(&["report", "--top", "2", "--json"], &config, &data);
+    assert_eq!(output.status.code(), Some(0));
+    let json: serde_json::Value = serde_json::from_str(&stdout(&output)).expect("json");
+    let children = json["data"]["watches"][0]["children"]
+        .as_array()
+        .expect("children");
+    let root = children
+        .iter()
+        .find(|child| child["path"] == "")
+        .expect("root directory");
+    let files = root["top_files"].as_array().expect("top_files");
+    assert_eq!(files.len(), 2);
+    let names: Vec<_> = files
+        .iter()
+        .map(|file| file["name"].as_str().expect("name"))
+        .collect();
+    assert!(names.contains(&"big.bin"), "{names:?}");
+    assert!(names.contains(&"small.bin"), "{names:?}");
+    assert!(files.iter().all(|file| file["allocated_size"].is_u64()));
+    assert!(files.iter().all(|file| file["logical_size"].is_u64()));
+
+    let text_output = run(&["report", "--top", "2"], &config, &data);
+    assert_eq!(text_output.status.code(), Some(0));
+    let text = stdout(&text_output);
+    assert!(text.contains("big.bin"), "{text}");
+    assert!(text.contains("small.bin"), "{text}");
+    assert!(text.contains("allocated:"), "{text}");
+    assert!(text.contains("logical:"), "{text}");
+}
+
+#[test]
 fn scan_requires_path_or_all() {
     let (_dir, config, data) = setup();
     let output = run(&["scan"], &config, &data);
@@ -491,6 +532,178 @@ fn verbose_writes_debug_level_to_the_log_file() {
     let log = std::fs::read_to_string(data.join("logs").join("dirscope.log")).expect("log file");
     assert!(log.contains("cli started"), "{log}");
     assert!(log.contains("DEBUG"), "verbose must enable DEBUG: {log}");
+}
+
+/// A tree with many names pointing at one inode must count the allocated blocks once,
+/// and the total must agree with `du`.
+#[test]
+#[cfg(unix)]
+fn scan_many_hardlinks_counts_once_and_matches_du() {
+    let (_dir, config, data) = setup();
+    let target = tempfile::tempdir().expect("target dir");
+    let original = target.path().join("data.bin");
+    std::fs::write(&original, vec![0x5a; 64 * 1024]).expect("write original");
+    for index in 0..64 {
+        let link = target.path().join(format!("link-{index:03}.bin"));
+        std::fs::hard_link(&original, link).expect("hard link");
+    }
+
+    let du = Command::new("/usr/bin/du")
+        .arg("-sk")
+        .arg(target.path())
+        .output()
+        .expect("run du");
+    assert!(
+        du.status.success(),
+        "du failed: {}",
+        String::from_utf8_lossy(&du.stderr)
+    );
+    let du_bytes: u64 = String::from_utf8_lossy(&du.stdout)
+        .split_whitespace()
+        .next()
+        .expect("du value")
+        .parse::<u64>()
+        .expect("du number")
+        * 1024;
+
+    let path = target.path().to_string_lossy();
+    assert_eq!(run(&["add", &path], &config, &data).status.code(), Some(0));
+    let scanned = run(&["scan", &path, "--json"], &config, &data);
+    assert_eq!(
+        scanned.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&scanned.stderr)
+    );
+
+    let listed = run(&["list", "--json"], &config, &data);
+    let json: serde_json::Value = serde_json::from_slice(&listed.stdout).expect("json");
+    let allocated = json["data"]["watches"][0]["allocated_size"]
+        .as_u64()
+        .expect("allocated size");
+    assert_eq!(
+        allocated, du_bytes,
+        "hard links must be counted once and agree with du"
+    );
+    assert!(
+        allocated < 2 * 64 * 1024,
+        "allocated {allocated} implies hard links were counted repeatedly"
+    );
+}
+
+/// A watched volume that disappears must show as missing, drop out of the aggregate,
+/// and be scannable again after it is reattached.
+#[test]
+#[cfg(target_os = "macos")]
+fn detached_volume_watch_is_missing_excluded_and_recovers() {
+    use std::path::PathBuf;
+
+    struct DetachGuard(PathBuf);
+    impl Drop for DetachGuard {
+        fn drop(&mut self) {
+            let _ = Command::new("/usr/bin/hdiutil")
+                .arg("detach")
+                .arg(&self.0)
+                .arg("-force")
+                .arg("-quiet")
+                .status();
+        }
+    }
+
+    let (_dir, config, data) = setup();
+    let image = tempfile::tempdir().expect("image dir");
+    let dmg = image.path().join("test.dmg");
+    let mount = image.path().join("mnt");
+    std::fs::create_dir(&mount).expect("mount point");
+
+    let created = Command::new("/usr/bin/hdiutil")
+        .args([
+            "create",
+            "-size",
+            "10m",
+            "-fs",
+            "HFS+",
+            "-volname",
+            "DirScopeTest",
+            "-quiet",
+        ])
+        .arg(&dmg)
+        .status()
+        .expect("hdiutil create");
+    assert!(created.success());
+
+    let attach = || {
+        Command::new("/usr/bin/hdiutil")
+            .arg("attach")
+            .arg("-mountpoint")
+            .arg(&mount)
+            .arg(&dmg)
+            .arg("-quiet")
+            .status()
+            .expect("hdiutil attach")
+    };
+    assert!(attach().success());
+    let _guard = DetachGuard(mount.clone());
+    std::fs::write(mount.join("f.txt"), b"hello").expect("write on volume");
+
+    let path = mount.to_string_lossy();
+    assert_eq!(run(&["add", &path], &config, &data).status.code(), Some(0));
+    let scanned = run(&["scan", &path, "--json"], &config, &data);
+    assert_eq!(
+        scanned.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&scanned.stderr)
+    );
+
+    let before = run(&["list", "--json"], &config, &data);
+    let before: serde_json::Value = serde_json::from_slice(&before.stdout).expect("json");
+    assert_eq!(before["data"]["watches"][0]["missing"], false);
+    let before_bytes = before["data"]["watches"][0]["allocated_size"]
+        .as_u64()
+        .expect("allocated");
+    assert!(before_bytes > 0);
+
+    let detached = Command::new("/usr/bin/hdiutil")
+        .arg("detach")
+        .arg(&mount)
+        .arg("-quiet")
+        .status()
+        .expect("hdiutil detach");
+    assert!(detached.success());
+    // A real external volume disappearing also removes its mount point; an empty
+    // directory left behind would still be a valid, readable directory.
+    std::fs::remove_dir(&mount).expect("remove mount point");
+
+    let after = run(&["list", "--json"], &config, &data);
+    let after: serde_json::Value = serde_json::from_slice(&after.stdout).expect("json");
+    assert_eq!(after["data"]["watches"][0]["missing"], true);
+    assert_eq!(after["data"]["watches"][0]["state"], "missing");
+    // The row keeps the last snapshot's totals; the aggregate is what excludes it.
+    assert_eq!(after["data"]["watches"][0]["allocated_size"], before_bytes);
+    let aggregate_bytes = after["data"]["aggregate"]["allocated_size"]
+        .as_u64()
+        .unwrap_or(0);
+    assert_eq!(aggregate_bytes, 0, "missing watch must be excluded");
+
+    std::fs::create_dir(&mount).expect("recreate mount point");
+    assert!(attach().success());
+    let rescanned = run(&["scan", &path, "--json"], &config, &data);
+    assert_eq!(
+        rescanned.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&rescanned.stderr)
+    );
+    let restored = run(&["list", "--json"], &config, &data);
+    let restored: serde_json::Value = serde_json::from_slice(&restored.stdout).expect("json");
+    assert_eq!(restored["data"]["watches"][0]["missing"], false);
+    assert!(
+        restored["data"]["watches"][0]["allocated_size"]
+            .as_u64()
+            .expect("allocated")
+            > 0
+    );
 }
 
 #[test]

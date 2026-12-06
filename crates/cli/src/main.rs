@@ -95,6 +95,9 @@ enum Command {
         /// Maximum directory depth.
         #[arg(long, default_value_t = 1)]
         depth: u32,
+        /// Include up to N largest direct files for each reported directory.
+        #[arg(long, value_name = "N")]
+        top: Option<usize>,
     },
 }
 

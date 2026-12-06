@@ -1,7 +1,7 @@
-//! Table creation statements for schema v1.
+//! Table creation statements for schema v2.
 
 /// Schema version, corresponding to `PRAGMA user_version`.
-pub(crate) const SCHEMA_VERSION: u32 = 1;
+pub(crate) const SCHEMA_VERSION: u32 = 2;
 
 /// Table creation SQL, executed in order.
 pub(crate) const SCHEMA_SQL: &str = r#"
@@ -30,6 +30,8 @@ CREATE TABLE IF NOT EXISTS scans (
   last_partial_at        TEXT
 );
 
+CREATE INDEX IF NOT EXISTS scans_watch_id_scan_id ON scans (watch_id, scan_id DESC);
+
 CREATE TABLE IF NOT EXISTS dir_stats (
   scan_id            INTEGER NOT NULL REFERENCES scans(scan_id) ON DELETE CASCADE,
   dir_id             INTEGER NOT NULL,
@@ -57,6 +59,17 @@ CREATE TABLE IF NOT EXISTS dir_stats (
 
 CREATE INDEX IF NOT EXISTS dir_stats_parent ON dir_stats (scan_id, parent_id);
 CREATE INDEX IF NOT EXISTS dir_stats_path   ON dir_stats (scan_id, path);
+
+CREATE TABLE IF NOT EXISTS top_files (
+  scan_id        INTEGER NOT NULL REFERENCES scans(scan_id) ON DELETE CASCADE,
+  dir_id         INTEGER NOT NULL,
+  seq            INTEGER NOT NULL,
+  name           TEXT NOT NULL,
+  allocated_size INTEGER NOT NULL,
+  logical_size   INTEGER NOT NULL,
+  PRIMARY KEY (scan_id, dir_id, seq),
+  FOREIGN KEY (scan_id, dir_id) REFERENCES dir_stats(scan_id, dir_id) ON DELETE CASCADE
+);
 
 CREATE TABLE IF NOT EXISTS scan_errors (
   scan_id INTEGER NOT NULL REFERENCES scans(scan_id) ON DELETE CASCADE,

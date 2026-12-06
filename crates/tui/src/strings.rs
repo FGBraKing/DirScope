@@ -4,6 +4,8 @@
 pub const TITLE: &str = "DirScope";
 /// Help hint.
 pub const HELP_HINT: &str = "? help  q quit  c cancel";
+/// Explorer help hint.
+pub const EXPLORER_HELP_HINT: &str = "? help  q overview  b crumb  c cancel";
 /// Message for a terminal that is too small.
 pub const TOO_SMALL: &str = "Terminal too small";
 /// Estimated-value marker.
@@ -95,6 +97,8 @@ pub const PATH_NOT_IN_SNAPSHOT: &str = "path not in snapshot";
 pub const DELTA_NEW: &str = "new";
 /// Delta value when the configuration changes.
 pub const DELTA_UNAVAILABLE: &str = "-";
+/// Block characters used by the details trend sparkline, from lowest to highest.
+pub const SPARKLINE_BLOCKS: &str = "▁▂▃▄▅▆▇█";
 
 /// Sort-menu help text.
 pub const SORT_HINT: &str = "↑↓ select  Enter confirm  Esc cancel";
@@ -105,7 +109,7 @@ pub const ERRORS_HINT: &str = "PgUp/PgDn pages  Esc close";
 /// Overlay-close hint.
 pub const CLOSE_HINT: &str = "Esc close";
 /// Help body text.
-pub const HELP_BODY: &str = "? help  q quit  c cancel scan  a add  d remove  s sort  i details  e errors  r refresh subtree  R refresh all  Home/End first/last";
+pub const HELP_BODY: &str = "? help  q quit  c cancel scan  b crumb  a add  d remove  s sort  i details  e errors  r refresh subtree  R refresh all  Home/End first/last";
 /// Removal-confirmation body text.
 pub const REMOVE_BODY: &str = "Remove this watch and its scan data? [y/N]";
 /// Quit-confirmation body text.
@@ -118,6 +122,8 @@ pub const ERROR_IO: &str = "I/O error";
 pub const ERROR_RESOURCE: &str = "resource exhausted";
 /// Error kind: other.
 pub const ERROR_OTHER: &str = "other";
+/// Hint for known macOS protected paths.
+pub const PRIVACY_HINT: &str = "grant access in System Settings > Privacy & Security";
 
 /// Ellipsis used for truncated text.
 pub const ELLIPSIS: &str = "…";
@@ -163,3 +169,15 @@ pub const LABEL_CURRENT: &str = "current";
 pub const LABEL_PREVIOUS: &str = "previous";
 /// Label: scan finish time.
 pub const LABEL_FINISHED: &str = "finished:";
+/// Label: retained-snapshot trend in the details view.
+pub const LABEL_TREND: &str = "trend:";
+/// Label: size change from the oldest to the newest retained snapshot.
+pub const LABEL_CHANGE: &str = "change:";
+/// Label: largest files in the current directory.
+pub const LABEL_TOP_FILES: &str = "top files:";
+/// Watch-root label used when details are opened from the overview.
+pub const TOP_FILES_ROOT: &str = "watch root";
+/// Empty Top-N list.
+pub const NO_TOP_FILES: &str = "no top files";
+/// Short allocated-size label in the Top-N list.
+pub const LABEL_ALLOCATED_SHORT: &str = "allocated:";

@@ -11,10 +11,11 @@ task.md §7 把"文件系统抽象层"列为独立组件，并要求扫描与计
 
 ## 决策
 
-`FsBackend` 提供四类能力，定义见 design/scanning.md：
+`FsBackend` 提供五类能力，定义见 design/scanning.md：
 
 - 读取一个目录的直接子项及其元数据，以迭代器形式流式返回，不跟随符号链接。
 - 验证扫描根目录，并返回根目录的设备号。
+- 跟随符号链接解析目标元数据（`stat_follow`），返回目标路径与 `(dev, ino)` 等字段；悬空与循环解析作为受控错误返回，不在 fs 层维护 visited 状态。
 - 规范化路径。
 - 比较两个设备号是否属于同一文件系统。
 
@@ -33,4 +34,4 @@ task.md §7 把"文件系统抽象层"列为独立组件，并要求扫描与计
 
 ## 关联
 
-C7；FR-D-07；architecture.md 第 3 章；design/scanning.md；design/testing.md；[ADR-0002](./0002-target-platforms.md)。
+C7；FR-D-07；architecture.md 第 3 章；design/scanning.md；design/testing.md；[ADR-0002](./0002-target-platforms.md)、[ADR-0022](./0022-symlink-following.md) 在此接口上增加了跟随取元数据能力。

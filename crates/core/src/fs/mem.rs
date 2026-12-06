@@ -4,15 +4,17 @@
 //! Supports three kinds of fault injection: `fail_after` makes the n-th directory read fail,
 //! `remove_before_scan` simulates a directory disappearing before the scan starts, and `hold` makes the n-th directory read block.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 
 use crate::domain::EntryErrorKind;
 
-use super::{DeviceId, EntryError, EntryKind, EntryStat, FsBackend, InodeKey, PathInfo};
+use super::{
+    DeviceId, EntryError, EntryKind, EntryStat, FollowStat, FsBackend, InodeKey, PathInfo,
+};
 
 const DEFAULT_BLOCK_SIZE: u64 = 4096;
 const BLOCK_BYTES: u64 = 512;
@@ -27,6 +29,32 @@ struct Node {
     inode: Option<InodeKey>,
     dev: DeviceId,
     denied: bool,
+    /// Target of a symbolic link, stored as written so relative links resolve against the link's parent.
+    symlink_target: Option<PathBuf>,
+}
+
+fn normalize_path(path: &Path) -> PathBuf {
+    let mut result = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::Prefix(prefix) => result.push(prefix.as_os_str()),
+            Component::RootDir => result.push(Path::new("/")),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                result.pop();
+            }
+            Component::Normal(part) => result.push(part),
+        }
+    }
+    result
+}
+
+fn resolve_target(base: &Path, target: &Path) -> PathBuf {
+    if target.is_absolute() {
+        normalize_path(target)
+    } else {
+        normalize_path(&base.join(target))
+    }
 }
 
 /// A barrier that tests can release.
@@ -97,6 +125,31 @@ impl MemFs {
             children.retain(|candidate| candidate != path);
         }
     }
+
+    /// Follow symlink chains to the final node, with a visited set that bounds cycles.
+    fn resolve_node(inner: &Inner, path: &Path) -> Result<(PathBuf, Node), EntryError> {
+        let mut current = normalize_path(path);
+        let mut visited = HashSet::new();
+        loop {
+            if !visited.insert(current.clone()) {
+                return Err(EntryError::new(
+                    EntryErrorKind::Io,
+                    format!("symlink loop: {}", current.display()),
+                ));
+            }
+            let Some(node) = inner.nodes.get(&current).cloned() else {
+                return Err(EntryError::new(
+                    EntryErrorKind::Io,
+                    format!("dangling symlink: {}", current.display()),
+                ));
+            };
+            let Some(target) = node.symlink_target.as_ref() else {
+                return Ok((current, node));
+            };
+            let parent = current.parent().unwrap_or_else(|| Path::new("/"));
+            current = resolve_target(parent, target);
+        }
+    }
 }
 
 impl FsBackend for MemFs {
@@ -131,6 +184,26 @@ impl FsBackend for MemFs {
                 is_symlink: node.kind == EntryKind::Symlink,
             }),
         }
+    }
+
+    fn stat_follow(&self, path: &Path) -> Result<FollowStat, EntryError> {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let (target, node) = Self::resolve_node(&inner, path)?;
+        let inode = node.inode.ok_or_else(|| {
+            EntryError::new(
+                EntryErrorKind::Io,
+                format!("missing inode: {}", target.display()),
+            )
+        })?;
+        Ok(FollowStat {
+            target,
+            dev: node.dev,
+            inode,
+            is_dir: node.kind == EntryKind::Dir,
+            size: node.size,
+            blocks: node.blocks,
+            nlink: node.nlink,
+        })
     }
 
     fn read_dir(
@@ -210,14 +283,9 @@ impl FsBackend for MemFs {
 
     fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
         let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        if inner.nodes.contains_key(path) {
-            Ok(path.to_path_buf())
-        } else {
-            Err(io::Error::new(
-                io::ErrorKind::NotFound,
-                format!("no such path: {}", path.display()),
-            ))
-        }
+        Self::resolve_node(&inner, path)
+            .map(|(target, _)| target)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error.message))
     }
 
     fn same_device(&self, a: DeviceId, b: DeviceId) -> bool {
@@ -244,6 +312,7 @@ impl MemFsBuilder {
                 break;
             }
             if !self.inner.nodes.contains_key(parent) {
+                let inode = self.next_inode(dev);
                 self.inner.nodes.insert(
                     parent.to_path_buf(),
                     Node {
@@ -252,9 +321,10 @@ impl MemFsBuilder {
                         size: 0,
                         blocks: Some(0),
                         nlink: Some(2),
-                        inode: None,
+                        inode: Some(inode),
                         dev,
                         denied: false,
+                        symlink_target: None,
                     },
                 );
             }
@@ -268,10 +338,10 @@ impl MemFsBuilder {
         self.inner.nodes.insert(path, node);
     }
 
-    fn next_inode(&mut self) -> InodeKey {
+    fn next_inode(&mut self, dev: DeviceId) -> InodeKey {
         self.next_inode += 1;
         InodeKey {
-            dev: 1,
+            dev: dev.0,
             ino: self.next_inode,
         }
     }
@@ -279,7 +349,7 @@ impl MemFsBuilder {
     /// Adds a regular file, with the block count rounded up to 4096-byte units.
     pub fn file(mut self, path: &str, size: u64) -> Self {
         let blocks = size.div_ceil(DEFAULT_BLOCK_SIZE) * (DEFAULT_BLOCK_SIZE / BLOCK_BYTES);
-        let inode = self.next_inode();
+        let inode = self.next_inode(DeviceId(1));
         self.insert(
             path,
             Node {
@@ -291,6 +361,7 @@ impl MemFsBuilder {
                 inode: Some(inode),
                 dev: DeviceId(1),
                 denied: false,
+                symlink_target: None,
             },
         );
         self
@@ -298,6 +369,7 @@ impl MemFsBuilder {
 
     /// Adds a directory.
     pub fn dir(mut self, path: &str) -> Self {
+        let inode = self.next_inode(DeviceId(1));
         self.insert(
             path,
             Node {
@@ -306,9 +378,10 @@ impl MemFsBuilder {
                 size: 0,
                 blocks: Some(0),
                 nlink: Some(2),
-                inode: None,
+                inode: Some(inode),
                 dev: DeviceId(1),
                 denied: false,
+                symlink_target: None,
             },
         );
         self
@@ -316,7 +389,7 @@ impl MemFsBuilder {
 
     /// Adds a symbolic link, with logical size equal to the length of the target path.
     pub fn symlink(mut self, path: &str, target: &str) -> Self {
-        let inode = self.next_inode();
+        let inode = self.next_inode(DeviceId(1));
         self.insert(
             path,
             Node {
@@ -328,6 +401,7 @@ impl MemFsBuilder {
                 inode: Some(inode),
                 dev: DeviceId(1),
                 denied: false,
+                symlink_target: Some(PathBuf::from(target)),
             },
         );
         self
@@ -335,7 +409,7 @@ impl MemFsBuilder {
 
     /// Adds two files sharing an inode to simulate hard links.
     pub fn hardlink(mut self, a: &str, b: &str, size: u64) -> Self {
-        let inode = self.next_inode();
+        let inode = self.next_inode(DeviceId(1));
         let blocks = size.div_ceil(DEFAULT_BLOCK_SIZE) * (DEFAULT_BLOCK_SIZE / BLOCK_BYTES);
         for path in [a, b] {
             self.insert(
@@ -349,6 +423,7 @@ impl MemFsBuilder {
                     inode: Some(inode),
                     dev: DeviceId(1),
                     denied: false,
+                    symlink_target: None,
                 },
             );
         }
@@ -357,7 +432,7 @@ impl MemFsBuilder {
 
     /// Adds a sparse file: `size` is the logical size and `allocated_bytes` is the actual allocated byte count.
     pub fn sparse(mut self, path: &str, size: u64, allocated_bytes: u64) -> Self {
-        let inode = self.next_inode();
+        let inode = self.next_inode(DeviceId(1));
         self.insert(
             path,
             Node {
@@ -369,6 +444,7 @@ impl MemFsBuilder {
                 inode: Some(inode),
                 dev: DeviceId(1),
                 denied: false,
+                symlink_target: None,
             },
         );
         self
@@ -376,6 +452,7 @@ impl MemFsBuilder {
 
     /// Adds a directory that returns a permission error when read.
     pub fn denied(mut self, path: &str) -> Self {
+        let inode = self.next_inode(DeviceId(1));
         self.insert(
             path,
             Node {
@@ -384,9 +461,10 @@ impl MemFsBuilder {
                 size: 0,
                 blocks: Some(0),
                 nlink: Some(2),
-                inode: None,
+                inode: Some(inode),
                 dev: DeviceId(1),
                 denied: true,
+                symlink_target: None,
             },
         );
         self
@@ -394,6 +472,7 @@ impl MemFsBuilder {
 
     /// Adds a directory on a different device.
     pub fn mount(mut self, path: &str, dev: DeviceId) -> Self {
+        let inode = self.next_inode(dev);
         self.insert(
             path,
             Node {
@@ -402,9 +481,10 @@ impl MemFsBuilder {
                 size: 0,
                 blocks: Some(0),
                 nlink: Some(2),
-                inode: None,
+                inode: Some(inode),
                 dev,
                 denied: false,
+                symlink_target: None,
             },
         );
         self

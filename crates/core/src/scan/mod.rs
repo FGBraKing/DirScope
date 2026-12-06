@@ -12,6 +12,7 @@ pub(crate) mod queue;
 #[cfg(test)]
 mod tests;
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -24,9 +25,9 @@ use crate::accounting::hardlink::HardLinkSet;
 use crate::domain::SystemClock;
 use crate::domain::{
     CancelToken, Clock, DirOwn, DirRecord, EntryErrorKind, ErrorListBuilder, ProgressSnapshot,
-    ScanFatalError, ScanOutcome, ScanScope, ScanState, Timestamp, dir_flags,
+    ScanFatalError, ScanOutcome, ScanScope, ScanState, Timestamp, TopFile, dir_flags,
 };
-use crate::fs::{DeviceId, EntryError, EntryStat, FsBackend};
+use crate::fs::{DeviceId, EntryError, EntryStat, FsBackend, InodeKey};
 
 use self::error_class::exhausted;
 use self::exclude::{is_excluded, join_path};
@@ -110,28 +111,37 @@ impl ScanEngine {
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_default();
 
+        let root_actual_path = self.absolute_path(root, &subtree_prefix);
+        let root_ancestors = if self.policy.follow_symlinks {
+            let stat = self
+                .backend
+                .stat_follow(&root_actual_path)
+                .map_err(|error| ScanFatalError::RootInaccessible(error.message))?;
+            Arc::new(vec![stat.inode])
+        } else {
+            Arc::new(Vec::new())
+        };
         let root_node = DirNode {
             parent: None,
             name: root_name,
             path: subtree_prefix.clone(),
+            actual_path: root_actual_path,
+            ancestors: root_ancestors.clone(),
             depth: root_depth,
             ..DirNode::default()
         };
 
         let jobs = self.worker_count();
-        let (mut nodes, state) = self.walk(
-            &WalkContext {
-                root,
-                root_dev,
-                cancel,
-                counter: ProgressCounter::new(started_at, estimate_base),
-                current: Mutex::new(None),
-                hardlinks: HardLinkSet::new(),
-            },
-            jobs,
-            root_node,
-            progress,
-        )?;
+        let walk_context = WalkContext {
+            root_dev,
+            root_ancestors: root_ancestors.clone(),
+            cancel,
+            counter: ProgressCounter::new(started_at, estimate_base),
+            current: Mutex::new(None),
+            hardlinks: HardLinkSet::new(),
+            top_file_inodes: Mutex::new(HashSet::new()),
+        };
+        let (mut nodes, state) = self.walk(&walk_context, jobs, root_node, progress)?;
         if cancel.is_set() {
             return Err(ScanFatalError::Cancelled);
         }
@@ -143,6 +153,8 @@ impl ScanEngine {
             hardlink_skipped_bytes,
             allocated_is_estimate,
         } = state;
+
+        finalize_top_files(&mut nodes, &walk_context);
 
         // Aggregate bottom-up: each node's totals equal its direct values plus the totals of its direct child directories.
         crate::accounting::aggregate::aggregate(&mut nodes);
@@ -172,6 +184,11 @@ impl ScanEngine {
                     totals: node.totals,
                     flags: node.flags,
                     scanned_at: finished_at,
+                    top_files: node
+                        .top_files
+                        .into_iter()
+                        .map(|candidate| candidate.file)
+                        .collect(),
                 })
                 .collect(),
             errors: errors.into_list(),
@@ -258,12 +275,18 @@ impl ScanEngine {
                 return Err(ScanFatalError::Cancelled);
             }
             let relative = nodes[index as usize].path.clone();
-            let current_path = self.absolute_path(ctx.root, &relative);
+            let current_path = nodes[index as usize].actual_path.clone();
+            let ancestors = if index == 0 {
+                Arc::clone(&ctx.root_ancestors)
+            } else {
+                Arc::clone(&nodes[index as usize].ancestors)
+            };
             let visit = self.visit_dir(
                 ctx,
                 index,
                 &relative,
                 &current_path,
+                &ancestors,
                 &mut state,
                 Some(progress),
             )?;
@@ -271,6 +294,7 @@ impl ScanEngine {
             let node = &mut nodes[index as usize];
             node.own = visit.own;
             node.flags |= visit.flags;
+            node.top_files = visit.top_files;
             for child in visit.children {
                 let child_index = nodes.len() as u32;
                 nodes.push(child.into_node(Some(index), parent_depth + 1));
@@ -414,13 +438,30 @@ impl ScanEngine {
             let Some(index) = self.take_dir(ctx, shared) else {
                 return Ok(());
             };
-            let (relative, parent_depth) = {
+            let (relative, parent_depth, current_path, ancestors) = {
                 let nodes = shared.nodes.lock().unwrap_or_else(|e| e.into_inner());
                 let node = &nodes[index as usize];
-                (node.path.clone(), node.depth)
+                let ancestors = if index == 0 {
+                    Arc::clone(&ctx.root_ancestors)
+                } else {
+                    Arc::clone(&node.ancestors)
+                };
+                (
+                    node.path.clone(),
+                    node.depth,
+                    node.actual_path.clone(),
+                    ancestors,
+                )
             };
-            let current_path = self.absolute_path(ctx.root, &relative);
-            let visit = match self.visit_dir(ctx, index, &relative, &current_path, state, None) {
+            let visit = match self.visit_dir(
+                ctx,
+                index,
+                &relative,
+                &current_path,
+                &ancestors,
+                state,
+                None,
+            ) {
                 Ok(visit) => visit,
                 Err(error) => {
                     // The failing thread must also release `active`; otherwise waiting threads never see "all work done".
@@ -434,6 +475,7 @@ impl ScanEngine {
                 let node = &mut nodes[index as usize];
                 node.own = visit.own;
                 node.flags |= visit.flags;
+                node.top_files = visit.top_files;
                 if !visit.children.is_empty() {
                     let mut queue = shared.queue.lock().unwrap_or_else(|e| e.into_inner());
                     for child in visit.children {
@@ -487,12 +529,14 @@ impl ScanEngine {
     ///
     /// If the root directory cannot be read, return a fatal error: there is no data to deliver and the previous snapshot must not be overwritten.
     /// If another directory cannot be read, mark it inaccessible and continue traversal.
+    #[allow(clippy::too_many_arguments)]
     fn visit_dir(
         &self,
         ctx: &WalkContext<'_>,
         index: u32,
         relative: &str,
         current_path: &Path,
+        ancestors: &[InodeKey],
         state: &mut WalkState,
         // The serial path emits progress directly; the parallel path passes `None`, and the initiating thread emits progress for registered directories.
         progress: Option<&dyn Fn(ProgressSnapshot)>,
@@ -539,7 +583,15 @@ impl ScanEngine {
                 }
             }
             match entry {
-                Ok(stat) => self.collect_entry(stat, relative, ctx, &mut visit, state),
+                Ok(stat) => self.collect_entry(
+                    stat,
+                    relative,
+                    current_path,
+                    ancestors,
+                    ctx,
+                    &mut visit,
+                    state,
+                ),
                 Err(error) => {
                     // A file entry vanishing during a scan is not an error; other entry-level errors do not stop traversal.
                     if error_class::entry_vanished(&error) {
@@ -556,20 +608,28 @@ impl ScanEngine {
     }
 
     /// Process one entry: add it to direct statistics, or register a newly found subdirectory.
+    #[allow(clippy::too_many_arguments)]
     fn collect_entry(
         &self,
         stat: EntryStat,
         parent_relative: &str,
+        parent_path: &Path,
+        ancestors: &[InodeKey],
         ctx: &WalkContext<'_>,
         visit: &mut DirVisit,
         state: &mut WalkState,
     ) {
-        let relative = join_path(parent_relative, &stat.name);
-
         if !self.policy.include_hidden && stat.name.starts_with('.') {
             return;
         }
-        if is_excluded(&self.policy.exclude, &relative) {
+        // A relative path is only needed by exclusion rules and by directory nodes.
+        // Plain files under the default (empty) exclude list need no per-entry allocation.
+        let relative =
+            (!self.policy.exclude.is_empty()).then(|| join_path(parent_relative, &stat.name));
+        if relative
+            .as_deref()
+            .is_some_and(|relative| is_excluded(&self.policy.exclude, relative))
+        {
             visit.own.excluded += 1;
             return;
         }
@@ -577,6 +637,22 @@ impl ScanEngine {
         match classify::classify(&stat) {
             Action::CountFile => {
                 visit.own.direct_files += 1;
+                let allocated_size = stat
+                    .blocks
+                    .map(|blocks| blocks.saturating_mul(512))
+                    .unwrap_or(stat.size);
+                retain_top_file(
+                    &mut visit.top_files,
+                    TopFileCandidate {
+                        file: TopFile {
+                            name: stat.name.clone(),
+                            allocated_size,
+                            logical_size: stat.size,
+                        },
+                        inode: stat.inode,
+                    },
+                    self.policy.top_files,
+                );
                 let mut count_size = true;
                 if self.policy.dedupe_hardlinks
                     && let (Some(inode), Some(nlink)) = (stat.inode, stat.nlink)
@@ -616,15 +692,87 @@ impl ScanEngine {
                 }
                 ctx.counter
                     .add_entry(stat.blocks.unwrap_or(stat.size).saturating_mul(512), false);
+                let actual_path = parent_path.join(&stat.name);
+                let relative = relative.unwrap_or_else(|| join_path(parent_relative, &stat.name));
+                let child_ancestors = if self.policy.follow_symlinks {
+                    extend_ancestors(ancestors, stat.inode)
+                } else {
+                    // Without symlink following no cycle can occur; share one empty stack
+                    // instead of allocating a fresh Vec for every directory.
+                    Arc::clone(&ctx.root_ancestors)
+                };
                 visit.children.push(Child {
                     name: stat.name,
                     relative,
+                    actual_path,
+                    ancestors: child_ancestors,
                     mount_skipped,
                 });
             }
             Action::CountSymlink => {
                 visit.own.symlinks += 1;
                 ctx.counter.add_entry(0, false);
+                if !self.policy.follow_symlinks {
+                    return;
+                }
+                let relative = relative.unwrap_or_else(|| join_path(parent_relative, &stat.name));
+                let link_path = parent_path.join(&stat.name);
+                let follow = match self.backend.stat_follow(&link_path) {
+                    Ok(follow) => follow,
+                    Err(error) => {
+                        state.errors.push_at(&relative, error.kind, &error.message);
+                        ctx.counter.add_entry(0, true);
+                        return;
+                    }
+                };
+                let cross_filesystem = self.policy.same_filesystem
+                    && !self.backend.same_device(ctx.root_dev, follow.dev);
+                if follow.is_dir {
+                    if ancestors.contains(&follow.inode) {
+                        // A cycle through an ancestor is counted as a symlink but never produces a child node.
+                        return;
+                    }
+                    visit.own.direct_dirs += 1;
+                    ctx.counter.add_entry(
+                        follow.blocks.unwrap_or(follow.size).saturating_mul(512),
+                        false,
+                    );
+                    visit.children.push(Child {
+                        name: stat.name,
+                        relative,
+                        actual_path: follow.target,
+                        ancestors: extend_ancestors(ancestors, Some(follow.inode)),
+                        mount_skipped: cross_filesystem,
+                    });
+                    return;
+                }
+                if cross_filesystem {
+                    return;
+                }
+                let mut count_size = true;
+                if self.policy.dedupe_hardlinks
+                    && let Some(nlink) = follow.nlink
+                    && nlink > 1
+                    && !ctx.hardlinks.insert(follow.inode)
+                {
+                    count_size = false;
+                    state.hardlink_skipped += 1;
+                    state.hardlink_skipped_bytes += follow.size;
+                }
+                if count_size {
+                    visit.own.logical_size += follow.size;
+                    match follow.blocks {
+                        Some(blocks) => visit.own.allocated_size += blocks.saturating_mul(512),
+                        None => {
+                            visit.own.allocated_size += follow.size;
+                            state.allocated_is_estimate = true;
+                        }
+                    }
+                }
+                ctx.counter.add_entry(
+                    follow.blocks.unwrap_or(follow.size).saturating_mul(512),
+                    false,
+                );
             }
             Action::CountOther => {
                 visit.own.others += 1;
@@ -634,17 +782,77 @@ impl ScanEngine {
     }
 }
 
+/// A bounded Top-N candidate, carrying the inode needed for deterministic deduplication after traversal.
+#[derive(Clone, Debug)]
+pub(crate) struct TopFileCandidate {
+    file: TopFile,
+    inode: Option<InodeKey>,
+}
+
+/// Append one inode to a directory's ancestor stack, cloning the shared prefix so sibling directories stay independent.
+fn extend_ancestors(ancestors: &[InodeKey], inode: Option<InodeKey>) -> Arc<Vec<InodeKey>> {
+    let mut extended = ancestors.to_vec();
+    if let Some(inode) = inode {
+        extended.push(inode);
+    }
+    Arc::new(extended)
+}
+
+/// Insert one candidate into a directory's bounded Top-N list.
+fn retain_top_file(
+    candidates: &mut Vec<TopFileCandidate>,
+    candidate: TopFileCandidate,
+    count: usize,
+) {
+    if count == 0 {
+        return;
+    }
+    let position = candidates.partition_point(|existing| {
+        existing.file.allocated_size > candidate.file.allocated_size
+            || (existing.file.allocated_size == candidate.file.allocated_size
+                && existing.file.name <= candidate.file.name)
+    });
+    if position >= count {
+        return;
+    }
+    candidates.insert(position, candidate);
+    candidates.truncate(count);
+}
+
+/// Deduplicate retained candidates in deterministic directory-path order.
+///
+/// Traversal can visit directories in different orders in serial and parallel scans. Applying the single-scan inode set only after traversal,
+/// over paths in lexicographic order, makes the stored Top-N identical while keeping memory bounded to `count` files per directory.
+fn finalize_top_files(nodes: &mut [DirNode], ctx: &WalkContext<'_>) {
+    let mut order: Vec<usize> = (0..nodes.len()).collect();
+    order.sort_by(|&left, &right| nodes[left].path.cmp(&nodes[right].path));
+    let mut seen = ctx
+        .top_file_inodes
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    for index in order {
+        let candidates = std::mem::take(&mut nodes[index].top_files);
+        let retained = candidates
+            .into_iter()
+            .filter(|candidate| candidate.inode.is_none_or(|inode| seen.insert(inode)))
+            .collect();
+        nodes[index].top_files = retained;
+    }
+}
+
 /// Read-only context shared by all threads in one traversal, plus thread-safe accumulators.
 struct WalkContext<'a> {
-    /// Absolute path of the monitored directory root.
-    root: &'a Path,
     /// Device containing the root directory, used to detect cross-filesystem boundaries.
     root_dev: DeviceId,
+    /// Ancestor stack of the scan root; queued children carry their own stacks in `Child`.
+    root_ancestors: Arc<Vec<InodeKey>>,
     cancel: &'a CancelToken,
     /// Progress counter, itself thread-safe.
     counter: ProgressCounter,
     /// Hardlink deduplication set, itself thread-safe.
     hardlinks: HardLinkSet,
+    /// Separate Top-N inode set; hardlink accounting and Top-N ownership are different rules.
+    top_file_inodes: Mutex<HashSet<InodeKey>>,
     /// Most recently registered directory from each thread during parallel traversal, used by the initiating thread to emit progress.
     current: Mutex<Option<Arc<Path>>>,
 }
@@ -679,12 +887,18 @@ struct DirVisit {
     flags: u8,
     /// Newly discovered subdirectories.
     children: Vec<Child>,
+    /// Bounded Top-N candidates for this directory.
+    top_files: Vec<TopFileCandidate>,
 }
 
 /// One newly discovered subdirectory.
 struct Child {
     name: String,
     relative: String,
+    /// Absolute path used by `read_dir`; a followed symlink uses its canonical target path.
+    actual_path: PathBuf,
+    /// Ancestor stack including the target inode, propagated to descendants of this child.
+    ancestors: Arc<Vec<InodeKey>>,
     /// On another filesystem: register the node but do not descend into it.
     mount_skipped: bool,
 }
@@ -696,6 +910,8 @@ impl Child {
             parent,
             name: self.name,
             path: self.relative,
+            actual_path: self.actual_path,
+            ancestors: self.ancestors,
             depth,
             flags: if self.mount_skipped {
                 dir_flags::MOUNT_SKIPPED

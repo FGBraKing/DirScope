@@ -5,7 +5,7 @@
 
 use crate::domain::{
     DirOwn, DirRecord, DirTotals, ErrorList, ErrorListBuilder, ScanOutcome, ScanScope, ScanState,
-    SystemClock, Timestamp, WatchId, dir_flags,
+    SystemClock, Timestamp, TopFile, WatchId, dir_flags,
 };
 
 use super::sqlite::SqliteStore;
@@ -42,6 +42,11 @@ fn outcome(root_size: u64, status: ScanState) -> ScanOutcome {
                 },
                 flags: 0,
                 scanned_at: Timestamp::UNIX_EPOCH,
+                top_files: vec![TopFile {
+                    name: "root.bin".to_owned(),
+                    allocated_size: 80,
+                    logical_size: 40,
+                }],
             },
             DirRecord {
                 dir_id: 1,
@@ -63,6 +68,11 @@ fn outcome(root_size: u64, status: ScanState) -> ScanOutcome {
                 },
                 flags: 0,
                 scanned_at: Timestamp::UNIX_EPOCH,
+                top_files: vec![TopFile {
+                    name: "child.bin".to_owned(),
+                    allocated_size: 40,
+                    logical_size: 10,
+                }],
             },
         ],
         errors: ErrorList::default(),
@@ -80,7 +90,7 @@ fn storage_roundtrip() {
     let id = WatchId::new();
     let store = store(&dir);
     let result = store
-        .commit_full_scan(&id, &outcome(100, ScanState::Complete))
+        .commit_full_scan(&id, &outcome(100, ScanState::Complete), 5)
         .unwrap();
     assert_eq!(result.totals.logical_size, 100);
     let (current, previous) = store.snapshots(&id).unwrap().unwrap();
@@ -88,6 +98,16 @@ fn storage_roundtrip() {
     assert!(previous.is_none());
     assert_eq!(store.children(current.scan_id, 0).unwrap().len(), 1);
     assert_eq!(store.dir(current.scan_id, "a").unwrap().unwrap().name, "a");
+    assert_eq!(
+        store.top_files(current.scan_id, 0, 10).unwrap(),
+        vec![TopFile {
+            name: "root.bin".to_owned(),
+            allocated_size: 80,
+            logical_size: 40,
+        }]
+    );
+    assert_eq!(store.top_files(current.scan_id, 1, 10).unwrap().len(), 1);
+    assert!(store.top_files(current.scan_id, 0, 0).unwrap().is_empty());
     assert_eq!(
         store
             .directories_up_to_depth(current.scan_id, 1)
@@ -104,7 +124,7 @@ fn storage_persists_across_reopen() {
     {
         let store = store(&dir);
         store
-            .commit_full_scan(&id, &outcome(100, ScanState::Complete))
+            .commit_full_scan(&id, &outcome(100, ScanState::Complete), 5)
             .unwrap();
     }
     let store = store(&dir);
@@ -113,22 +133,47 @@ fn storage_persists_across_reopen() {
 }
 
 #[test]
-fn storage_snapshot_retention_keeps_last_two() {
+fn storage_snapshot_retention_keeps_last_five_and_history_is_newest_first() {
     let dir = tempfile::tempdir().unwrap();
     let id = WatchId::new();
     let store = store(&dir);
-    for size in [100, 200, 300] {
-        store
-            .commit_full_scan(&id, &outcome(size, ScanState::Complete))
-            .unwrap();
+    let mut scan_ids = Vec::new();
+    for size in [100, 200, 300, 400, 500, 600, 700] {
+        let mut scan = outcome(size, ScanState::Complete);
+        scan.config_digest = format!("digest-{size}");
+        let meta = store.commit_full_scan(&id, &scan, 5).unwrap();
+        scan_ids.push(meta.scan_id);
     }
+    let history = store.snapshot_history(&id, 20).unwrap();
+    assert_eq!(history.len(), 5);
+    assert_eq!(
+        history.iter().map(|meta| meta.scan_id).collect::<Vec<_>>(),
+        scan_ids[2..].iter().rev().copied().collect::<Vec<_>>(),
+        "history must be newest first and retain the last five"
+    );
+    assert_eq!(
+        history
+            .iter()
+            .map(|meta| meta.totals.logical_size)
+            .collect::<Vec<_>>(),
+        vec![700, 600, 500, 400, 300]
+    );
+    assert_eq!(store.snapshot_history(&id, 3).unwrap().len(), 3);
+
     let (current, previous) = store.snapshots(&id).unwrap().unwrap();
-    assert_eq!(current.totals.logical_size, 300);
-    assert_eq!(previous.unwrap().totals.logical_size, 200);
+    assert_eq!(current.totals.logical_size, 700);
+    assert_eq!(previous.unwrap().totals.logical_size, 600);
+    for old in &scan_ids[..2] {
+        assert!(
+            store.top_files(*old, 0, 10).unwrap().is_empty(),
+            "evicting a snapshot must cascade to its top files"
+        );
+    }
+    assert_eq!(store.top_files(scan_ids[6], 0, 10).unwrap().len(), 1);
 }
 
 #[test]
-fn storage_commit_keeps_database_at_two_snapshots() {
+fn storage_commit_keeps_database_at_five_snapshots() {
     let dir = tempfile::tempdir().unwrap();
     let store = store(&dir);
     let id = WatchId::new();
@@ -146,8 +191,8 @@ fn storage_commit_keeps_database_at_two_snapshots() {
         snapshot.dirs.push(child);
     }
     let mut sizes = Vec::new();
-    for _ in 0..6 {
-        store.commit_full_scan(&id, &snapshot).expect("commit");
+    for _ in 0..12 {
+        store.commit_full_scan(&id, &snapshot, 5).expect("commit");
         let connection = rusqlite::Connection::open(dir.path().join("dirscope.db"))
             .expect("checkpoint connection");
         connection
@@ -160,9 +205,9 @@ fn storage_commit_keeps_database_at_two_snapshots() {
                 .len(),
         );
     }
-    eprintln!("database sizes after six commits: {sizes:?}");
+    eprintln!("database sizes after twelve commits: {sizes:?}");
     assert!(
-        sizes[5] < sizes[1] * 4 / 3,
+        sizes[11] < sizes[6] * 4 / 3,
         "database must reuse freed pages: {sizes:?}"
     );
 }
@@ -239,7 +284,9 @@ fn storage_deep_tree_size_is_independent_of_traversal_order() {
     fn measure(snapshot: &ScanOutcome) -> u64 {
         let dir = tempfile::tempdir().unwrap();
         let store = store(&dir);
-        store.commit_full_scan(&WatchId::new(), snapshot).unwrap();
+        store
+            .commit_full_scan(&WatchId::new(), snapshot, 5)
+            .unwrap();
         let connection = rusqlite::Connection::open(dir.path().join("dirscope.db")).unwrap();
         connection
             .execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
@@ -282,7 +329,7 @@ fn storage_subtree_refresh_recomputes_ancestors() {
     let id = WatchId::new();
     let store = store(&dir);
     store
-        .commit_full_scan(&id, &outcome(100, ScanState::Complete))
+        .commit_full_scan(&id, &outcome(100, ScanState::Complete), 5)
         .unwrap();
     let (current, _) = store.snapshots(&id).unwrap().unwrap();
 
@@ -295,8 +342,23 @@ fn storage_subtree_refresh_recomputes_ancestors() {
     refreshed.dirs[0].path = "a".to_owned();
     refreshed.dirs[0].depth = 1;
     refreshed.dirs[0].parent_id = Some(0);
+    refreshed.dirs[0].top_files = vec![TopFile {
+        name: "fresh.bin".to_owned(),
+        allocated_size: 16,
+        logical_size: 8,
+    }];
     store.apply_subtree_refresh(&id, &refreshed).unwrap();
 
+    let refreshed_dir = store.dir(current.scan_id, "a").unwrap().unwrap();
+    assert_eq!(
+        store
+            .top_files(current.scan_id, refreshed_dir.dir_id, 10)
+            .unwrap()
+            .iter()
+            .map(|file| file.name.as_str())
+            .collect::<Vec<_>>(),
+        vec!["fresh.bin"]
+    );
     let root = store.dir(current.scan_id, "").unwrap().unwrap();
     assert_ne!(root.flags & dir_flags::TOTALS_PARTIAL, 0);
     assert_eq!(root.totals.logical_size, 1099);
@@ -325,7 +387,7 @@ fn storage_subtree_refresh_syncs_status_and_errors() {
     let id = WatchId::new();
     let store = store(&dir);
     store
-        .commit_full_scan(&id, &outcome(100, ScanState::Complete))
+        .commit_full_scan(&id, &outcome(100, ScanState::Complete), 5)
         .unwrap();
 
     let mut refreshed = outcome(120, ScanState::Incomplete);
@@ -374,7 +436,7 @@ fn storage_subtree_refresh_preserves_errors_outside_subtree() {
     let mut errors = ErrorListBuilder::default();
     errors.push_at("b/old", crate::domain::EntryErrorKind::Io, "old error");
     seeded.errors = errors.into_list();
-    store.commit_full_scan(&id, &seeded).unwrap();
+    store.commit_full_scan(&id, &seeded, 5).unwrap();
 
     let mut refreshed = outcome(120, ScanState::Incomplete);
     refreshed.scope = ScanScope::Subtree {
@@ -425,10 +487,10 @@ fn storage_delete_and_reconcile() {
     let orphan = WatchId::new();
     let store = store(&dir);
     store
-        .commit_full_scan(&keep, &outcome(1, ScanState::Complete))
+        .commit_full_scan(&keep, &outcome(1, ScanState::Complete), 5)
         .unwrap();
     store
-        .commit_full_scan(&orphan, &outcome(2, ScanState::Complete))
+        .commit_full_scan(&orphan, &outcome(2, ScanState::Complete), 5)
         .unwrap();
 
     assert_eq!(
@@ -448,7 +510,7 @@ fn storage_reset_clears_all() {
     let id = WatchId::new();
     let store = store(&dir);
     store
-        .commit_full_scan(&id, &outcome(1, ScanState::Complete))
+        .commit_full_scan(&id, &outcome(1, ScanState::Complete), 5)
         .unwrap();
     store.reset().unwrap();
     assert!(store.snapshots(&id).unwrap().is_none());
@@ -464,7 +526,7 @@ fn storage_errors_paged() {
     errors.push_at("a", crate::domain::EntryErrorKind::Io, "first");
     errors.push_at("b", crate::domain::EntryErrorKind::Io, "second");
     result.errors = errors.into_list();
-    let meta = store.commit_full_scan(&id, &result).unwrap();
+    let meta = store.commit_full_scan(&id, &result, 5).unwrap();
     let page = store.errors(meta.scan_id, 0, 1).unwrap();
     assert_eq!(page.len(), 1);
     assert_eq!(page[0].message, "first");
@@ -472,6 +534,48 @@ fn storage_errors_paged() {
         store.errors(meta.scan_id, 1, 1).unwrap()[0].message,
         "second"
     );
+}
+
+#[test]
+fn storage_migrates_v1_to_v2() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("dirscope.db");
+    {
+        let connection = rusqlite::Connection::open(&path).unwrap();
+        connection
+            .execute_batch(
+                "PRAGMA user_version = 1;
+                 CREATE TABLE scans (scan_id INTEGER PRIMARY KEY, watch_id TEXT NOT NULL);
+                 CREATE TABLE dir_stats (
+                   scan_id INTEGER NOT NULL REFERENCES scans(scan_id) ON DELETE CASCADE,
+                   dir_id INTEGER NOT NULL,
+                   PRIMARY KEY (scan_id, dir_id)
+                 );",
+            )
+            .unwrap();
+    }
+    let _store = store(&dir);
+    let connection = rusqlite::Connection::open(&path).unwrap();
+    let version: u32 = connection
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .unwrap();
+    assert_eq!(version, 2);
+    let tables: i64 = connection
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'top_files'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(tables, 1);
+    let indexes: i64 = connection
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'scans_watch_id_scan_id'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(indexes, 1, "v2 migration must add the history index");
 }
 
 #[test]
@@ -552,7 +656,7 @@ fn storage_atomicity_on_failed_batch() {
     let id = WatchId::new();
     let store = store(&dir);
     store
-        .commit_full_scan(&id, &outcome(100, ScanState::Complete))
+        .commit_full_scan(&id, &outcome(100, ScanState::Complete), 5)
         .unwrap();
     // Inject a trigger through a separate connection to make batch inserts into dir_stats fail midway.
     let connection = rusqlite::Connection::open(dir.path().join("dirscope.db")).unwrap();
@@ -566,7 +670,7 @@ fn storage_atomicity_on_failed_batch() {
 
     assert!(
         store
-            .commit_full_scan(&id, &outcome(200, ScanState::Complete))
+            .commit_full_scan(&id, &outcome(200, ScanState::Complete), 5)
             .is_err()
     );
     let (current, _) = store.snapshots(&id).unwrap().unwrap();

@@ -83,10 +83,10 @@
 |---|---|---|---|---|
 | CLI 层 | crates/cli | 解析参数；输出文本或 JSON；装配各组件；映射退出码 | tui、core | 访问用户目录或数据库；包含业务规则 |
 | TUI 层 | crates/tui | 事件循环、键位路由、视图与弹层、渲染 | core 的 service 与 domain | 访问用户目录或数据库；包含计量逻辑 |
-| 应用服务层 | core::service | 编排用例：清单管理、扫描协调、快照查询、维护 | config、storage、scan、accounting、domain | 依赖 cli 或 tui 的类型 |
+| 应用服务层 | core::service | 编排用例：清单管理、扫描协调、快照与 Top-N 查询、维护 | config、storage、scan、accounting、domain | 依赖 cli 或 tui 的类型 |
 | 配置层 | core::config | 加载、校验、默认值；清单的读写与原子写入 | domain | 包含业务规则 |
 | 持久化层 | core::storage | `Store` trait 的 SQLite 实现：事务、迁移、保留策略 | domain | 包含业务规则 |
-| 扫描引擎 | core::scan | 遍历、有界并发、取消、进度、排除规则、错误分类 | fs、accounting、domain | 写数据库；调用界面 |
+| 扫描引擎 | core::scan | 遍历、有界并发、每目录有界 Top-N 候选、取消、进度、排除规则、错误分类 | fs、accounting、domain | 写数据库；调用界面 |
 | 存储计量层 | core::accounting | 纯函数：条目分类、自底向上聚合、硬链接去重、估算标记、总览合计 | domain | 任何 I/O |
 | 文件系统抽象层 | core::fs | `FsBackend` trait，真实与内存两种实现 | 平台 API | 包含业务逻辑 |
 | （共用内核） | core::domain | 监控条目、扫描状态、目录统计、快照、错误类型 | 无 | 依赖 core 的其他模块 |
@@ -145,10 +145,10 @@ dirscope/
 1. tui 调用 `enqueue_scan(watch_id, Full)`。
 2. service 检查这个监控目录是否已在扫描：查进程内的登记表，再取数据目录下的文件锁。通过后创建取消令牌，把任务排进队列。
 3. service 的调度线程取出任务，在后台线程上调用扫描引擎。
-4. scan 通过 fs 逐目录读取条目；每个条目交给 accounting 分类，并累加到所属目录的直属统计；多链接文件再查硬链接集合。
+4. scan 通过 fs 逐目录读取条目；每个条目交给 accounting 分类，并累加到所属目录的直属统计；多链接文件再查硬链接集合，常规文件同时进入该目录的有界 Top-N 候选。
 5. scan 经 service 提供的通道发送进度事件，每秒最多 20 次。
 6. 遍历结束后，accounting 自底向上聚合，得到 `ScanOutcome`。
-7. scan 线程调用 storage 的 `commit_full_scan`：一个事务里写入新快照、切换当前与上一份、清理更早的。
+7. scan 线程调用 storage 的 `commit_full_scan`：一个事务里写入新快照与各目录 `top_files`、切换当前与上一份、清理更早的。
 8. service 通知 tui"已提交"；tui 丢弃该监控目录的界面缓存并重新读取总览。
 
 第 2 步到第 8 步期间，界面读到的始终是旧快照。
@@ -156,8 +156,8 @@ dirscope/
 ### 4.3 浏览导航
 
 1. tui 调用 `explorer(watch_id, path, sort)`。
-2. service 向 storage 读取当前目录的行与直接子目录的行，在服务层排序。
-3. service 拼装 `DirViewModel` 返回：头部信息、子目录行、直属占用、错误数、扫描时间。
+2. service 向 storage 读取当前目录的行、直接子目录的行与当前目录 Top-N，在服务层排序。
+3. service 拼装 `DirViewModel` 返回：头部信息、子目录行、直属占用、错误数、扫描时间、Top-N。
 
 全程只读当前快照，不触发扫描。
 
@@ -166,7 +166,7 @@ dirscope/
 1. tui 调用 `enqueue_scan(watch_id, Subtree{path})`。
 2. service 发现当前快照不存在，或该路径不在当前快照里，就改为全量扫描。
 3. scan 以该路径为根，走与全量扫描相同的遍历和聚合。
-4. scan 线程调用 storage 的 `apply_subtree_refresh`：一个事务里替换子树的行，并沿祖先链重算合计。
+4. scan 线程调用 storage 的 `apply_subtree_refresh`：一个事务里替换子树的行，显式删除旧 `top_files` 后插入新候选，并沿祖先链重算合计。
 5. service 通知 tui；tui 重新读取当前目录。
 
 存储语义见 [ADR-0011](./decision/0011-subtree-refresh-storage.md)。
@@ -186,11 +186,12 @@ dirscope/
 | `ScanState` | domain | 七个存储状态 | 定义见 spec.md §1.2 |
 | `EntryStat` | fs | 一个目录项的元数据 | `FsBackend` 产出，输入给 scan |
 | `DirNode` | scan | 扫描期间一个目录的直属统计 | 用整数下标互相引用，父节点总在子节点之前 |
-| `DirRecord` | domain | 聚合后一个目录的完整统计 | `own` 加 `totals`，对应 `dir_stats` 表一行 |
+| `DirRecord` | domain | 聚合后一个目录的完整统计 | `own` 加 `totals`，含有界 `top_files`，对应 `dir_stats` 表一行 |
+| `TopFile` | domain | 一个直属常规文件的 Top-N 记录 | `name`、`allocated_size`、`logical_size`，对应 `top_files` 表一行 |
 | `ScanOutcome` | domain | 一次扫描的完整结果 | 含 `DirRecord` 列表、错误列表、计数、配置摘要、范围 |
 | `ScanScope` | domain | 扫描范围 | `Full` 或带相对路径的 `Subtree` |
 | `SnapshotMeta` | domain | 一份已提交快照的元数据 | 对应 `scans` 表一行 |
-| `OverviewModel`、`DirViewModel` | service | 给展示层的只读视图模型 | 由清单数据与快照拼装 |
+| `OverviewModel`、`DirViewModel`、`WatchDetails` | service | 给展示层的只读视图模型 | 由清单数据与快照拼装；`DirViewModel` 与 `WatchDetails` 携带当前目录 Top-N |
 
 路径的表示约定全系统一致：`path` 是相对监控目录根的路径，始终用 `/` 分隔，根本身是空字符串。
 
@@ -213,20 +214,21 @@ validate root ──▶ traverse (bounded workers) ──▶ aggregate (bottom-u
 四个阶段依次执行，后一个阶段开始时前一个已经完全结束：
 
 1. **验证根目录**：根目录必须存在、是目录、可读。失败即 `failed`，此时还没有碰任何数据。
-2. **遍历**：`jobs` 个工作线程从共享的目录队列里取目录并处理，产出每个目录的直属统计。
-3. **聚合**：所有工作线程退出后，对节点数组做一次反向遍历，把子目录的合计累加到父目录。
+2. **遍历**：`jobs` 个工作线程从共享的目录队列里取目录并处理，产出每个目录的直属统计与有界 Top-N 候选。
+3. **聚合**：所有工作线程退出后，对节点数组做一次反向遍历，把子目录的合计累加到父目录；Top-N 候选按目录 path 字典序用独立 inode 集合去重，保证并行与串行结果一致。
 4. **提交**：在单个事务里落库。取消或失败发生在任何一步，都不会走到这里。
 
 取消在遍历阶段生效：每个目录开始前检查一次，处理目录项的过程中每隔若干条再检查一次。
 
 ## 7. 存储计量的落点
 
-计量语义的规范在 spec.md 第 2 章，算法在 design/accounting.md。架构上要保证的是四条不变量：
+计量语义的规范在 spec.md 第 2 章，算法在 design/accounting.md。架构上要保证的是五条不变量：
 
 - **恒等式**：对任何目录 d，`T(d) = own(d) + Σ T(c)`，c 取 d 的直接子目录。
 - **去重范围**：硬链接只在一次扫描内去重；跨扫描、跨监控目录不去重，相关的合计带估算标记。
 - **估算可见**：凡是推算出来的数字，进入视图模型时都带 `estimated` 标记，展示层不得自行判断。
 - **口径唯一**：`allocated` 与 `logical` 两个口径从头到尾并列保存，展示时才选择显示哪一个。
+- **Top-N 独立**：Top-N 去重不影响计量合计；每目录只保留有界候选，去重后允许少于 N。
 
 ## 8. 缓存策略
 
@@ -246,11 +248,11 @@ validate root ──▶ traverse (bounded workers) ──▶ aggregate (bottom-u
 |---|---|
 | `config.toml` | 应用配置，人工编辑 |
 | `watchlist.toml` | 监控清单与每目录覆盖配置，程序维护，原子写入 |
-| `dirscope.db` | SQLite 库：`meta`、`scans`、`dir_stats`、`scan_errors`、`watch_state` 五张表 |
+| `dirscope.db` | SQLite 库 v2：`meta`、`scans`、`dir_stats`、`top_files`、`scan_errors`、`watch_state` 六张表 |
 | `logs/` | 运行日志 |
 | `locks/` | 每个监控目录一个扫描锁文件 |
 
-快照的保留：每个监控目录最多两份，当前快照与上一份快照（[ADR-0003](./decision/0003-history-snapshot-scope.md)）。
+快照的保留：每个监控目录按 `history.retain` 最多保留 5 份（默认，允许 2..=20）；`watch_state.current/previous` 仍只记录当前与上一份供主列表 delta 使用（[ADR-0021](./decision/0021-history-snapshots-and-trend.md)，细化 [ADR-0003](./decision/0003-history-snapshot-scope.md) 的 P1 部分）。
 
 ## 10. 并发模型
 
@@ -268,7 +270,7 @@ CLI 没有前三种线程，扫描在调用线程上同步执行。
 通信规则：
 
 - 单向通道。输入线程与扫描线程只发送事件，从不修改界面状态，所以界面状态不需要锁。
-- 扫描内部的共享状态只有四样：目录队列（互斥锁保护的双端队列）、硬链接集合（互斥锁保护的哈希集合，只对多链接文件访问）、进度计数（原子整数）、取消标志（原子布尔）。
+- 扫描内部的共享状态只有五样：目录队列（互斥锁保护的双端队列）、硬链接集合（互斥锁保护的哈希集合，只对多链接文件访问）、Top-N 独立 inode 集合（互斥锁保护的哈希集合，遍历结束后使用）、进度计数（原子整数）、取消标志（原子布尔）。
 - 一个目录节点在创建之后，归处理它的那个工作线程独占，统计累加不需要锁。聚合阶段没有任何工作线程在运行，也不需要锁。
 - 数据库读写各用一个连接，各由互斥锁保护。WAL 模式下读不被写阻塞，所以提交期间界面照常读取旧快照。
 - 跨进程：数据库争用靠 `busy_timeout` 解决；每个监控目录一个文件锁，防止两个进程同时扫描同一个目录。
@@ -298,14 +300,14 @@ CLI 没有前三种线程，扫描在调用线程上同步执行。
 |---|---|---|---|
 | 元数据字段 | `MetadataExt` 提供 `blocks`、`nlink`、`ino`、`dev` | 同 | core::fs，两个平台共用 |
 | 文件系统特有行为 | APFS 的克隆、压缩、本地快照；目录恒为 0 块；系统卷与数据卷的设备号相同（均已实测） | ext4、xfs、btrfs 的目录块与 reflink（待实测） | 写进已知限制与 spec.md 第 2 章 |
-| 隐私保护 | TCC 对受保护目录返回 EPERM | 无 | 归入权限错误 |
+| 隐私保护 | TCC 对受保护目录返回 EPERM | 无 | 归入权限错误；已知受保护路径的授权提示在展示层派生（ADR-0019） |
 | 配置与数据目录 | `~/Library/Application Support/dirscope/` | 遵循 XDG | core::config |
 | 路径大小写 | 默认不敏感 | 默认敏感 | OQ-03 |
 | 文件锁 | `File::try_lock`（RV-11 已实测：第二个进程取锁失败并报"已在扫描中"） | 同 | core::service |
 
 ## 13. 性能设计要点
 
-- **内存**：只保存目录节点，目录项流式处理。节点大小的估算见 design/scanning.md。
+- **内存**：只保存目录节点与每目录有界 Top-N 候选，目录项流式处理。节点大小的估算见 design/scanning.md。
 - **CPU**：每个条目只做分类与整数累加。每个常规文件取一次元数据是系统调用的下限，省不掉。
 - **I/O**：按目录批量读取目录项；不打开文件，只取元数据。
 - **进度**：节流到每秒 20 次，界面把一批事件合并后只重绘一次。
@@ -318,9 +320,9 @@ CLI 没有前三种线程，扫描在调用线程上同步执行。
 
 | 未来特性 | 现在留好的接入点 | 到时不用改的 |
 |---|---|---|
-| 完整历史 | `scans` 表按监控目录关联多份快照；保留策略集中在一个函数 | 表结构、读路径 |
+| 历史趋势 | 已实现（ADR-0021）：`scans` 表按监控目录关联有界份数，保留策略集中在一个函数；详情弹层显示文本趋势 | 表结构、主列表 delta 口径 |
 | 定时刷新 | 扫描协调器的入队接口 `enqueue_scan` | 扫描引擎、存储 |
-| Top-N 大文件 | 聚合与存储按目录组织，届时在每个目录节点上加一个有界的小顶堆 | 存储结构 |
+| Top-N 大文件 | 已实现（ADR-0020）：每目录有界候选、`top_files` 表与服务查询 | 计量合计口径 |
 | 跟随符号链接 | `ScanPolicy` 已有开关位；实现时在 fs 层加环检测 | 计量逻辑 |
 | Windows | fs 模块新增一个平台实现 | 扫描引擎、计量、存储、界面 |
 
@@ -340,6 +342,8 @@ CLI 没有前三种线程，扫描在调用线程上同步执行。
 | [ADR-0009](./decision/0009-filesystem-abstraction.md) | 文件系统抽象层 | 已确认 |
 | [ADR-0010](./decision/0010-config-layout.md) | 配置：两个 TOML 文件 | 已确认 |
 | [ADR-0011](./decision/0011-subtree-refresh-storage.md) | 子树刷新：原地替换，祖先重算 | 已确认 |
+| [ADR-0020](./decision/0020-top-n-files.md) | Top-N 大文件：每目录有界候选，schema v2 | 已确认（2026-12-06） |
+| [ADR-0021](./decision/0021-history-snapshots-and-trend.md) | 历史快照与趋势：有界保留与详情弹层文本趋势 | 已确认（2026-12-06） |
 
 ## 16. 详细设计索引
 

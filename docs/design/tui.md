@@ -4,6 +4,7 @@
 |---|---|
 | 对应需求 | FR-T-01 至 FR-T-10、FR-O 系列、FR-E 系列、NFR-U 系列、NFR-P-01 至 NFR-P-03 |
 | 关联规格 | spec.md 第 4 章（布局、键位、尺寸降级是这里的硬性输入） |
+| 关联决策 | [ADR-0020](../decision/0020-top-n-files.md)、[ADR-0021](../decision/0021-history-snapshots-and-trend.md) |
 | 位置 | `crates/tui/src/` |
 
 ## 1. 结构
@@ -80,7 +81,7 @@ pub enum Overlay {
     ConfirmQuit,
     SortMenu(SortTarget),
     ErrorList(ErrorListState),
-    Details(WatchId),
+    Details(Box<WatchDetails>),
     Fatal(String),
 }
 ```
@@ -88,9 +89,9 @@ pub enum Overlay {
 | 状态 | 缓存的内容 |
 |---|---|
 | `OverviewState` | `OverviewModel`、当前排序、列表的光标与滚动位置 |
-| `ExplorerState` | 监控目录、当前路径、当前排序、列表位置，以及访问过的各个路径的 `DirViewModel` |
+| `ExplorerState` | 监控目录、当前路径、当前排序、列表位置、面包屑选择，以及访问过的各个路径的 `DirViewModel`；其中含当前目录 Top-N |
 
-浏览器里每个访问过的路径都缓存它的视图模型，直到收到该监控目录的"已提交"事件，届时整个缓存作废并重新读取当前路径。返回父目录只是把当前路径截掉最后一段，不需要显式的导航栈。
+浏览器里每个访问过的路径都缓存它的视图模型，直到收到该监控目录的"已提交"事件，届时整个缓存作废并重新读取当前路径。返回父目录只是把当前路径截掉最后一段，不需要显式的导航栈。面包屑层级由当前路径按 `/` 切分得出；按 `b` 进入选择态，`Esc` 或 `b` 取消，`Enter` 跳转，不额外缓存路径链。
 
 ## 4. 键位路由
 
@@ -109,6 +110,7 @@ pub enum Overlay {
 | `PgUp` `PgDn` | 翻页 | 翻页 |
 | `Home` `End` | 跳到首尾 | 跳到首尾 |
 | `Enter` 或 `→` 或 `l` | 进入监控目录 | 进入子目录 |
+| `b` | 无操作 | 进入/退出面包屑选择；选择时 `h`/`←` 向根、`l`/`→` 向当前目录、`Enter` 跳转、`Esc` 取消 |
 | `Backspace` 或 `←` 或 `h` | 无操作 | 返回父目录；已在根目录时返回总览 |
 | `Esc` | 关闭弹层 | 关闭弹层；没有弹层时返回总览 |
 | `r` | 刷新选中的监控目录（全量） | 刷新当前目录（子树） |
@@ -116,7 +118,7 @@ pub enum Overlay {
 | `a` | 打开添加弹层 | 同左 |
 | `d` | 打开移除确认 | 移除所属的监控目录，打开确认 |
 | `s` | 打开排序菜单 | 同左 |
-| `i` | 打开目录详情 | 同左 |
+| `i` | 打开目录详情，Top-N 取 watch 根 | 打开目录详情，Top-N 取当前 path |
 | `e` | 打开错误列表 | 同左 |
 | `?` | 打开帮助 | 同左 |
 | `q` | 进入退出流程 | 返回总览 |
@@ -140,10 +142,12 @@ pub enum Overlay {
 
 | 区块 | 内容 | 高度 |
 |---|---|---|
-| 头部 | 名称与路径、状态标记；合计与逻辑大小；计数、扫描时间、不可访问数；直属占用 | 4 行 |
+| 头部 | 路径或可选择的面包屑、状态标记；合计与逻辑大小；计数、扫描时间、不可访问数；直属占用 | 4 行 |
 | 列表 | 名称、占用、占父目录比例、文件数、目录数 | 剩余全部 |
 | 状态行 | 有扫描时显示进度；否则显示选中项的完整路径 | 1 行 |
 | 帮助 | 键位提示 | 1 行 |
+
+Top-N 只在 `i` 打开的目录详情弹层里显示，浏览器与总览不新增常驻布局行。
 
 列宽按可用宽度分配：名称占剩余宽度；路径列截断时保留尾部；占用、增减量、文件数、目录数右对齐、定宽；状态列占剩余宽度。显示宽度按 Unicode 宽度计算，中日韩字符按两列计。
 
@@ -173,8 +177,14 @@ impl ListView {
 | 退出确认 | 扫描进行中，退出会丢弃未完成的结果 | `y` 确认，`n` 或 `Esc` 取消 |
 | 排序菜单 | 当前视图可用的排序项，标出当前项 | 上下选择，`Enter` 确认，`Esc` 取消 |
 | 错误列表 | 最近一次扫描的错误明细，按类型汇总后分页列出 | `PgUp` `PgDn`，`Esc` 关闭 |
-| 目录详情 | 路径、规范路径、生效的覆盖配置、上次扫描的起止与耗时、状态、错误数、配置摘要 | `Esc` 关闭 |
+| 目录详情 | 路径、规范路径、生效的覆盖配置、上次扫描的起止与耗时、状态、错误数、配置摘要、当前目录 Top-N，以及有界历史的文本趋势与首尾差值（ADR-0021） | `Esc` 关闭 |
 | 阻断错误 | 配置或数据库损坏的说明与建议操作；数据库损坏时提供"重置缓存" | 按弹层内的提示 |
+
+目录详情的 Top-N 文案集中在 `strings.rs`：标题行是 `top files: watch root` 或 `top files: <当前 path>`；空列表显示 `no top files`；每行按 `  N. name  allocated: X  logical: Y` 输出，宽度不足时整行截断。总览传空 path，浏览器传当前 path，都由 `watch_details(id, path)` 读取（ADR-0020）。
+
+趋势紧接在当前/上一份快照行之后，只有一行：`trend: <sparkline>  change: <差值>`。文案与块字符 `▁▂▃▄▅▆▇█` 都在 `strings.rs`。`WatchDetails.history`（新→旧）先反转成时间正序，再按 `display.size_basis` 选 allocated 或 logical 大小线性归一化到块字符；差值复用 `Delta` 与 `format_size`，取 oldest→newest 并带正负号。历史不足两份时 `trend: -` 与 `change: new`；首尾 `config_digest` 不同时 `change: -`，不显示数字。主列表不增加这一行，CLI 输出也不变（ADR-0021）。
+
+弹层数据在打开时由 `watch_details` 一次性取得；`UiEvent::Scan` 只刷新总览与浏览器缓存，`Tick` 只更新相对时间基准，都不重取 `Overlay::Details`。因此扫描中趋势保持打开瞬间的值，不随新快照跳动。
 
 ## 8. 进度与状态行
 
@@ -209,4 +219,4 @@ impl ListView {
 
 ## 12. 可测试性
 
-视图的渲染不直接调用服务：数据全部来自 `App` 里缓存的视图模型。测试用脚本化的事件驱动 `App`，再用 `TestBackend` 把结果渲染成文本比对。机制见 design/testing.md。
+视图的渲染不直接调用服务：数据全部来自 `App` 里缓存的视图模型。测试用脚本化的事件驱动 `App`，再用 `TestBackend` 把结果渲染成文本比对。机制见 design/testing.md。`details_overlay` 快照覆盖 `top files: watch root` 与排序后的文件行；`details_overlay_uses_explorer_path_for_top_files` 覆盖从浏览器传当前 path 的行为（ADR-0020）。趋势由 `details_overlay_shows_sparkline_and_size_basis_change` 覆盖两种口径的块字符与带符号差值，`details_overlay_trend_placeholders_for_short_or_incomparable_history` 覆盖空/单份与摘要不一致占位，`details_overlay_keeps_the_snapshot_taken_when_it_opened` 覆盖扫描事件不刷新弹层（ADR-0021）。

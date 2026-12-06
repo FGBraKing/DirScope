@@ -75,7 +75,7 @@ let fs = MemFs::builder()
 | 嵌套目录聚合 | `aggregate_identity_on_hand_built_tree`、`aggregate_matches_naive_on_64_random_trees` | core |
 | 空目录 | `scan_empty_dir_has_only_root` | core |
 | 隐藏文件 | `scan_hidden_included_and_excluded` | core |
-| 符号链接 | `real_fs_symlinks_are_not_followed`（指向目录与文件；悬空与循环见下） | core |
+| 符号链接 | `real_fs_symlinks_are_not_followed`、`real_fs_stat_follows_file_and_directory_targets`、`mem_fs_stat_follow_resolves_relative_chain`、`mem_fs_stat_follow_reports_dangling_and_loop`、`scan_self_symlink_loop_is_skipped`、`scan_parent_child_symlink_loop_is_skipped`、`scan_sibling_symlinks_to_same_directory_are_not_loops`、`scan_follow_symlink_to_file_counts_bytes_without_top_file`、`scan_follow_symlink_to_directory_creates_descendants`、`scan_follow_symlink_cross_filesystem_is_skipped`、`scan_following_parallel_matches_serial` | core |
 | 硬链接 | `scan_hardlink_dedupe_counts_once`、`real_fs_hardlink_shares_inode` | core |
 | 稀疏文件 | `scan_sparse_file_uses_allocated_blocks`、`real_fs_sparse_reports_smaller_blocks` | core |
 | 权限错误 | `scan_permission_denied_marks_inaccessible`、`real_fs_permission_skips_when_root` | core |
@@ -94,8 +94,8 @@ let fs = MemFs::builder()
 
 未覆盖的场景与原因：
 
-- 符号链接的悬空与循环四项：`RealFs` 用 `symlink_metadata` 不跟随，循环与悬空都表现为符号链接条目，
-  与"指向目录/文件"在扫描结果上不可区分；`real_fs_symlinks_are_not_followed` 验证了不跟随语义。
+- 跟随开启时跨监控目录的别名重复计量：重叠检测基于添加时的 canonical 路径，两个不同路径的别名不会自动合并；这是 ADR-0022 的已知边界。
+- 跟随开启改变体积口径的前后快照对比仍由 config digest 阻止；没有做"改配置后真实目录重扫"的端到端演练，摘要翻转由配置测试覆盖。
 - `storage_read_during_write`：WAL 隔离由 SQLite 保证，4-6 的事务测试验证了提交失败时旧快照完整。
 - schema 迁移链：`MIGRATIONS` 为空，只有 v1；`schema_too_new` 与损坏检测已覆盖，`CannotMigrate` 在无历史版本时不可达。
 - 性能基准与峰值内存：按计划属于 Phase 5。
@@ -118,7 +118,7 @@ let fs = MemFs::builder()
 | 测试 | 断言 |
 |---|---|
 | 提交原子性 | 在批量插入中途制造失败，旧快照仍然完整可读 |
-| 保留策略 | 连续提交三次后只剩当前与上一份，上一份是第二次的结果 |
+| 保留策略 | 连续提交七次后只剩最新五份（`retain = 5`），按新→旧排列，旧 id 的明细已级联删除；库文件在稳态不随提交线性增长（ADR-0021） |
 | 子树刷新 | 子树的行被替换；祖先的合计正确；祖先带 `TOTALS_PARTIAL`；`dir_id` 不冲突 |
 | 版本过新 | `user_version` 大于程序认识的最大版本时返回 `SchemaTooNew`，数据不动 |
 | 文件损坏 | 数据库文件写入垃圾字节后返回 `Corrupt` |
@@ -178,6 +178,7 @@ fn snapshot(name: &str, size: (u16, u16), script: &[Action])
 - 吞吐、聚合耗时、提交耗时用 `/usr/bin/time` 加进程内探针测量（决策 12：不引入 criterion）；并发度取 1、2、4、8。
 - 暖缓存：重复扫描同一棵树。冷缓存：每次生成一棵新的树，首次扫描就是冷缓存。macOS 上清缓存需要管理员权限，不作为常规手段。
 - 峰值内存：macOS 用 `/usr/bin/time -l`，Linux 用 `/usr/bin/time -v`。
+- 常驻分配剖析：macOS 在扫描进行中用 `heap -s -H <pid>` 读物理占用、`vmmap -summary <pid>` 读脏页；调用栈用 `MallocStackLogging=1` 启动后以 `malloc_history -invert -callTree` 取样。`maxrss` 含大量干净映射页，只作同环境下的 A/B 相对对照，不作验收尺子。
 - 对照：在同一棵树上运行 `du -s`，记录耗时，作为"同一数量级"的参照。
 - 产物：Phase 5 的基准报告，结论回填 roadmap.md 与 oq.md。
 

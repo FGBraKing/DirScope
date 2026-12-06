@@ -14,6 +14,7 @@ pub const PROVIDE_PATHS_OR_ALL: &str = "provide either paths or --all";
 pub const NO_MATCHING_WATCH: &str = "no matching watched directory";
 pub const WATCH_NOT_FOUND: &str = "watch not found";
 pub const NO_PREVIOUS_SNAPSHOT: &str = "no previous snapshot";
+pub const PRIVACY_HINT: &str = "grant access in System Settings > Privacy & Security";
 pub const CONFIG_CHANGED: &str = "config changed";
 
 pub fn added(id: &str, path: &str) -> String {
@@ -50,6 +51,10 @@ pub fn report_watch(label: &str, size: &str) -> String {
 
 pub fn report_dir(indent: &str, path: &str, size: &str) -> String {
     format!("{indent}{path}  {size}")
+}
+
+pub fn report_top_file(indent: &str, name: &str, allocated: &str, logical: &str) -> String {
+    format!("{indent}{name}  allocated: {allocated}  logical: {logical}")
 }
 
 pub fn not_scanned(path: &std::path::Path) -> String {

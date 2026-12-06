@@ -14,10 +14,23 @@ use crate::domain::{
     CancelToken, ProgressSnapshot, ScanFatalError, ScanScope, ScanState, Timestamp,
 };
 use crate::fs::mem::MemFs;
-use crate::fs::{DeviceId, EntryError, EntryStat, FsBackend, PathInfo};
+use crate::fs::{DeviceId, EntryError, EntryStat, FollowStat, FsBackend, PathInfo};
 
 fn run(fs: MemFs, root: &str, scope: ScanScope, policy: ScanPolicy) -> crate::domain::ScanOutcome {
-    let engine = ScanEngine::new(Arc::new(fs), policy);
+    run_with_jobs(fs, root, scope, policy, 1)
+}
+
+fn run_with_jobs(
+    fs: MemFs,
+    root: &str,
+    scope: ScanScope,
+    policy: ScanPolicy,
+    jobs: usize,
+) -> crate::domain::ScanOutcome {
+    let mut engine = ScanEngine::new(Arc::new(fs), policy);
+    if jobs > 1 {
+        engine = engine.with_jobs(jobs);
+    }
     engine
         .run(
             Path::new(root),
@@ -28,6 +41,14 @@ fn run(fs: MemFs, root: &str, scope: ScanScope, policy: ScanPolicy) -> crate::do
             &|_| {},
         )
         .expect("scan should finish")
+}
+
+fn dir_at<'a>(outcome: &'a crate::domain::ScanOutcome, path: &str) -> &'a crate::domain::DirRecord {
+    outcome
+        .dirs
+        .iter()
+        .find(|dir| dir.path == path)
+        .unwrap_or_else(|| panic!("missing directory {path}"))
 }
 
 #[derive(Clone)]
@@ -43,6 +64,10 @@ impl FsBackend for SlowFs {
 
     fn stat_path(&self, path: &Path) -> Result<PathInfo, EntryError> {
         self.inner.stat_path(path)
+    }
+
+    fn stat_follow(&self, path: &Path) -> Result<FollowStat, EntryError> {
+        self.inner.stat_follow(path)
     }
 
     fn read_dir(
@@ -78,6 +103,10 @@ impl FsBackend for ExhaustedFs {
 
     fn stat_path(&self, path: &Path) -> Result<PathInfo, EntryError> {
         self.inner.stat_path(path)
+    }
+
+    fn stat_follow(&self, path: &Path) -> Result<FollowStat, EntryError> {
+        self.inner.stat_follow(path)
     }
 
     fn read_dir(
@@ -403,6 +432,91 @@ fn scan_sparse_file_uses_allocated_blocks() {
 }
 
 #[test]
+fn scan_top_files_are_bounded_sorted_and_per_directory() {
+    let fs = MemFs::builder()
+        .dir("/w")
+        .dir("/w/sub")
+        .sparse("/w/z", 30, 512)
+        .sparse("/w/a", 40, 512)
+        .sparse("/w/big", 100, 1024)
+        .sparse("/w/huge", 200, 2048)
+        .sparse("/w/sub/deep", 300, 4096)
+        .build();
+    let policy = ScanPolicy {
+        top_files: 3,
+        ..ScanPolicy::default()
+    };
+    let outcome = run(fs, "/w", ScanScope::Full, policy);
+    let root = &outcome.dirs[0];
+    let names: Vec<_> = root
+        .top_files
+        .iter()
+        .map(|file| file.name.as_str())
+        .collect();
+    assert_eq!(names, vec!["huge", "big", "a"]);
+    assert_eq!(root.top_files[0].allocated_size, 2048);
+    assert_eq!(root.top_files[0].logical_size, 200);
+    let sub = outcome
+        .dirs
+        .iter()
+        .find(|dir| dir.path == "sub")
+        .expect("sub");
+    assert_eq!(sub.top_files.len(), 1);
+    assert_eq!(sub.top_files[0].name, "deep");
+    assert_eq!(sub.top_files[0].logical_size, 300);
+}
+
+#[test]
+fn scan_top_files_dedupe_hardlinks_independently() {
+    let fs = MemFs::builder()
+        .dir("/w")
+        .hardlink("/w/h1", "/w/h2", 500)
+        .build();
+    let outcome = run(fs, "/w", ScanScope::Full, ScanPolicy::default());
+    assert_eq!(outcome.dirs[0].top_files.len(), 1);
+    assert_eq!(outcome.dirs[0].top_files[0].name, "h1");
+}
+
+#[test]
+fn scan_top_files_parallel_matches_serial_with_cross_directory_hardlinks() {
+    let fs = MemFs::builder()
+        .dir("/w")
+        .dir("/w/a")
+        .dir("/w/b")
+        .hardlink("/w/a/h", "/w/b/h", 500)
+        .sparse("/w/a/plain", 1, 512)
+        .build();
+    let scan = |jobs: usize| {
+        let mut engine = ScanEngine::new(Arc::new(fs.clone()), ScanPolicy::default());
+        if jobs > 1 {
+            engine = engine.with_jobs(jobs);
+        }
+        engine
+            .run(
+                Path::new("/w"),
+                ScanScope::Full,
+                &CancelToken::new(),
+                Timestamp::UNIX_EPOCH,
+                None,
+                &|_| {},
+            )
+            .expect("scan should finish")
+    };
+    assert_eq!(normalize(scan(1)), normalize(scan(4)));
+    let outcome = scan(1);
+    let a = outcome.dirs.iter().find(|dir| dir.path == "a").expect("a");
+    let b = outcome.dirs.iter().find(|dir| dir.path == "b").expect("b");
+    assert_eq!(
+        a.top_files
+            .iter()
+            .map(|file| file.name.as_str())
+            .collect::<Vec<_>>(),
+        vec!["h", "plain"]
+    );
+    assert!(b.top_files.is_empty());
+}
+
+#[test]
 fn scan_mount_skipped_when_same_filesystem() {
     let fs = MemFs::builder()
         .dir("/w")
@@ -432,6 +546,212 @@ fn scan_crosses_mount_when_allowed() {
     assert_eq!(mount.flags & crate::domain::dir_flags::MOUNT_SKIPPED, 0);
     assert_eq!(mount.own.direct_files, 1);
     assert_eq!(mount.own.logical_size, 1000);
+}
+
+#[test]
+fn scan_follow_symlinks_defaults_to_off() {
+    let fs = MemFs::builder()
+        .dir("/w")
+        .dir("/w/target")
+        .file("/w/target/leaf", 100)
+        .symlink("/w/link", "target")
+        .build();
+
+    let default = run(fs.clone(), "/w", ScanScope::Full, ScanPolicy::default());
+    assert!(!default.dirs.iter().any(|dir| dir.path == "link"));
+    assert_eq!(default.dirs[0].own.symlinks, 1);
+
+    let following = run(
+        fs,
+        "/w",
+        ScanScope::Full,
+        ScanPolicy {
+            follow_symlinks: true,
+            ..ScanPolicy::default()
+        },
+    );
+    assert!(dir_at(&following, "link").own.direct_files == 1);
+}
+
+#[test]
+fn scan_self_symlink_loop_is_skipped() {
+    let fs = MemFs::builder()
+        .dir("/w")
+        .file("/w/keep", 1)
+        .symlink("/w/loop", "/w")
+        .build();
+    let outcome = run(
+        fs,
+        "/w",
+        ScanScope::Full,
+        ScanPolicy {
+            follow_symlinks: true,
+            ..ScanPolicy::default()
+        },
+    );
+    assert_eq!(outcome.status, ScanState::Complete);
+    assert_eq!(outcome.dirs[0].own.symlinks, 1);
+    assert!(!outcome.dirs.iter().any(|dir| dir.path == "loop"));
+    assert_eq!(outcome.errors.total, 0);
+}
+
+#[test]
+fn scan_parent_child_symlink_loop_is_skipped() {
+    let fs = MemFs::builder()
+        .dir("/w")
+        .dir("/w/a")
+        .file("/w/a/f", 1)
+        .symlink("/w/a/back", "/w")
+        .build();
+    let outcome = run(
+        fs,
+        "/w",
+        ScanScope::Full,
+        ScanPolicy {
+            follow_symlinks: true,
+            ..ScanPolicy::default()
+        },
+    );
+    assert_eq!(outcome.status, ScanState::Complete);
+    assert_eq!(dir_at(&outcome, "a").own.symlinks, 1);
+    assert!(!outcome.dirs.iter().any(|dir| dir.path == "a/back"));
+    assert_eq!(outcome.errors.total, 0);
+}
+
+#[test]
+fn scan_sibling_symlinks_to_same_directory_are_not_loops() {
+    let fs = MemFs::builder()
+        .dir("/w")
+        .dir("/w/shared")
+        .dir("/w/shared/sub")
+        .file("/w/shared/sub/f", 10)
+        .symlink("/w/left", "/w/shared")
+        .symlink("/w/right", "/w/shared")
+        .build();
+    let outcome = run(
+        fs,
+        "/w",
+        ScanScope::Full,
+        ScanPolicy {
+            follow_symlinks: true,
+            ..ScanPolicy::default()
+        },
+    );
+    assert_eq!(outcome.status, ScanState::Complete);
+    assert_eq!(dir_at(&outcome, "left/sub").own.logical_size, 10);
+    assert_eq!(dir_at(&outcome, "right/sub").own.logical_size, 10);
+    assert_eq!(outcome.errors.total, 0);
+}
+
+#[test]
+fn scan_follow_symlink_to_file_counts_bytes_without_top_file() {
+    let fs = MemFs::builder()
+        .dir("/w")
+        .dir("/w/store")
+        .file("/w/store/target.txt", 500)
+        .symlink("/w/link", "store/target.txt")
+        .build();
+    let outcome = run(
+        fs,
+        "/w",
+        ScanScope::Full,
+        ScanPolicy {
+            follow_symlinks: true,
+            ..ScanPolicy::default()
+        },
+    );
+    let root = &outcome.dirs[0];
+    assert_eq!(root.own.symlinks, 1);
+    assert_eq!(root.own.direct_files, 0);
+    assert_eq!(root.own.logical_size, 500);
+    assert_eq!(root.own.allocated_size, 4096);
+    assert!(root.top_files.is_empty());
+}
+
+#[test]
+fn scan_follow_symlink_to_directory_creates_descendants() {
+    let fs = MemFs::builder()
+        .dir("/w")
+        .dir("/w/real")
+        .dir("/w/real/sub")
+        .file("/w/real/sub/leaf", 42)
+        .symlink("/w/link", "real")
+        .build();
+    let outcome = run(
+        fs,
+        "/w",
+        ScanScope::Full,
+        ScanPolicy {
+            follow_symlinks: true,
+            ..ScanPolicy::default()
+        },
+    );
+    let link = dir_at(&outcome, "link");
+    assert_eq!(link.own.direct_dirs, 1);
+    assert_eq!(dir_at(&outcome, "link/sub").own.logical_size, 42);
+    assert_eq!(outcome.dirs[0].own.symlinks, 1);
+}
+
+#[test]
+fn scan_follow_symlink_cross_filesystem_is_skipped() {
+    let fs = MemFs::builder()
+        .dir("/w")
+        .mount("/w/mnt", DeviceId(2))
+        .file("/w/mnt/f", 1000)
+        .symlink("/w/link", "/w/mnt")
+        .build();
+    let outcome = run(
+        fs,
+        "/w",
+        ScanScope::Full,
+        ScanPolicy {
+            follow_symlinks: true,
+            ..ScanPolicy::default()
+        },
+    );
+    let link = dir_at(&outcome, "link");
+    assert_ne!(link.flags & crate::domain::dir_flags::MOUNT_SKIPPED, 0);
+    assert!(!outcome.dirs.iter().any(|dir| dir.path == "link/f"));
+    assert_eq!(outcome.dirs[0].own.symlinks, 1);
+    assert_eq!(outcome.dirs[0].own.logical_size, 0);
+}
+
+#[test]
+fn scan_following_parallel_matches_serial() {
+    let policy = ScanPolicy {
+        follow_symlinks: true,
+        ..ScanPolicy::default()
+    };
+    let serial = normalize(run_with_jobs(
+        follow_symlink_tree(),
+        "/w",
+        ScanScope::Full,
+        policy.clone(),
+        1,
+    ));
+    for jobs in [2, 4, 8] {
+        let parallel = normalize(run_with_jobs(
+            follow_symlink_tree(),
+            "/w",
+            ScanScope::Full,
+            policy.clone(),
+            jobs,
+        ));
+        assert_eq!(parallel, serial, "jobs={jobs}");
+    }
+}
+
+fn follow_symlink_tree() -> MemFs {
+    MemFs::builder()
+        .dir("/w")
+        .dir("/w/shared")
+        .file("/w/shared/f", 10)
+        .symlink("/w/left", "/w/shared")
+        .symlink("/w/right", "/w/shared")
+        .symlink("/w/file_link", "/w/shared/f")
+        .symlink("/w/self", "/w")
+        .symlink("/w/dangling", "/w/missing")
+        .build()
 }
 
 #[test]
@@ -622,6 +942,8 @@ fn probe_phase_timing() {
                 own: record.own,
                 totals: crate::domain::DirTotals::from_own(record.own),
                 flags: record.flags,
+                top_files: Vec::new(),
+                ..super::node::DirNode::default()
             })
             .collect();
         let aggregate_started = Instant::now();
@@ -642,6 +964,7 @@ fn probe_phase_timing() {
                 totals: node.totals,
                 flags: node.flags,
                 scanned_at: Timestamp::UNIX_EPOCH,
+                top_files: Vec::new(),
             })
             .collect();
         let build = build_started.elapsed();
@@ -708,23 +1031,26 @@ fn mixed_tree() -> MemFs {
     builder.build()
 }
 
+type NormalizedDir = (
+    String,
+    Option<String>,
+    u32,
+    crate::domain::DirOwn,
+    crate::domain::DirTotals,
+    u8,
+    Vec<crate::domain::TopFile>,
+);
+
 /// Remove parts that vary with thread scheduling (node order and numbering) while keeping all statistics, to make the two traversal paths comparable.
 #[derive(Debug, PartialEq, Eq)]
 struct Normalized {
-    dirs: Vec<(
-        String,
-        Option<String>,
-        u32,
-        crate::domain::DirOwn,
-        crate::domain::DirTotals,
-        u8,
-    )>,
+    dirs: Vec<NormalizedDir>,
     errors: Vec<(String, String, String)>,
     scalars: (crate::domain::ScanState, u64, u64, u64, bool),
 }
 
 fn normalize(outcome: crate::domain::ScanOutcome) -> Normalized {
-    let mut records: Vec<(String, Option<String>, u32, _, _, u8)> = outcome
+    let mut records: Vec<NormalizedDir> = outcome
         .dirs
         .iter()
         .map(|record| {
@@ -738,6 +1064,7 @@ fn normalize(outcome: crate::domain::ScanOutcome) -> Normalized {
                 record.own,
                 record.totals,
                 record.flags,
+                record.top_files.clone(),
             )
         })
         .collect();

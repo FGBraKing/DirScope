@@ -14,7 +14,7 @@ use rusqlite::Connection;
 
 use super::{
     DirRecord, EntryErrorKind, ErrorEntry, ScanOutcome, ScanState, SnapshotMeta, StorageError,
-    Store, Timestamp, WatchId, WatchStatusRecord,
+    Store, Timestamp, TopFile, WatchId, WatchStatusRecord,
 };
 use crate::domain::Clock;
 
@@ -92,9 +92,10 @@ impl Store for SqliteStore {
         &self,
         watch_id: &WatchId,
         outcome: &ScanOutcome,
+        retain: u32,
     ) -> Result<SnapshotMeta, StorageError> {
         let mut write = self.write.lock().unwrap_or_else(|e| e.into_inner());
-        queries::commit_full_scan(&mut write, watch_id, outcome)
+        queries::commit_full_scan(&mut write, watch_id, outcome, retain)
     }
 
     fn apply_subtree_refresh(
@@ -145,6 +146,15 @@ impl Store for SqliteStore {
         queries_read::watch_status(&read, watch_id)
     }
 
+    fn snapshot_history(
+        &self,
+        watch_id: &WatchId,
+        limit: u32,
+    ) -> Result<Vec<SnapshotMeta>, StorageError> {
+        let read = self.read.lock().unwrap_or_else(|e| e.into_inner());
+        queries_read::snapshot_history(&read, watch_id, limit)
+    }
+
     fn dir(&self, scan_id: i64, path: &str) -> Result<Option<DirRecord>, StorageError> {
         let read = self.read.lock().unwrap_or_else(|e| e.into_inner());
         queries_read::dir(&read, scan_id, path)
@@ -177,5 +187,15 @@ impl Store for SqliteStore {
     ) -> Result<Vec<DirRecord>, StorageError> {
         let read = self.read.lock().unwrap_or_else(|e| e.into_inner());
         queries_read::directories_up_to_depth(&read, scan_id, max_depth)
+    }
+
+    fn top_files(
+        &self,
+        scan_id: i64,
+        dir_id: u64,
+        limit: usize,
+    ) -> Result<Vec<TopFile>, StorageError> {
+        let read = self.read.lock().unwrap_or_else(|e| e.into_inner());
+        queries_read::top_files(&read, scan_id, dir_id, limit)
     }
 }
