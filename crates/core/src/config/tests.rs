@@ -239,6 +239,36 @@ fn jobs_resolution_prefers_cli_then_config_then_default() {
 }
 
 #[test]
+fn resolve_jobs_clamps_to_the_documented_maximum() {
+    use crate::scan::policy::{MAX_JOBS, resolve_jobs};
+    assert_eq!(resolve_jobs(usize::MAX, 0), MAX_JOBS);
+    assert_eq!(resolve_jobs(0, usize::MAX), MAX_JOBS);
+    assert_eq!(resolve_jobs(MAX_JOBS + 1, 2), MAX_JOBS);
+}
+
+#[test]
+fn config_digest_distinguishes_commas_inside_patterns() {
+    use super::digest::config_digest;
+    use crate::scan::policy::{ScanPolicy, build_exclude};
+
+    let policy = |patterns: &[&str]| {
+        let owned: Vec<String> = patterns.iter().map(|p| (*p).to_owned()).collect();
+        ScanPolicy {
+            exclude: build_exclude(&owned, true).expect("valid patterns"),
+            exclude_patterns: owned,
+            ..ScanPolicy::default()
+        }
+    };
+    let single = policy(&["a,b"]);
+    let pair = policy(&["a", "b"]);
+    assert_ne!(
+        config_digest(&single),
+        config_digest(&pair),
+        "a comma inside one glob must not collide with two separate globs"
+    );
+}
+
+#[test]
 fn scan_policy_carries_follow_symlinks() {
     assert!(!ScanPolicy::default().follow_symlinks);
     let following = ScanPolicy {

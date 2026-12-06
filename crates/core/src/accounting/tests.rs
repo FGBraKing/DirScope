@@ -30,6 +30,14 @@ fn node(parent: Option<u32>, own: DirOwn) -> DirRecord {
 }
 
 #[test]
+#[should_panic(expected = "invalid parent_id")]
+fn aggregate_rejects_an_invalid_parent_id() {
+    let mut nodes = vec![node(None, DirOwn::default())];
+    nodes[0].parent_id = Some(99);
+    aggregate(&mut nodes);
+}
+
+#[test]
 fn accounting_totals_empty_dir() {
     let mut nodes = vec![node(None, DirOwn::default())];
     aggregate(&mut nodes);

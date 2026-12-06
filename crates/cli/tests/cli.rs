@@ -323,6 +323,26 @@ fn scan_accepts_unnormalized_path() {
 }
 
 #[test]
+fn scan_rejects_jobs_above_documented_maximum() {
+    let (dir, config, data) = setup();
+    let target = dir.path().join("tree");
+    std::fs::create_dir(&target).expect("tree");
+    run(&["add", target.to_str().unwrap()], &config, &data);
+
+    let output = run(
+        &["scan", "--jobs", "1000000000", target.to_str().unwrap()],
+        &config,
+        &data,
+    );
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("jobs"),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
 fn report_prints_watch_path_and_unscanned_marker() {
     let (dir, config, data) = setup();
     let target = dir.path().join("tree");

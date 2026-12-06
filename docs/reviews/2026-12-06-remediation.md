@@ -25,3 +25,11 @@
 - **修复后**：`End` 与滚动回退后 viewport 至少 10 行、光标行可见；测试数由 268 增至 270。
 - **门禁**：`cargo fmt --all --check` 退出 0；`cargo clippy --workspace --all-targets -- -D warnings` 退出 0；`cargo test --workspace` 为 5 + 25 + 180 + 20 + 40 = 270 passed、0 failed；`node scripts/check-docs.mjs` → `文档校验通过（66 个文档，188 个已定义的编号）`。
 - **取舍**：评审建议补 `.snap` golden；本批改为渲染级断言（直接统计可见行数与光标行文本），比文本快照更直接锁定回归，也避免批量重写快照。
+
+### P2 资源边界与快赢（CR-04、CR-14、CR-27、CR-28、CR-29、CR-30）
+
+- **变更**：CLI `--jobs` 用 `RangedU64ValueParser` 拒绝对 `MAX_JOBS` 的越界，`resolve_jobs` 二次 clamp；配置摘要对 patterns 做长度前缀；扫描引擎抽 `allocated_bytes()` 共用统计与进度口径，遍历侧和 `ErrorListBuilder` 的计数改为 `saturating_add`；`aggregate` 收窄为 `pub(crate)` 并用 `debug_assert!` 守非法父节点；`queued_count` 改 `#[cfg(test)] pub(crate)`。
+- **失败测试先行**：逐项临时回退实现后运行聚焦测试——`scan_rejects_jobs_above_documented_maximum` 的旧实现在 `--jobs 1000000000` 下直接挂住（约 5 分半后停止进程），`config_digest_distinguishes_commas_inside_patterns` 断言两个 pattern 列表摘要相同，`progress_bytes_match_stat_size_when_blocks_are_unknown` 得到 512 倍膨胀，`error_kind_counts_saturate_instead_of_wrapping` 在 `u32::MAX` 上加 1 时 panic，`aggregate_rejects_an_invalid_parent_id` 未 panic，`queued_count` 的 `compile_fail` doctest 因方法仍可外部调用而失败。恢复修复后全部通过。
+- **修复前**：`--jobs` 无上限；逗号碰撞；`blocks=None` 进度膨胀 512 倍；多处 `+=` 在 debug 溢出、`by_kind` 回绕；非法父节点静默通过；测试用 `queued_count` 暴露在公共 API。
+- **修复后**：越界参数退出 2；摘要区分逗号；进度与统计一致；极值饱和；非法父节点在 debug 断言失败；`queued_count` 对外不可见。
+- **门禁**：`cargo fmt --all --check` 退出 0；`cargo clippy --workspace --all-targets -- -D warnings` 退出 0；`cargo test --workspace` 为 5 + 26 + 186 + 20 + 40 + 1 doctest = 278 passed、0 failed；`node scripts/check-docs.mjs` → `文档校验通过（66 个文档，188 个已定义的编号）`。

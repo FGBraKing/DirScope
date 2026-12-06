@@ -611,7 +611,7 @@ impl ScanEngine {
                 Err(error) => {
                     // A file entry vanishing during a scan is not an error; other entry-level errors do not stop traversal.
                     if error_class::entry_vanished(&error) {
-                        state.vanished += 1;
+                        state.vanished = state.vanished.saturating_add(1);
                     } else {
                         let path = join_path(relative, &format!("<entry#{processed}>"));
                         state.errors.push_at(&path, error.kind, &error.message);
@@ -647,17 +647,14 @@ impl ScanEngine {
             .as_deref()
             .is_some_and(|relative| is_excluded(&self.policy.exclude, relative))
         {
-            visit.own.excluded += 1;
+            visit.own.excluded = visit.own.excluded.saturating_add(1);
             return;
         }
 
         match classify::classify(&stat) {
             Action::CountFile => {
-                visit.own.direct_files += 1;
-                let allocated_size = stat
-                    .blocks
-                    .map(|blocks| blocks.saturating_mul(512))
-                    .unwrap_or(stat.size);
+                visit.own.direct_files = visit.own.direct_files.saturating_add(1);
+                let allocated_size = allocated_bytes(&stat);
                 retain_top_file(
                     &mut visit.top_files,
                     TopFileCandidate {
@@ -677,38 +674,35 @@ impl ScanEngine {
                     && !ctx.hardlinks.insert(inode)
                 {
                     count_size = false;
-                    state.hardlink_skipped += 1;
-                    state.hardlink_skipped_bytes += stat.size;
+                    state.hardlink_skipped = state.hardlink_skipped.saturating_add(1);
+                    state.hardlink_skipped_bytes =
+                        state.hardlink_skipped_bytes.saturating_add(stat.size);
                 }
                 if count_size {
-                    visit.own.logical_size += stat.size;
-                    match stat.blocks {
-                        Some(blocks) => visit.own.allocated_size += blocks.saturating_mul(512),
-                        None => {
-                            visit.own.allocated_size += stat.size;
-                            state.allocated_is_estimate = true;
-                        }
+                    visit.own.logical_size = visit.own.logical_size.saturating_add(stat.size);
+                    visit.own.allocated_size =
+                        visit.own.allocated_size.saturating_add(allocated_size);
+                    if stat.blocks.is_none() {
+                        state.allocated_is_estimate = true;
                     }
                 }
-                ctx.counter
-                    .add_entry(stat.blocks.unwrap_or(stat.size).saturating_mul(512), false);
+                ctx.counter.add_entry(allocated_size, false);
             }
             Action::CountDir => {
                 let mount_skipped = self.policy.same_filesystem
                     && !self.backend.same_device(ctx.root_dev, stat.dev);
-                visit.own.direct_dirs += 1;
+                visit.own.direct_dirs = visit.own.direct_dirs.saturating_add(1);
                 if self.policy.count_dir_overhead {
-                    visit.own.logical_size += stat.size;
-                    match stat.blocks {
-                        Some(blocks) => visit.own.allocated_size += blocks.saturating_mul(512),
-                        None => {
-                            visit.own.allocated_size += stat.size;
-                            state.allocated_is_estimate = true;
-                        }
+                    visit.own.logical_size = visit.own.logical_size.saturating_add(stat.size);
+                    visit.own.allocated_size = visit
+                        .own
+                        .allocated_size
+                        .saturating_add(allocated_bytes(&stat));
+                    if stat.blocks.is_none() {
+                        state.allocated_is_estimate = true;
                     }
                 }
-                ctx.counter
-                    .add_entry(stat.blocks.unwrap_or(stat.size).saturating_mul(512), false);
+                ctx.counter.add_entry(allocated_bytes(&stat), false);
                 let actual_path = parent_path.join(&stat.name);
                 let relative = relative.unwrap_or_else(|| join_path(parent_relative, &stat.name));
                 let child_ancestors = if self.policy.follow_symlinks {
@@ -727,7 +721,7 @@ impl ScanEngine {
                 });
             }
             Action::CountSymlink => {
-                visit.own.symlinks += 1;
+                visit.own.symlinks = visit.own.symlinks.saturating_add(1);
                 ctx.counter.add_entry(0, false);
                 if !self.policy.follow_symlinks {
                     return;
@@ -749,9 +743,12 @@ impl ScanEngine {
                         // A cycle through an ancestor is counted as a symlink but never produces a child node.
                         return;
                     }
-                    visit.own.direct_dirs += 1;
+                    visit.own.direct_dirs = visit.own.direct_dirs.saturating_add(1);
                     ctx.counter.add_entry(
-                        follow.blocks.unwrap_or(follow.size).saturating_mul(512),
+                        follow
+                            .blocks
+                            .map(|blocks| blocks.saturating_mul(512))
+                            .unwrap_or(follow.size),
                         false,
                     );
                     visit.children.push(Child {
@@ -773,30 +770,45 @@ impl ScanEngine {
                     && !ctx.hardlinks.insert(follow.inode)
                 {
                     count_size = false;
-                    state.hardlink_skipped += 1;
-                    state.hardlink_skipped_bytes += follow.size;
+                    state.hardlink_skipped = state.hardlink_skipped.saturating_add(1);
+                    state.hardlink_skipped_bytes =
+                        state.hardlink_skipped_bytes.saturating_add(follow.size);
                 }
                 if count_size {
-                    visit.own.logical_size += follow.size;
-                    match follow.blocks {
-                        Some(blocks) => visit.own.allocated_size += blocks.saturating_mul(512),
-                        None => {
-                            visit.own.allocated_size += follow.size;
-                            state.allocated_is_estimate = true;
-                        }
+                    let allocated = follow
+                        .blocks
+                        .map(|blocks| blocks.saturating_mul(512))
+                        .unwrap_or(follow.size);
+                    visit.own.logical_size = visit.own.logical_size.saturating_add(follow.size);
+                    visit.own.allocated_size = visit.own.allocated_size.saturating_add(allocated);
+                    if follow.blocks.is_none() {
+                        state.allocated_is_estimate = true;
                     }
                 }
                 ctx.counter.add_entry(
-                    follow.blocks.unwrap_or(follow.size).saturating_mul(512),
+                    follow
+                        .blocks
+                        .map(|blocks| blocks.saturating_mul(512))
+                        .unwrap_or(follow.size),
                     false,
                 );
             }
             Action::CountOther => {
-                visit.own.others += 1;
+                visit.own.others = visit.own.others.saturating_add(1);
                 ctx.counter.add_entry(0, false);
             }
         }
     }
+}
+
+/// Allocated byte count for one entry: `st_blocks * 512` when available, otherwise `st_size`.
+///
+/// Both statistics and progress must use this helper. Using `unwrap_or(size) * 512` for the
+/// fallback would inflate progress by 512x on platforms without `st_blocks`.
+fn allocated_bytes(stat: &EntryStat) -> u64 {
+    stat.blocks
+        .map(|blocks| blocks.saturating_mul(512))
+        .unwrap_or(stat.size)
 }
 
 /// A bounded Top-N candidate, carrying the inode needed for deterministic deduplication after traversal.
@@ -889,9 +901,11 @@ impl WalkState {
     /// Merge another thread's accumulators into this one.
     fn merge(&mut self, other: Self) {
         self.errors.merge(other.errors);
-        self.vanished += other.vanished;
-        self.hardlink_skipped += other.hardlink_skipped;
-        self.hardlink_skipped_bytes += other.hardlink_skipped_bytes;
+        self.vanished = self.vanished.saturating_add(other.vanished);
+        self.hardlink_skipped = self.hardlink_skipped.saturating_add(other.hardlink_skipped);
+        self.hardlink_skipped_bytes = self
+            .hardlink_skipped_bytes
+            .saturating_add(other.hardlink_skipped_bytes);
         self.allocated_is_estimate |= other.allocated_is_estimate;
     }
 }

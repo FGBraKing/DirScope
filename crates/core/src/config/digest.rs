@@ -18,15 +18,21 @@ pub fn config_digest(policy: &ScanPolicy) -> String {
 
 /// Serialize the scan configuration into a canonical string with a fixed field order.
 fn canonical_string(policy: &ScanPolicy) -> String {
-    let patterns = &policy.exclude_patterns;
-    format!(
-        "include_hidden={}|follow_symlinks={}|same_filesystem={}|dedupe_hardlinks={}|count_dir_overhead={}|case_sensitive_exclude={}|exclude={}",
+    let mut canonical = format!(
+        "include_hidden={}|follow_symlinks={}|same_filesystem={}|dedupe_hardlinks={}|count_dir_overhead={}|case_sensitive_exclude={}|exclude=",
         policy.include_hidden,
         policy.follow_symlinks,
         policy.same_filesystem,
         policy.dedupe_hardlinks,
         policy.count_dir_overhead,
         policy.case_sensitive_exclude,
-        patterns.join(","),
-    )
+    );
+    // Length-prefix each pattern so a comma inside a glob cannot collide with a pattern boundary.
+    for pattern in &policy.exclude_patterns {
+        canonical.push_str(&pattern.len().to_string());
+        canonical.push(':');
+        canonical.push_str(pattern);
+        canonical.push('|');
+    }
+    canonical
 }

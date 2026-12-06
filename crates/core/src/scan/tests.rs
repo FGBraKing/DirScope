@@ -131,6 +131,95 @@ impl FsBackend for ExhaustedFs {
     }
 }
 
+/// Filesystem wrapper that reports `st_blocks = None` for every file, to exercise the fallback byte basis.
+struct UnknownBlocksFs {
+    inner: MemFs,
+}
+
+impl FsBackend for UnknownBlocksFs {
+    fn stat_root(&self, path: &Path) -> Result<DeviceId, EntryError> {
+        self.inner.stat_root(path)
+    }
+
+    fn stat_path(&self, path: &Path) -> Result<PathInfo, EntryError> {
+        self.inner.stat_path(path)
+    }
+
+    fn stat_follow(&self, path: &Path) -> Result<FollowStat, EntryError> {
+        self.inner.stat_follow(path)
+    }
+
+    fn read_dir(
+        &self,
+        dir: &Path,
+    ) -> Result<Box<dyn Iterator<Item = Result<EntryStat, EntryError>> + Send>, EntryError> {
+        let iter = self.inner.read_dir(dir)?;
+        Ok(Box::new(iter.map(|item| {
+            item.map(|mut stat| {
+                stat.blocks = None;
+                stat
+            })
+        })))
+    }
+
+    fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
+        self.inner.canonicalize(path)
+    }
+
+    fn same_device(&self, a: DeviceId, b: DeviceId) -> bool {
+        self.inner.same_device(a, b)
+    }
+}
+
+#[test]
+fn walk_state_merge_saturates_extreme_counters() {
+    use super::WalkState;
+    let base = WalkState {
+        vanished: u64::MAX,
+        hardlink_skipped: u64::MAX,
+        hardlink_skipped_bytes: u64::MAX,
+        ..WalkState::default()
+    };
+    let extra = WalkState {
+        vanished: 1,
+        hardlink_skipped: 1,
+        hardlink_skipped_bytes: 1,
+        ..WalkState::default()
+    };
+    let mut merged = base;
+    merged.merge(extra);
+    assert_eq!(merged.vanished, u64::MAX);
+    assert_eq!(merged.hardlink_skipped, u64::MAX);
+    assert_eq!(merged.hardlink_skipped_bytes, u64::MAX);
+}
+
+#[test]
+fn progress_bytes_match_stat_size_when_blocks_are_unknown() {
+    let fs = UnknownBlocksFs {
+        inner: MemFs::builder().dir("/w").file("/w/a.txt", 513).build(),
+    };
+    let snapshots: Arc<Mutex<Vec<ProgressSnapshot>>> = Arc::new(Mutex::new(Vec::new()));
+    let collected = Arc::clone(&snapshots);
+    let engine = ScanEngine::new(Arc::new(fs), ScanPolicy::default());
+    engine
+        .run(
+            Path::new("/w"),
+            ScanScope::Full,
+            &CancelToken::new(),
+            Timestamp::UNIX_EPOCH,
+            None,
+            &|snapshot| collected.lock().expect("lock").push(snapshot),
+        )
+        .expect("scan should finish");
+    let snapshots = snapshots.lock().expect("lock");
+    assert!(!snapshots.is_empty(), "progress must be emitted");
+    assert_eq!(
+        snapshots.last().expect("progress").bytes,
+        513,
+        "progress bytes must use stat.size when st_blocks is unavailable, never 512x"
+    );
+}
+
 #[test]
 fn scan_retries_resource_exhaustion_before_failing() {
     let fs = ExhaustedFs {

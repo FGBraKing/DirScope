@@ -52,7 +52,8 @@ impl ErrorListBuilder {
     /// Records an error.
     pub fn push(&mut self, kind: EntryErrorKind, message: &str) {
         self.total = self.total.saturating_add(1);
-        *self.by_kind.entry(kind).or_insert(0) += 1;
+        let count = self.by_kind.entry(kind).or_insert(0);
+        *count = count.saturating_add(1);
         if self.entries.len() < MAX_STORED_ERRORS {
             self.entries.push(ErrorEntry {
                 path: String::new(),
@@ -65,7 +66,8 @@ impl ErrorListBuilder {
     /// Records an error with a path.
     pub fn push_at(&mut self, path: &str, kind: EntryErrorKind, message: &str) {
         self.total = self.total.saturating_add(1);
-        *self.by_kind.entry(kind).or_insert(0) += 1;
+        let count = self.by_kind.entry(kind).or_insert(0);
+        *count = count.saturating_add(1);
         if self.entries.len() < MAX_STORED_ERRORS {
             self.entries.push(ErrorEntry {
                 path: path.to_owned(),
@@ -84,7 +86,8 @@ impl ErrorListBuilder {
     pub fn merge(&mut self, other: Self) {
         self.total = self.total.saturating_add(other.total);
         for (kind, count) in other.by_kind {
-            *self.by_kind.entry(kind).or_insert(0) += count;
+            let target = self.by_kind.entry(kind).or_insert(0);
+            *target = target.saturating_add(count);
         }
         for entry in other.entries {
             if self.entries.len() < MAX_STORED_ERRORS {
@@ -100,6 +103,28 @@ impl ErrorListBuilder {
             total: self.total,
             by_kind: self.by_kind,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::expect_used, clippy::unwrap_used)]
+
+    use super::{ErrorListBuilder, MAX_STORED_ERRORS};
+
+    #[test]
+    fn error_kind_counts_saturate_instead_of_wrapping() {
+        let mut builder = ErrorListBuilder::default();
+        // Bypass the detail cap: only counters matter for this invariant.
+        builder.by_kind.insert(super::EntryErrorKind::Io, u32::MAX);
+        builder.total = u32::MAX;
+        for _ in 0..3 {
+            builder.push(super::EntryErrorKind::Io, "still failed");
+        }
+        let list = builder.into_list();
+        assert_eq!(list.total, u32::MAX);
+        assert_eq!(list.by_kind[&super::EntryErrorKind::Io], u32::MAX);
+        assert_eq!(list.entries.len(), 3.min(MAX_STORED_ERRORS));
     }
 }
 

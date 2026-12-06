@@ -83,7 +83,7 @@ enum Command {
         #[arg(long)]
         all: bool,
         /// Number of worker threads.
-        #[arg(long)]
+        #[arg(long, value_parser = clap::builder::RangedU64ValueParser::<usize>::new().range(0..=(dirscope_core::service::MAX_JOBS as u64)))]
         jobs: Option<usize>,
     },
     /// Show watch status.

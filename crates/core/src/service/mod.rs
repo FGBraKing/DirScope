@@ -78,7 +78,7 @@ pub use crate::domain::Clock;
 pub use crate::domain::FixedClock;
 pub use crate::domain::SystemClock;
 pub use crate::domain::TopFile;
-pub use crate::scan::policy::{DEFAULT_TOP_FILES, MAX_TOP_FILES};
+pub use crate::scan::policy::{DEFAULT_TOP_FILES, MAX_JOBS, MAX_TOP_FILES};
 
 /// Overrides passed on the command line.
 #[derive(Clone, Debug, Default)]

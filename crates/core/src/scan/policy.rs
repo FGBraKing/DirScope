@@ -67,9 +67,9 @@ pub fn default_jobs() -> usize {
 /// Determine the effective thread count. The CLI takes precedence over the config file; when both are 0 (unspecified), use the built-in default.
 pub fn resolve_jobs(cli: usize, configured: usize) -> usize {
     if cli != 0 {
-        cli
+        cli.min(MAX_JOBS)
     } else if configured != 0 {
-        configured
+        configured.min(MAX_JOBS)
     } else {
         default_jobs()
     }

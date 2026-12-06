@@ -56,6 +56,13 @@ struct State {
 }
 
 /// Scan coordinator. Cloneable and shareable across threads.
+///
+/// `queued_count` is an internal test hook and is deliberately not part of the public API:
+///
+/// ```compile_fail
+/// use dirscope_core::service::coordinator::ScanCoordinator;
+/// fn probe(coordinator: &ScanCoordinator) -> u64 { coordinator.queued_count() }
+/// ```
 #[derive(Clone)]
 pub struct ScanCoordinator {
     state: Arc<(Mutex<State>, Condvar)>,
@@ -255,7 +262,8 @@ impl ScanCoordinator {
     }
 
     /// Total number of enqueued tasks, for test assertions.
-    pub fn queued_count(&self) -> u64 {
+    #[cfg(test)]
+    pub(crate) fn queued_count(&self) -> u64 {
         let (lock, _) = &*self.state;
         let state = lock.lock().unwrap_or_else(|e| e.into_inner());
         state.queued_count
