@@ -4,10 +4,12 @@ use rusqlite::{Connection, TransactionBehavior};
 
 use super::schema::{SCHEMA_SQL, SCHEMA_VERSION};
 use crate::storage::StorageError;
+use rusqlite::OptionalExtension;
 
 /// Each migration script upgrades the database from the version corresponding to its index to the next version.
 /// v1 is created by [`SCHEMA_SQL`], so slots here start from the second version.
-const MIGRATIONS: &[&str] = &[r#"
+const MIGRATIONS: &[&str] = &[
+    r#"
 CREATE INDEX IF NOT EXISTS scans_watch_id_scan_id ON scans (watch_id, scan_id DESC);
 
 CREATE TABLE IF NOT EXISTS top_files (
@@ -20,7 +22,23 @@ CREATE TABLE IF NOT EXISTS top_files (
   PRIMARY KEY (scan_id, dir_id, seq),
   FOREIGN KEY (scan_id, dir_id) REFERENCES dir_stats(scan_id, dir_id) ON DELETE CASCADE
 );
-"#];
+"#,
+    r#"
+CREATE TABLE IF NOT EXISTS scan_error_counts (
+  scan_id INTEGER NOT NULL REFERENCES scans(scan_id) ON DELETE CASCADE,
+  kind    TEXT NOT NULL,
+  count   INTEGER NOT NULL,
+  PRIMARY KEY (scan_id, kind)
+);
+
+"#,
+];
+/// v2 -> v3 adds complete per-category error counts. Old databases backfill from whatever detail
+/// rows exist; scans whose details were capped start with the counts available in the database.
+const BACKFILL_ERROR_COUNTS: &str = r#"
+INSERT INTO scan_error_counts (scan_id, kind, count)
+SELECT scan_id, kind, COUNT(*) FROM scan_errors GROUP BY scan_id, kind;
+"#;
 
 /// Run migrations on open and return the post-migration version.
 pub(crate) fn migrate(connection: &mut Connection) -> Result<u32, StorageError> {
@@ -61,6 +79,21 @@ pub(crate) fn migrate(connection: &mut Connection) -> Result<u32, StorageError> 
             transaction
                 .execute_batch(script)
                 .map_err(|error| StorageError::Open(error.to_string()))?;
+            if target == 3 {
+                let exists: Option<i64> = transaction
+                    .query_row(
+                        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'scan_errors'",
+                        [],
+                        |row| row.get(0),
+                    )
+                    .optional()
+                    .map_err(|error| StorageError::Open(error.to_string()))?;
+                if exists.is_some() {
+                    transaction
+                        .execute_batch(BACKFILL_ERROR_COUNTS)
+                        .map_err(|error| StorageError::Open(error.to_string()))?;
+                }
+            }
             transaction
                 .pragma_update(None, "user_version", target as u32)
                 .map_err(|error| StorageError::Open(error.to_string()))?;

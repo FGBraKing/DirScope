@@ -349,6 +349,7 @@ impl AppService {
 
     /// Enqueue a scan task.
     pub fn enqueue_scan(&self, id: &WatchId, scope: ScanScope) -> Result<(), ServiceError> {
+        crate::service::inner::Inner::validate_scope(&scope)?;
         let exists = self
             .inner
             .watchlist
@@ -408,6 +409,7 @@ impl AppService {
         scope: ScanScope,
         progress: &mut dyn FnMut(ProgressSnapshot),
     ) -> Result<CommitSummary, ServiceError> {
+        crate::service::inner::Inner::validate_scope(&scope)?;
         let cancel = CancelToken::new();
         let cell = std::cell::RefCell::new(progress);
         self.inner

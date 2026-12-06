@@ -57,3 +57,11 @@
 - **修复前**：watchlist 落盘失败时内存已变、文件未变，同进程并发共享临时路径；WAL 重命名失败留下半恢复状态；BUSY/CANTOPEN 被误判为损坏。
 - **修复后**：落盘失败不泄露到内存；并发写不碰撞临时文件；恢复失败保持原文件原位；只有真正的格式错误进入 `Corrupt`。
 - **门禁**：`cargo fmt --all --check` 退出 0；`cargo clippy --workspace --all-targets -- -D warnings` 退出 0（按提示暴露可注入恢复函数、移除无用方法）；`cargo test --workspace` 为 5 + 26 + 196 + 20 + 40 + 1 doctest = 288 passed、0 failed；`node scripts/check-docs.mjs` → `文档校验通过（66 个文档，188 个已定义的编号）`。
+
+### P6 存储契约与读一致性（CR-08、CR-15 已处理；CR-13、CR-16 未完成）
+
+- **变更**：schema 升到 v3 并新增 `scan_error_counts`，完整扫描与子树刷新都写入逐类计数；`error_counts` 直接读取该表；迁移从旧 `scan_errors` 回填；`AppService::enqueue_scan` 与 `scan_blocking` 共用 `Inner::validate_scope`，拒绝空串、绝对路径和 `..` 越界子树路径。
+- **失败测试先行**：`storage_error_counts_cover_all_errors_beyond_detail_cap` 修复前分类合计 1000、总数 1500，断言 `分类合计必须等于完整错误总数` 失败；`subtree_paths_cannot_escape_the_watch_root` 在移除入口校验后失败。恢复修复后全部通过。
+- **修复后**：明细截断到 1000 条时 `sum(by_kind)==total` 仍成立；越界子树路径在扫描启动前被拒。
+- **未完成的评审项**：CR-13（提交失败后 best-effort `record_attempt`）与 CR-16（跨视图 bundle 一致性读）尚未实现。两者都需要改查询/视图契约，本批没有用"视图层近似处理"冒充完成；继续保留在技术债务清单中，待单独批次处理。
+- **门禁**：`cargo fmt --all --check` 退出 0；`cargo clippy --workspace --all-targets -- -D warnings` 退出 0；`cargo test --workspace` 为 5 + 26 + 198 + 20 + 40 + 1 doctest = 290 passed、0 failed；`node scripts/check-docs.mjs` → `文档校验通过（66 个文档，188 个已定义的编号）`。

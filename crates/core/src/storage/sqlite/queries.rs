@@ -65,6 +65,7 @@ pub(crate) fn commit_full_scan(
     let scan_id = insert_scan(&transaction, watch_id, outcome, &root.totals)?;
     insert_dirs(&transaction, scan_id, &outcome.dirs)?;
     insert_errors(&transaction, scan_id, &outcome.errors.entries)?;
+    insert_error_counts(&transaction, scan_id, &outcome.errors.by_kind)?;
 
     transaction.execute(
         "INSERT INTO watch_state (watch_id, current_scan_id, previous_scan_id,
@@ -173,6 +174,7 @@ pub(crate) fn apply_subtree_refresh(
         &subtree_path,
         &outcome.errors.entries,
         outcome.errors.total,
+        &outcome.errors.by_kind,
     )?;
     let status = if errors_total == 0 {
         "complete"
@@ -236,6 +238,7 @@ fn replace_subtree_errors(
     subtree_path: &str,
     entries: &[ErrorEntry],
     total: u32,
+    by_kind: &std::collections::BTreeMap<EntryErrorKind, u32>,
 ) -> Result<u32, StorageError> {
     let lower = format!("{subtree_path}/");
     let upper = format!("{subtree_path}0");
@@ -271,6 +274,21 @@ fn replace_subtree_errors(
             entry.message,
         ])?;
     }
+    // Rebuild the complete count table from retained outside-subtree details plus the refreshed
+    // subtree's full counters, so the sum still matches the reported total.
+    transaction.execute(
+        "DELETE FROM scan_error_counts WHERE scan_id = ?1",
+        params![scan_id],
+    )?;
+    let mut counts = std::collections::BTreeMap::new();
+    for entry in &retained {
+        *counts.entry(entry.kind).or_insert(0_u32) += 1;
+    }
+    for (kind, count) in by_kind {
+        let target = counts.entry(*kind).or_insert(0);
+        *target = target.saturating_add(*count);
+    }
+    insert_error_counts(transaction, scan_id, &counts)?;
     Ok(u32::try_from(retained.len())
         .unwrap_or(u32::MAX)
         .saturating_add(total))
@@ -494,6 +512,19 @@ fn insert_errors(
             error_kind(entry.kind),
             entry.message,
         ])?;
+    }
+    Ok(())
+}
+
+fn insert_error_counts(
+    transaction: &Transaction<'_>,
+    scan_id: i64,
+    by_kind: &std::collections::BTreeMap<EntryErrorKind, u32>,
+) -> Result<(), StorageError> {
+    let mut statement = transaction
+        .prepare("INSERT INTO scan_error_counts (scan_id, kind, count) VALUES (?1, ?2, ?3)")?;
+    for (kind, count) in by_kind {
+        statement.execute(params![scan_id, error_kind(*kind), count])?;
     }
     Ok(())
 }

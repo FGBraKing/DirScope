@@ -305,8 +305,8 @@ pub(crate) fn error_counts(
     connection: &Connection,
     scan_id: i64,
 ) -> Result<Vec<(EntryErrorKind, u32)>, StorageError> {
-    let mut statement = connection
-        .prepare("SELECT kind, COUNT(*) FROM scan_errors WHERE scan_id = ?1 GROUP BY kind")?;
+    let mut statement =
+        connection.prepare("SELECT kind, count FROM scan_error_counts WHERE scan_id = ?1")?;
     let rows = statement.query_map(params![scan_id], |row| {
         let kind: String = row.get(0)?;
         Ok((error_kind_from_str(&kind), row.get(1)?))

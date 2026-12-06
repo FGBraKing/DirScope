@@ -85,6 +85,52 @@ fn outcome(root_size: u64, status: ScanState) -> ScanOutcome {
 }
 
 #[test]
+fn storage_error_counts_cover_all_errors_beyond_detail_cap() {
+    use crate::domain::{EntryErrorKind, ErrorEntry, ErrorList};
+
+    let dir = tempfile::tempdir().unwrap();
+    let id = WatchId::new();
+    let store = store(&dir);
+    let mut scan = outcome(100, ScanState::Complete);
+    let mut entries = Vec::new();
+    for index in 0..1500 {
+        let kind = if index % 3 == 0 {
+            EntryErrorKind::PermissionDenied
+        } else {
+            EntryErrorKind::Io
+        };
+        entries.push(ErrorEntry {
+            path: format!("/w/e{index:04}"),
+            kind,
+            message: "failed".to_owned(),
+        });
+    }
+    let expected_total = entries.len() as u32;
+    let mut by_kind = std::collections::BTreeMap::new();
+    for entry in &entries {
+        *by_kind.entry(entry.kind).or_insert(0_u32) += 1;
+    }
+    // Detail storage is capped; counters must still cover the full scan.
+    entries.truncate(1000);
+    scan.errors = ErrorList {
+        entries,
+        total: expected_total,
+        by_kind,
+    };
+    let meta = store.commit_full_scan(&id, &scan, 5).unwrap();
+    let counts = store.error_counts(meta.scan_id).unwrap();
+    let sum: u32 = counts.iter().map(|(_, count)| *count).sum();
+    assert_eq!(sum, expected_total, "分类合计必须等于完整错误总数");
+    for (kind, expected) in scan.errors.by_kind {
+        assert_eq!(
+            counts.iter().find(|(k, _)| *k == kind).map(|(_, c)| *c),
+            Some(expected),
+            "分类 {kind:?} 的计数必须完整持久化"
+        );
+    }
+}
+
+#[test]
 fn storage_roundtrip() {
     let dir = tempfile::tempdir().unwrap();
     let id = WatchId::new();
@@ -559,7 +605,7 @@ fn storage_migrates_v1_to_v2() {
     let version: u32 = connection
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 2);
+    assert_eq!(version, 3);
     let tables: i64 = connection
         .query_row(
             "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'top_files'",

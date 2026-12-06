@@ -96,6 +96,26 @@ impl Inner {
         }
     }
 
+    /// Reject subtree paths that are empty, absolute, or try to escape the watch root.
+    pub(super) fn validate_scope(scope: &ScanScope) -> Result<(), ServiceError> {
+        let ScanScope::Subtree { path } = scope else {
+            return Ok(());
+        };
+        let candidate = std::path::Path::new(path);
+        let safe = !path.is_empty()
+            && !candidate.is_absolute()
+            && !candidate
+                .components()
+                .any(|component| matches!(component, std::path::Component::ParentDir));
+        if safe {
+            Ok(())
+        } else {
+            Err(ServiceError::InvalidArgument(format!(
+                "invalid subtree path: {path}"
+            )))
+        }
+    }
+
     /// Run one scan and commit the result, returning a summary.
     pub(super) fn perform_scan(
         &self,

@@ -1,7 +1,7 @@
 //! Table creation statements for schema v2.
 
 /// Schema version, corresponding to `PRAGMA user_version`.
-pub(crate) const SCHEMA_VERSION: u32 = 2;
+pub(crate) const SCHEMA_VERSION: u32 = 3;
 
 /// Table creation SQL, executed in order.
 pub(crate) const SCHEMA_SQL: &str = r#"
@@ -78,6 +78,13 @@ CREATE TABLE IF NOT EXISTS scan_errors (
   kind    TEXT NOT NULL,
   message TEXT NOT NULL,
   PRIMARY KEY (scan_id, seq)
+);
+
+CREATE TABLE IF NOT EXISTS scan_error_counts (
+  scan_id INTEGER NOT NULL REFERENCES scans(scan_id) ON DELETE CASCADE,
+  kind    TEXT NOT NULL,
+  count   INTEGER NOT NULL,
+  PRIMARY KEY (scan_id, kind)
 );
 
 CREATE TABLE IF NOT EXISTS watch_state (

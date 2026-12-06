@@ -149,6 +149,32 @@ fn service_add_watch_rejects_duplicate() {
 }
 
 #[test]
+fn subtree_paths_cannot_escape_the_watch_root() {
+    let fs = MemFs::builder().dir("/w").file("/w/a", 100).build();
+    let (app, _dir) = service(fs);
+    let id = add(&app, "/w");
+    for path in ["", "/absolute", "../escape", "a/../../escape"] {
+        let scope = ScanScope::Subtree {
+            path: path.to_owned(),
+        };
+        assert!(
+            matches!(
+                app.enqueue_scan(&id, scope.clone()),
+                Err(ServiceError::InvalidArgument(_))
+            ),
+            "enqueue must reject subtree path {path:?}"
+        );
+        assert!(
+            matches!(
+                app.scan_blocking(&id, scope, &mut |_| {}),
+                Err(ServiceError::InvalidArgument(_))
+            ),
+            "blocking scan must reject subtree path {path:?}"
+        );
+    }
+}
+
+#[test]
 fn service_scan_blocking_commits_snapshot() {
     let fs = MemFs::builder()
         .dir("/w")
