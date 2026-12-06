@@ -102,7 +102,7 @@ enabled = true
 retain = 5                  # 当前快照加四份历史；允许 2..=20
 
 [top_files]
-count = 10                  # 每目录保留的 Top-N 数；允许 1..=100
+count = 10                  # 每目录保留的 Top-N 数；允许 0..=100（0 关闭）
 
 [display]
 size_basis = "allocated"    # 或 logical
@@ -114,7 +114,7 @@ color = "auto"              # auto / always / never
 
 未知键只告警，不阻止启动。`scan.follow_symlinks` 接受 `true` 与 `false`，默认 `false`；
 `refresh.schedule` 接受 `never` 或正时间段，默认 `5m`；`history.enabled` 只接受 `true`，`retain` 允许 `2..=20`；
-`top_files.count` 允许 `1..=100`。
+`top_files.count` 允许 `0..=100`（0 关闭）。
 
 ## 计量说明
 

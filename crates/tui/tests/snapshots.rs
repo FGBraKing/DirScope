@@ -981,6 +981,7 @@ fn overview_shows_status_total_estimate_errors_and_overlap() {
 }
 
 #[test]
+#[ignore = "wall-clock frame budget; run explicitly on a quiet machine"]
 fn wide_dir_render_stays_within_a_frame_budget() {
     let app = many_children_app(50000);
     let mut term = terminal(120, 40);

@@ -185,8 +185,7 @@ dirscope/
 | `Watch` | domain | 监控清单里的一个条目 | 有稳定的 `WatchId`，带覆盖配置 |
 | `ScanState` | domain | 七个存储状态 | 定义见 spec.md §1.2 |
 | `EntryStat` | fs | 一个目录项的元数据 | `FsBackend` 产出，输入给 scan |
-| `DirNode` | scan | 扫描期间一个目录的直属统计 | 用整数下标互相引用，父节点总在子节点之前 |
-| `DirRecord` | domain | 聚合后一个目录的完整统计 | `own` 加 `totals`，含有界 `top_files`，对应 `dir_stats` 表一行 |
+| `DirRecord` | domain | 一个目录的直属统计与聚合后的完整统计 | `own` 加 `totals`，含有界 `top_files`，对应 `dir_stats` 表一行；父节点总在子节点之前 |
 | `TopFile` | domain | 一个直属常规文件的 Top-N 记录 | `name`、`allocated_size`、`logical_size`，对应 `top_files` 表一行 |
 | `ScanOutcome` | domain | 一次扫描的完整结果 | 含 `DirRecord` 列表、错误列表、计数、配置摘要、范围 |
 | `ScanScope` | domain | 扫描范围 | `Full` 或带相对路径的 `Subtree` |

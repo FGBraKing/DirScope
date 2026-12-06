@@ -93,8 +93,7 @@ pub trait FsBackend: Send + Sync {
 |---|---|
 | `mod.rs` | `ScanEngine`、`run` 与处理单个目录的逻辑 |
 | `policy.rs` | `ScanPolicy` 的定义，以及从配置合成配置与摘要 |
-| `node.rs` | `DirNode` 与节点数组 |
-| `queue.rs` | 目录队列深度优先的取放 |
+| `queue.rs` | 目录队列深度优先的取放；节点数组直接由 `DirRecord` 构成 |
 | `progress.rs` | 进度计数与 256 条/50 ms 的节流 |
 | `exclude.rs` | 排除规则 |
 | `error_class.rs` | 错误码到 `EntryErrorKind` 的映射 |
@@ -138,25 +137,9 @@ impl ScanEngine {
 
 **配置的合成**（`policy.rs`）：全局配置与监控目录的覆盖配置合并成 `ScanPolicy`。覆盖项为 `None` 时取全局值；`exclude` 是全局规则之后追加监控目录的规则。`jobs` 的取值优先级是命令行 `--jobs`、配置文件的 `scan.jobs`、内置默认值 `DEFAULT_JOBS`；配置里的 `0` 表示使用内置默认值。`top_files` 来自全局 `[top_files] count`，不参与 per-watch 覆盖。同一个函数还产出 `config_digest`（design/config.md）。
 
-**扫描期间的目录节点**（`node.rs`）：
+**扫描期间的目录节点**：直接构造 `domain::DirRecord`，不存在独立的 `DirNode` 中间类型。`own` 是遍历期填写的直属统计，`totals` 由两阶段聚合填入；`top_files` 候选在遍历期放在 `ScanScratch` 旁表，聚合完成后才写入 `DirRecord.top_files`（ADR-0025）。
 
-```rust
-#[derive(Default)]
-struct DirNode {
-    parent: Option<u32>,
-    name: String,
-    /// 相对监控目录根的路径。
-    path: String,
-    depth: u32,
-    own: DirOwn,
-    totals: DirTotals,
-    flags: u8,
-    /// 每目录有界候选，连同 inode 一起保留到遍历结束后去重。
-    top_files: Vec<TopFileCandidate>,
-}
-```
-
-节点存放在一个按创建顺序排列的数组里，用下标互相引用。子节点在父节点被处理时创建，所以父节点的下标总小于子节点。聚合结束后，节点数组转换成 `ScanOutcome.dirs`，`dir_id` 就是数组下标。
+节点存放在一个按创建顺序排列的 `Vec<DirRecord>` 里，用 `dir_id` 互相引用。子节点在父节点被处理时创建，所以父节点的下标总小于子节点。聚合结束后，节点数组就是 `ScanOutcome.dirs`，`dir_id` 即数组下标。
 
 `TopFileCandidate` 携带 `TopFile` 与可选 `InodeKey`。候选按 allocated size 降序、同大小按 name 升序插入，并立刻截断到 `ScanPolicy.top_files`；遍历结束后再按目录 path 字典序用独立 inode 集合去重，得到最终 `DirRecord.top_files`（ADR-0020）。
 

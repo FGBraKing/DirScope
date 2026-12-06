@@ -80,3 +80,15 @@
 - **失败测试先行**：`failed_user_action_is_visible_in_notice` 修复前 `notice` 为 `None`；`error_list_page_is_bounded` 修复前 `state.page += 1` 在 `u32::MAX` 溢出 panic。两处修复后通过。
 - **未完成的评审项**：CR-11（notice 类型化与过期）、CR-21（运行时损坏态 `Overlay::Fatal` 与恢复入口）、CR-22（输入线程异常退出时主循环超时）、CR-31（排序键文案与 Warning/Estimated 样式）、CR-33（详情字段与窄屏分档）未实现。本批没有用 snapshot 小修冒充完整关闭；这些条目继续留在债务清单。
 - **门禁**：`cargo fmt --all --check` 退出 0；`cargo clippy --workspace --all-targets -- -D warnings` 退出 0；`cargo test --workspace` 为 5 + 28 + 198 + 20 + 42 + 1 doctest = 294 passed、0 failed；`node scripts/check-docs.mjs` → `文档校验通过（66 个文档，188 个已定义的编号）`。
+
+### P9 测试 hygiene 与文档同步
+
+- **变更**：`UPDATE_SNAPSHOTS` 只在精确等于 `1` 时覆写 golden；50,000 行 16 ms 帧预算断言移到 `#[ignore]`；README 的 `top_files.count` 改为 `0..=100`；`architecture.md` 与 `design/scanning.md` 删除当前态的 `DirNode`（历史说明保留）；依赖清单按 manifest 修正 crate 归属；`CHANGELOG` 的 `Unreleased` 登记用户可见变化；`spec.md` 全局选项补 `--recover-cache`；技术债务登记未完成项 TD-06 与 TD-07。
+- **取舍**：空的 `[workspace.lints]` 表尝试填实后，CLI 的 signal `unsafe` 与测试 `expect` 全部被 workspace 规则拒绝，说明实际约束来自各 crate 顶层属性；已回退空表，不把 CLI 降级为"不加 lint"。
+- **最终门禁**：`cargo fmt --all --check` 退出 0；`cargo clippy --workspace --all-targets -- -D warnings` 退出 0；`cargo test --workspace` 为 5 + 28 + 198 + 20 + 41 passed + 1 ignored + 1 doctest = 293 passed、1 ignored、0 failed；`cargo build --release --workspace` 退出 0；`node scripts/check-docs.mjs` → `文档校验通过（66 个文档，188 个已定义的编号）`。
+
+## 3. 收尾结论
+
+- P0 至 P5、P7 全部完成；P6 完成 CR-08/CR-15，P8 完成终端恢复、动作错误可见与分页上限。
+- 未完成项以 TD-06（CR-13、CR-16）与 TD-07（CR-11、CR-21、CR-22、CR-31、CR-33）登记在 [debt.md](../debt.md)，没有用部分改动冒充关闭。
+- 所有改动停留在 `dev`，按约定未推送。

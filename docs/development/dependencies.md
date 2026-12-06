@@ -16,18 +16,18 @@
 
 | crate | 用途 | 用在 | 必要性 | 说明 |
 |---|---|---|---|---|
-| ratatui | TUI 框架 | tui | 必须 | [ADR-0001](../decision/0001-tech-stack.md) |
+| ratatui | TUI 框架 | tui | 必须 | [ADR-0001](../decision/0001-tech-stack.md)，当前锁定 `0.30` |
 | crossterm | 终端事件与原始模式 | tui | 必须 | ratatui 0.30 不再重导出 crossterm，官方要求直接依赖；版本与 ratatui 传递依赖一致（0.29） |
 | clap | 命令行参数解析 | cli | 必须 | 用 derive 特性。手写解析的代价大，帮助文本的质量也差 |
-| serde | 序列化与反序列化 | core、tui、cli | 必须 | 配置文件与 JSON 输出 |
+| serde | 序列化与反序列化 | core、cli | 必须 | 配置文件与 JSON 输出；tui 不直接依赖 |
 | serde_json | JSON 输出与解析 | cli | 必须 | |
 | toml | 两个 TOML 文件的读写 | core | 必须 | [ADR-0010](../decision/0010-config-layout.md) |
 | rusqlite | SQLite 驱动 | core | 必须 | [ADR-0007](../decision/0007-persistence-engine.md)。`bundled` 特性，构建时需要 C 编译器 |
 | globset | 排除规则的 glob 匹配 | core | 必须 | ripgrep 用的同一个实现，`**` 的语义可靠 |
 | thiserror | 错误类型的派生 | core | 建议 | 可以手写 `Display` 替代，但样板代码多 |
-| tracing | 结构化日志 | core、tui、cli | 建议 | |
+| tracing | 结构化日志 | cli | 建议 | 只有 CLI 直接记录日志；core 与 tui 不直接依赖 |
 | tracing-subscriber | 日志输出 | cli | 建议 | 只用写入文件的格式化层 |
-| jiff | 时间：本地时区显示、RFC 3339 解析 | core、cli | 建议 | 绝对时间按本地时区显示需要时区数据库，标准库没有 |
+| jiff | 时间：本地时区显示、RFC 3339 解析 | core | 建议 | 绝对时间按本地时区显示需要时区数据库，标准库没有；cli 不直接依赖 |
 | uuid | 监控目录的标识 | core | 建议 | `v4` 特性 |
 | unicode-width | 计算显示宽度 | tui | 建议 | ratatui 已经传递依赖，这里只是直接声明使用 |
 

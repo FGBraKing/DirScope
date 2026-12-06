@@ -75,11 +75,11 @@ fn snapshot_path(name: &str) -> PathBuf {
         .join(format!("{name}.snap"))
 }
 
-/// Compares against the golden file; when `UPDATE_SNAPSHOTS=1`, writes it first and then returns.
+/// Compares against the golden file; only exactly `UPDATE_SNAPSHOTS=1` overwrites it.
 pub fn assert_snapshot(name: &str, term: &Terminal<TestBackend>) {
     let actual = render(term);
     let path = snapshot_path(name);
-    if std::env::var_os("UPDATE_SNAPSHOTS").is_some() {
+    if std::env::var("UPDATE_SNAPSHOTS").as_deref() == Ok("1") {
         std::fs::create_dir_all(path.parent().expect("snapshot dir")).expect("create snapshot dir");
         std::fs::write(&path, &actual).expect("write snapshot");
         return;
