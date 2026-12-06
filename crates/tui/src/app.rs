@@ -310,6 +310,9 @@ impl App {
         }
         if let Some(overlay) = self.overlay.take() {
             self.handle_overlay_key(overlay, key);
+            // Overlay handlers may close the overlay and return early; repaint here so
+            // the underlying view reflects the applied change on the same key press.
+            self.dirty = true;
             return;
         }
         if key.code == crossterm::event::KeyCode::Char('?') {
@@ -791,6 +794,7 @@ mod tests {
 
     use super::{App, RELATIVE_TIME_REFRESH_TICKS, Screen, SortMenuState, sort_keys};
     use crate::event::UiEvent;
+    use crossterm::event::KeyCode;
     use dirscope_core::domain::ScanScope;
     use dirscope_core::service::{AppPaths, AppService, RunOverrides, SortKey};
 
@@ -860,6 +864,48 @@ mod tests {
         app.handle(UiEvent::Tick);
         assert_eq!(app.tick_count, RELATIVE_TIME_REFRESH_TICKS);
         assert!(app.dirty, "the 30th tick refreshes relative time");
+    }
+
+    #[test]
+    fn overlay_confirm_and_cancel_repaint_on_the_same_key() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let paths = AppPaths::new(
+            temp.path().join("config.toml"),
+            temp.path().join("watchlist.toml"),
+            temp.path().to_path_buf(),
+        );
+        let (service, _) = AppService::open(paths, &RunOverrides::default()).expect("service");
+        let preferences = service.display_preferences();
+        let mut app = App::new(
+            service,
+            (100, 24),
+            preferences,
+            crate::theme::Theme::plain(),
+        );
+        let press = |code| {
+            UiEvent::Key(crossterm::event::KeyEvent::new(
+                code,
+                crossterm::event::KeyModifiers::empty(),
+            ))
+        };
+
+        app.handle(press(KeyCode::Char('s')));
+        app.handle(press(KeyCode::Down));
+        app.handle(press(KeyCode::Down));
+        app.dirty = false;
+        app.handle(press(KeyCode::Enter));
+        assert_eq!(app.overview_sort, SortKey::NameAsc);
+        assert!(app.overlay.is_none());
+        assert!(app.dirty, "confirming a sort must repaint on the same key");
+
+        app.handle(press(KeyCode::Char('s')));
+        app.dirty = false;
+        app.handle(press(KeyCode::Esc));
+        assert!(app.overlay.is_none());
+        assert!(
+            app.dirty,
+            "closing the overlay must repaint on the same key"
+        );
     }
 
     #[test]
