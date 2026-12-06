@@ -62,7 +62,7 @@ pub enum Command {
 ## 3. 处理流程
 
 1. 解析参数。
-2. 初始化日志。级别：默认 `info`，`--verbose` 为 `debug`。
+2. 初始化日志。级别：默认 `info`，`--verbose` 为 `debug`。活动文件达到 10 MiB 时轮转为 `dirscope.log.1`，只保留一份备份。
 3. `AppService::open`。失败时把错误写到标准错误，按错误类型退出。
 4. 执行命令的处理函数，返回输出结构或 `ServiceError`。
 5. 输出。`--json` 时把 JSON 写到标准输出；否则写文本表格。诊断信息与告警一律走标准错误。

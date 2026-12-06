@@ -103,7 +103,7 @@ JSON 中对应字段为 `top_files`（每项含 `name`、`allocated_size`、`log
 | `-v`, `--verbose` | 文件日志开到 DEBUG（默认 INFO） |
 | `--recover-cache` | 数据库损坏时把旧文件改名保存到数据目录并重建缓存 |
 
-这些选项可以写在子命令前或后。`--verbose` 的日志位于数据目录的 `logs/dirscope.log`。
+这些选项可以写在子命令前或后。`--verbose` 的日志位于数据目录的 `logs/dirscope.log`；达到 10 MiB 时轮转为 `dirscope.log.1`，只保留一份备份。
 
 ### 3.3 输出与退出码
 
