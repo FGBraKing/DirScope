@@ -10,6 +10,8 @@
 use dirscope_core::domain::DisplayStatus;
 
 pub const ERROR_KIND: &str = "error";
+pub const INTERRUPTED_KIND: &str = "interrupted";
+pub const INTERRUPTED: &str = "interrupted by Ctrl-C, exit code 130";
 pub const PROVIDE_PATHS_OR_ALL: &str = "provide either paths or --all";
 pub const NO_MATCHING_WATCH: &str = "no matching watched directory";
 pub const WATCH_NOT_FOUND: &str = "watch not found";

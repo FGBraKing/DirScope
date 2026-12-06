@@ -168,8 +168,21 @@ fn open_service(
     }
 }
 
+fn command_label(command: Option<&Command>) -> &'static str {
+    match command {
+        None => "tui",
+        Some(Command::Add { .. }) => "add",
+        Some(Command::Remove { .. }) => "remove",
+        Some(Command::List { .. }) => "list",
+        Some(Command::Scan { .. }) => "scan",
+        Some(Command::Status) => "status",
+        Some(Command::Check) => "check",
+        Some(Command::Report { .. }) => "report",
+    }
+}
+
 fn run(cli: Cli) -> i32 {
-    signal::exit_if_interrupted();
+    signal::exit_if_interrupted(command_label(cli.command.as_ref()), cli.json);
     let overrides = dirscope_core::service::RunOverrides {
         config: cli.config.clone(),
         data_dir: cli.data_dir.clone(),
@@ -223,16 +236,22 @@ impl Cli {
     }
 }
 
+/// Prints the TUI exit code after the terminal has been restored, then returns it.
+fn tui_exit(code: i32) -> i32 {
+    eprintln!("dirscope: exit code {code}");
+    code
+}
+
 fn start_tui(cli: &Cli, paths: dirscope_core::service::AppPaths) -> i32 {
     if !std::io::stdout().is_terminal() {
         eprintln!("no subcommand given and stdout is not a terminal; use a subcommand");
-        return exit::USAGE;
+        return tui_exit(exit::USAGE);
     }
     match std::env::var("TERM") {
         Ok(term) if !term.is_empty() && term != "dumb" => {}
         _ => {
             eprintln!("TERM is not set or is dumb; cannot start the TUI");
-            return exit::USAGE;
+            return tui_exit(exit::USAGE);
         }
     }
     let overrides = dirscope_core::service::RunOverrides::default();
@@ -247,19 +266,74 @@ fn start_tui(cli: &Cli, paths: dirscope_core::service::AppPaths) -> i32 {
                         recover = true;
                         continue;
                     }
-                    Ok(dirscope_tui::FatalAction::Quit) | Err(_) => return failure.code,
+                    Ok(dirscope_tui::FatalAction::Quit) | Err(_) => return tui_exit(failure.code),
                 }
             }
         };
         for warning in &warnings {
             eprintln!("warning: {warning}");
         }
-        return match dirscope_tui::run(service, !cli.no_color) {
+        let code = match dirscope_tui::run(service, !cli.no_color) {
             Ok(()) => exit::OK,
             Err(error) => {
                 eprintln!("{error}");
                 exit::RUNTIME
             }
         };
+        return tui_exit(code);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::expect_used, clippy::unwrap_used)]
+
+    use super::*;
+
+    #[test]
+    fn command_labels_cover_every_invocation() {
+        assert_eq!(command_label(None), "tui");
+        assert_eq!(command_label(Some(&Command::Add { paths: vec![] })), "add");
+        assert_eq!(
+            command_label(Some(&Command::Remove {
+                path: PathBuf::new(),
+                keep_data: false
+            })),
+            "remove"
+        );
+        assert_eq!(
+            command_label(Some(&Command::List {
+                sort: None,
+                ascending: false
+            })),
+            "list"
+        );
+        assert_eq!(
+            command_label(Some(&Command::Scan {
+                paths: vec![],
+                all: true,
+                jobs: None
+            })),
+            "scan"
+        );
+        assert_eq!(command_label(Some(&Command::Status)), "status");
+        assert_eq!(command_label(Some(&Command::Check)), "check");
+        assert_eq!(
+            command_label(Some(&Command::Report {
+                path: None,
+                depth: 1,
+                top: None
+            })),
+            "report"
+        );
+    }
+
+    #[test]
+    fn interrupt_envelope_reports_the_agreed_exit_code() {
+        let text = serde_json::to_string(&output::interrupt_envelope("scan")).expect("json");
+        assert!(text.contains("\"command\":\"scan\""), "{text}");
+        assert!(text.contains("\"ok\":false"), "{text}");
+        assert!(text.contains("\"exit_code\":130"), "{text}");
+        assert!(text.contains(output::messages::INTERRUPTED), "{text}");
     }
 }

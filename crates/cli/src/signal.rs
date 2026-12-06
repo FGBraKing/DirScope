@@ -34,9 +34,10 @@ pub fn interrupted() -> bool {
     INTERRUPTED.load(Ordering::SeqCst)
 }
 
-/// Checks for interruption at a safe point: writes a log entry and exits with the agreed code 130.
-pub fn exit_if_interrupted() {
+/// Checks for interruption at a safe point: reports the exit code, writes a log entry, and exits with 130.
+pub fn exit_if_interrupted(command: &str, json: bool) {
     if interrupted() {
+        crate::output::interrupted(command, json);
         tracing::warn!("interrupted by SIGINT");
         std::process::exit(crate::exit::INTERRUPTED);
     }

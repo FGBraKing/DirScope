@@ -119,6 +119,8 @@ JSON 中对应字段为 `top_files`（每项含 `name`、`allocated_size`、`log
 | 3 | 部分失败（扫描有不完整或失败的目录；`add` 有部分路径失败） |
 | 130 | 被 Ctrl-C 中断 |
 
+Ctrl-C 中断时会在标准错误打印 `interrupted by Ctrl-C, exit code 130`；指定 `--json` 时，标准输出改为给出 `ok: false`、`error.code = "interrupted"`、`error.exit_code = 130` 的失败信封。TUI 退出后，终端恢复时会打印 `dirscope: exit code N`，N 为实际退出码。
+
 ## 4. 终端界面（TUI）
 
 ### 4.1 两个视图
