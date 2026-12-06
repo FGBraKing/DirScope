@@ -115,6 +115,12 @@ where
     B::Error: 'static,
 {
     while !app.quit {
+        // Draw before blocking: App::new starts dirty, so the first frame must
+        // appear without waiting for a key press (TD-01).
+        if app.dirty {
+            terminal.draw(|frame| render::render(frame, &app))?;
+            app.dirty = false;
+        }
         let Some(event) = rx.recv().ok() else {
             break;
         };
@@ -125,10 +131,6 @@ where
         }
         if app.quit {
             break;
-        }
-        if app.dirty {
-            terminal.draw(|frame| render::render(frame, &app))?;
-            app.dirty = false;
         }
     }
     let _ = app.service.shutdown(Duration::from_secs(2));
@@ -219,6 +221,39 @@ mod tests {
     use super::*;
     use dirscope_core::service::{AppPaths, RunOverrides};
     use std::time::Instant;
+
+    #[test]
+    fn first_frame_is_drawn_before_any_event() {
+        // The old loop blocked in recv() before its first draw, leaving the
+        // alternate screen blank until a key press arrived (TD-01).
+        use ratatui::backend::TestBackend;
+        let temp = tempfile::tempdir().expect("temp dir");
+        let paths = AppPaths::new(
+            temp.path().join("config.toml"),
+            temp.path().join("watchlist.toml"),
+            temp.path().to_path_buf(),
+        );
+        let (service, _) = AppService::open(paths, &RunOverrides::default()).expect("service");
+        let preferences = service.display_preferences();
+        let app = App::new(service, (80, 24), preferences, crate::theme::Theme::plain());
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).expect("terminal");
+        let (tx, rx) = mpsc::channel::<UiEvent>();
+        drop(tx); // no events at all: the old loop broke before drawing anything
+
+        event_loop(&mut terminal, app, rx).expect("event loop");
+
+        let text: String = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect();
+        assert!(
+            text.contains("DirScope"),
+            "first frame must render before any key press: {text}"
+        );
+    }
 
     #[test]
     fn fatal_screen_shows_advice_and_recover_hint() {

@@ -193,6 +193,14 @@ Linux 上首次运行 7-1 至 7-6 之后测试的结果：**待验证**。workfl
 
 TCC 未授权与实体外置盘断开两项未验证：实测中几乎所有目录均可添加扫描，没有遇到受保护目录；外置盘未测试。自动化侧已有磁盘镜像的失联用例覆盖同类逻辑，但不声称覆盖真实 TCC 或真实外置盘。
 
+### 12.5 首帧白屏的修复与待复测（2026-12-06）
+
+H-3 记录的启动白屏已定位到 `crates/tui/src/lib.rs` 的事件循环：它原来在 `rx.recv()` 阻塞之后才检查 `app.dirty` 画帧，而 `App::new` 虽把 `dirty` 置为 `true`，在第一个按键或第 30 次 Tick 之前没有任何事件，因此首帧一直不画。现改为进入阻塞前先画一帧。
+
+证据：新增用例 `tests::first_frame_is_drawn_before_any_event` 用 TestBackend 提供一条没有事件的通道。修复前缓冲区全空、断言失败；修复后首帧含 `DirScope`、断言通过。TUI 全量测试 18 项单元测试加 37 项快照测试通过。
+
+自动化只证明首帧会被渲染，**不能替代真实终端的手测**：H-3 的观察结果保持未通过，需要业主启动 `dirscope`、不按任何键确认总览立即出现，再回填 §12.3 的结论后才关闭 NFR-P-01。
+
 [top-n-gates]: ./data/2026-12-06-top-n-gates.txt
 [history-trend-gates]: ./data/2026-12-06-history-trend-gates.txt
 [symlink-following-gates]: ./data/2026-12-06-symlink-following-gates.txt
