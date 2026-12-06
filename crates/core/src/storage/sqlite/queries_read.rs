@@ -10,6 +10,12 @@ use crate::domain::{
 use super::super::{StorageError, WatchStatusRecord};
 use super::queries::{error_kind_from_str, status_from_str};
 
+/// Read a count written as SQLite INTEGER, saturating legacy values above `u32::MAX` instead of
+/// failing the whole snapshot (ADR-0025: counts were narrowed to u32 in 2026-12-06).
+fn saturating_count(value: i64) -> u32 {
+    u32::try_from(value).unwrap_or(u32::MAX)
+}
+
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(crate) fn load_scan_meta(
     connection: &Connection,
@@ -39,9 +45,9 @@ pub(crate) fn load_scan_meta(
         String,
         u64,
         u64,
-        u32,
-        u32,
-        u32,
+        i64,
+        i64,
+        i64,
         u64,
         u64,
         u64,
@@ -90,9 +96,9 @@ pub(crate) fn load_scan_meta(
         totals: DirTotals {
             logical_size,
             allocated_size,
-            total_files,
-            total_dirs,
-            subtree_errors,
+            total_files: saturating_count(total_files),
+            total_dirs: saturating_count(total_dirs),
+            subtree_errors: saturating_count(subtree_errors),
         },
         vanished,
         hardlink_skipped,
@@ -219,19 +225,19 @@ fn dir_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<DirRecord> {
         own: DirOwn {
             logical_size: row.get(5)?,
             allocated_size: row.get(6)?,
-            direct_files: row.get(7)?,
-            direct_dirs: row.get(8)?,
-            symlinks: row.get(9)?,
-            others: row.get(10)?,
-            excluded: row.get(11)?,
-            errors_here: row.get(12)?,
+            direct_files: saturating_count(row.get(7)?),
+            direct_dirs: saturating_count(row.get(8)?),
+            symlinks: saturating_count(row.get(9)?),
+            others: saturating_count(row.get(10)?),
+            excluded: saturating_count(row.get(11)?),
+            errors_here: saturating_count(row.get(12)?),
         },
         totals: DirTotals {
             logical_size: row.get(13)?,
             allocated_size: row.get(14)?,
-            total_files: row.get(15)?,
-            total_dirs: row.get(16)?,
-            subtree_errors: row.get(17)?,
+            total_files: saturating_count(row.get(15)?),
+            total_dirs: saturating_count(row.get(16)?),
+            subtree_errors: saturating_count(row.get(17)?),
         },
         flags: row.get(18)?,
         scanned_at: scanned_at.parse().map_err(|_| {
@@ -344,4 +350,52 @@ pub(crate) fn top_files(
     })?;
     rows.collect::<Result<Vec<_>, _>>()
         .map_err(StorageError::from)
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::expect_used, clippy::unwrap_used)]
+
+    use rusqlite::Connection;
+
+    use super::{load_scan_meta, saturating_count};
+    use crate::domain::WatchId;
+
+    #[test]
+    fn oversized_counts_saturate_instead_of_failing_readback() {
+        assert_eq!(saturating_count(7), 7);
+        assert_eq!(saturating_count(i64::MAX), u32::MAX);
+        assert_eq!(saturating_count(-1), u32::MAX);
+
+        let connection = Connection::open_in_memory().expect("in-memory database");
+        connection
+            .execute_batch(
+                "CREATE TABLE scans (
+                    scan_id INTEGER PRIMARY KEY, watch_id TEXT NOT NULL, status TEXT NOT NULL,
+                    started_at TEXT NOT NULL, finished_at TEXT NOT NULL,
+                    logical_size INTEGER NOT NULL, allocated_size INTEGER NOT NULL,
+                    total_files INTEGER NOT NULL, total_dirs INTEGER NOT NULL,
+                    subtree_errors INTEGER NOT NULL, vanished INTEGER NOT NULL,
+                    hardlink_skipped INTEGER NOT NULL, hardlink_skipped_bytes INTEGER NOT NULL,
+                    errors_total INTEGER NOT NULL, config_digest TEXT NOT NULL,
+                    partial_refresh_count INTEGER NOT NULL DEFAULT 0, last_partial_at TEXT
+                 );",
+            )
+            .expect("create scans table");
+        let when = crate::domain::Timestamp::UNIX_EPOCH.to_string();
+        connection
+            .execute(
+                "INSERT INTO scans (scan_id, watch_id, status, started_at, finished_at,
+                    logical_size, allocated_size, total_files, total_dirs, subtree_errors,
+                    vanished, hardlink_skipped, hardlink_skipped_bytes, errors_total, config_digest)
+                 VALUES (1, ?1, 'complete', ?2, ?2, 0, 0, ?3, ?3, ?3, 0, 0, 0, 0, '')",
+                rusqlite::params![WatchId::new().to_string(), when, i64::MAX,],
+            )
+            .expect("insert oversized counts");
+
+        let meta = load_scan_meta(&connection, 1).expect("oversized counts must not fail readback");
+        assert_eq!(meta.totals.total_files, u32::MAX);
+        assert_eq!(meta.totals.total_dirs, u32::MAX);
+        assert_eq!(meta.totals.subtree_errors, u32::MAX);
+    }
 }

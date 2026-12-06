@@ -1,9 +1,11 @@
 //! Scan-phase live-heap probe (ADR-0025). Opt-in via `--features heap-bench`; not part of the production binary.
 //!
-//! Usage: heap-bench <shape> <size> [top-files]
-//!   shape       `deep` for a binary tree (size = depth, dirs = 2^(size+1)-1), or
-//!               `flat` for one wide level (size = leaf directories, dirs = size+1)
+//! Usage: heap-bench <shape> <size> [top-files] [files-per-dir]
+//!   shape       `deep` for a binary tree (size = depth, dirs = 2^(size+1)-1),
+//!               `flat` for one wide level (size = leaf directories, dirs = size+1), or
+//!               `files` for flat directories each holding `files-per-dir` files
 //!   top-files   retained Top-N candidates per directory, default 10
+//!   files-per-dir  files in each directory of the `files` shape, default 20
 //!
 //! The tree is generated in memory by `dirscope-core::test_util` with `MemFs`, so no on-disk
 //! fixture is required. The scan is serial so the allocator's high-water mark is unambiguous.
@@ -91,21 +93,36 @@ fn build_flat_tree(dirs: usize) -> dirscope_core::test_util::MemFs {
     builder.build()
 }
 
+/// Flat directories each holding `per_dir` files: exercises the Top-N candidate path.
+fn build_file_tree(dirs: usize, per_dir: usize) -> dirscope_core::test_util::MemFs {
+    let mut builder = dirscope_core::test_util::MemFs::builder().dir("/w");
+    for index in 0..dirs {
+        let dir = format!("/w/d{index}");
+        builder = builder.dir(&dir);
+        for file in 0..per_dir {
+            builder = builder.file(&format!("{dir}/f{file}"), 4096);
+        }
+    }
+    builder.build()
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.len() < 2 {
-        eprintln!("usage: heap-bench <deep|flat> <size> [top-files]");
+        eprintln!("usage: heap-bench <deep|flat|files> <size> [top-files] [files-per-dir]");
         std::process::exit(2);
     }
     let shape = args[0].as_str();
     let size: usize = args[1].parse().expect("size must be a number");
     let top_files: usize = args.get(2).and_then(|v| v.parse().ok()).unwrap_or(10);
+    let files_per_dir: usize = args.get(3).and_then(|v| v.parse().ok()).unwrap_or(20);
     // Construction allocates the MemFs tree; exclude it from the scan measurement.
     let fs = match shape {
         "deep" => build_deep_tree(size as u32),
         "flat" => build_flat_tree(size),
+        "files" => build_file_tree(size, files_per_dir),
         _ => {
-            eprintln!("unknown shape: {shape}; use deep or flat");
+            eprintln!("unknown shape: {shape}; use deep, flat or files");
             std::process::exit(2);
         }
     };
@@ -117,7 +134,9 @@ fn main() {
     let live_after = LIVE.load(Ordering::Relaxed) - BASELINE.load(Ordering::Relaxed);
     let node_size = dirscope_core::test_util::dir_node_size();
 
-    println!("shape={shape} size={size} dirs={dirs} top_files={top_files} jobs=1");
+    println!(
+        "shape={shape} size={size} dirs={dirs} top_files={top_files} files_per_dir={files_per_dir} jobs=1"
+    );
     println!("dir_node_size_bytes={node_size}");
     println!("peak_live_heap_delta_bytes={peak}");
     println!("live_heap_after_scan_bytes={live_after}");

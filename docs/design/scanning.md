@@ -330,7 +330,7 @@ impl CancelToken { pub fn cancel(&self); pub fn is_set(&self) -> bool; }
 - 设计估算是每目录约 280 字节；实测 430 至 480 与 525 至 740 是不同口径（扣基线推算 vs 整进程 `maxrss`），差额来源已查明，见 OQ-22。
 - 给节点数组预留容量没有收益，峰值反而升高。
 - 2026-12-06 起节点数组直接构造为 `Vec<DirRecord>`，遍历专用字段（`actual_path`、祖先栈、Top-N 候选）放在 `ScanScratch` 旁表并在 `walk` 返回后丢弃，不再有旧版 `DirNode→DirRecord` 转换期的两份数组并存。`DirRecord` 192 字节，统计计数用 `u32`，字节大小保持 `u64`。
-- 百万目录的树保留为已知限制（roadmap.md 的 AR-01），但重构后实测峰值 403 字节/目录、约 422 MB，低于 NFR-M-02 的 600 字节/目录阈值。验收口径与实测见 [ADR-0025](../decision/0025-scan-memory-budget.md)；`maxrss` 读数仍会高于存活堆，二者不是同一把尺。
+- 百万目录的树保留为已知限制（roadmap.md 的 AR-01），重构后纯目录树实测峰值 403 字节/目录、约 422 MB，低于 ADR-0025 的 A=450。带文件树是另一个量级：10 万目录 × 20 文件、`top_files=10` 实测 1925 字节/目录，其中约 1450 来自 Top-N 候选，对应阈值 B=2100。两者分别验收，见 [ADR-0025](../decision/0025-scan-memory-budget.md)；`maxrss` 读数仍会高于存活堆，二者不是同一把尺。
 
 ## 12. 线程数
 
