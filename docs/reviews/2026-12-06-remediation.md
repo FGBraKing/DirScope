@@ -87,8 +87,66 @@
 - **取舍**：空的 `[workspace.lints]` 表尝试填实后，CLI 的 signal `unsafe` 与测试 `expect` 全部被 workspace 规则拒绝，说明实际约束来自各 crate 顶层属性；已回退空表，不把 CLI 降级为"不加 lint"。
 - **最终门禁**：`cargo fmt --all --check` 退出 0；`cargo clippy --workspace --all-targets -- -D warnings` 退出 0；`cargo test --workspace` 为 5 + 28 + 198 + 20 + 41 passed + 1 ignored + 1 doctest = 293 passed、1 ignored、0 failed；`cargo build --release --workspace` 退出 0；`node scripts/check-docs.mjs` → `文档校验通过（66 个文档，188 个已定义的编号）`。
 
+### P10a 提交失败记录（CR-13）
+
+- **变更**：`Inner` 新增 `record_failure`/`fail_commit`，`fail_scan` 改为真正的 best-effort——`record_attempt` 失败不再覆盖原始扫描错误；`commit_full_scan`/`apply_subtree_refresh` 的 `StorageError` 在返回前 best-effort 记一次 `Failed` attempt。
+- **失败测试先行**：`service_commit_failure_records_attempt_and_keeps_storage_error` 修复前 `last_attempt_status` 为 `None`；`service_failed_scan_keeps_scan_error_when_attempt_recording_fails` 修复前返回 `ServiceError::Storage` 而非原始 `ServiceError::Scan`。两处用独立连接建 SQLite TRIGGER 注入提交/attempt 失败。恢复修复后全部通过。
+- **修复前**：提交失败不记录 attempt，界面仍显示上次成功状态且无失败标记；attempt 记录失败会掩盖真正的扫描原因。
+- **修复后**：提交失败可见且原始错误分类保留。
+- **提交**：`cd579fb`。
+- **门禁**：`cargo fmt --all --check` 退出 0；`cargo clippy --workspace --all-targets -- -D warnings` 退出 0；`cargo test --workspace` 为 5 + 28 + 200 + 20 + 42 + 1 doctest = 296 passed、0 failed；`node scripts/check-docs.mjs` 通过。
+
+### P10b 跨视图一致性读（CR-16）
+
+- **变更**：`storage` 拆出 `ReadStore` 读 trait，`Store` 继承它并新增 `read_tx()`；`SqliteStore::read_tx()` 持有读连接并手动 `BEGIN DEFERRED`，退出时 `ROLLBACK`，不引入与 `MutexGuard` 自引用的 `rusqlite::Transaction`。`overview`/`watch_details`/`explorer`/`top_files`/`errors`/`report` 的所有读改在单个 `read_tx` 内完成，`derive_status_in` 接受读句柄。
+- **失败测试先行**：`overview_cells_come_from_one_snapshot_when_a_commit_interleaves` 用 `TornReadStore` 在首次 `snapshots` 后提交新快照；修复前 `status.data_from` 来自 scan 2（777）而 `totals` 来自 scan 1（100），断言失败。修复后视图所有单元格来自同一快照。
+- **修复前**：一个视图跨多次 Store 调用，并发提交可让字段来自不同 scan_id。
+- **修复后**：同一视图的读绑定在 SQLite 单事务快照上；读锁只覆盖视图构建，写连接独立不受影响。
+- **取舍**：`overview` 在 `read_tx` 失败时返回空模型而非逐字段降级，避免用撕裂数据拼装视图。
+- **提交**：`41dfc53`。
+- **门禁**：同 P10a 四项，`cargo test --workspace` 为 5 + 28 + 201 + 20 + 42 + 1 doctest = 297 passed、0 failed。
+
+### P11a 输入线程异常退出（CR-22）
+
+- **变更**：`UiEvent` 新增 `InputFailed`；输入循环抽出可注入 poll/read 的 `input_loop`，出错时先发显式事件再退出；主循环改 `recv_timeout(200ms)`，超时继续检查 `app.quit`；`App` 收到 `InputFailed` 写 notice 并退出。
+- **失败测试先行**：`input_thread_reports_poll_failure_before_exiting`/`input_thread_reports_read_failure_before_exiting` 注入失败函数，断言收到 `InputFailed`（旧实现静默 break、无事件）；`input_failure_exits_the_event_loop_while_sender_is_held` 保持 sender 存活验证循环及时退出。
+- **修复前**：输入线程 `poll/read` 出错静默 break，service 仍持有 sender、Tick 停止，主循环无超时 `recv()` 永久挂起。
+- **修复后**：错误通过显式事件终止主循环，终端已被 `TerminalGuard` 恢复。
+- **提交**：`148762d`。
+- **门禁**：同前四项，`cargo test --workspace` 为 5 + 28 + 201 + 23 + 42 + 1 doctest = 300 passed、0 failed。
+
+### P11b notice 类型化与过期（CR-11）
+
+- **变更**：`notice` 从 `Option<String>` 改为 `Option<Notice>`（`kind`/`text`/`expires_at`），`Notice` 实现 `Deref<str>` 保持现有读取兼容；`set_notice`（8 秒 TTL）与 `set_sticky_notice` 分开；Tick 驱动过期；扫描进度清除瞬态 notice 但保留粘性错误；`enqueue_scan`/`watch_details` 的 `Result` 不再静默丢弃，写入 notice。
+- **失败测试先行**：`transient_notice_expires_on_a_tick` 修复前无过期逻辑；`progress_clears_transient_notice_but_keeps_sticky_error` 修复前进度不清旧 notice。
+- **修复前**：旧错误永久遮住进度，取消反馈不过期，多处用户动作错误不可见。
+- **修复后**：瞬态消息自动过期、进度优先、错误可见。
+- **提交**：`a943de7`。
+- **门禁**：同前四项，`cargo test --workspace` 为 5 + 28 + 201 + 26 + 42 + 1 doctest = 303 passed、0 failed。
+
+### P11c 运行时 Fatal 与恢复入口（CR-21）
+
+- **变更**：`IntegrityFailure` 保留 message 与可恢复性；`Overlay::Fatal` 改为 `{ message, recoverable }`，复用启动屏的 `strings::fatal_body`（建议 + 恢复提示）；`Overlay::Fatal` 的 `r` 键复用 `fatal_action_for_key`，置 `recover_requested`；`run()` 返回 `RunOutcome`，CLI 捕获 `Recover` 后复用现有 `recover = true; continue` 循环重建 service。
+- **失败测试先行**：`integrity_failure_shows_recovery_notice` 修复前只写 notice、不构造 `Overlay::Fatal`；`fatal_overlay_recovery_key_requests_recovery` 修复前 `r` 不触发恢复；`event_loop_returns_recover_after_fatal_reset_key` 验证端到端返回 `Recover`。
+- **修复前**：运行中损坏只显示一行 notice，无恢复入口，设计规定的 `Overlay::Fatal` 无生产构造点。
+- **修复后**：运行中损坏展示与启动失败一致的建议屏，`r` 触发缓存重置并重进 TUI。
+- **提交**：`1f1afbf`；`fatal_overlay.snap` 更新为含建议与提示。
+- **门禁**：同前四项，`cargo test --workspace` 为 5 + 28 + 201 + 29 + 42 + 1 doctest = 306 passed、0 failed。
+
+### P11d 排序文案、角色样式与详情分层（CR-31、CR-33）
+
+- **变更**：`SortKey::label()` 返回人读文案，排序菜单不再显示 `SizeDesc` 等 Debug 文本；排序菜单按行应用 `Selected`/`Estimated` 角色，列表行按估算/警告状态应用 `Estimated`/`Warning` 角色，帮助补 `PgUp/PgDn`；详情按终端宽度分档，宽屏显示 canonical path、扫描起止与耗时、配置摘要、覆盖配置，窄屏只保留核心字段。
+- **失败测试先行**：`sort_menu_applies_warning_and_selected_styles`/`warning_rows_use_the_warning_role` 用彩色主题断言新样式确实产生对应颜色；`details_overlay_reveals_metadata_on_wider_terminals` 断言窄屏隐藏、宽屏显示元数据。
+- **修复前**：排序菜单是 Debug 文本；`Warning`/`Estimated` 角色定义未使用；详情缺字段、窄屏只有「过小」一档。
+- **修复后**：三项全部落地；`details_overlay`/`sort_menu_overlay`/`sort_menu_applied` 三个 golden 更新，diff 已人工核对。
+- **提交**：`c3a196c`。
+- **门禁**：`cargo fmt --all --check` 退出 0；`cargo clippy --workspace --all-targets -- -D warnings` 退出 0；`cargo test --workspace` 为 5 + 28 + 201 + 29 + 45 passed + 1 ignored + 1 doctest = 309 passed、1 ignored、0 failed；`node scripts/check-docs.mjs` 通过。
+
 ## 3. 收尾结论
 
 - P0 至 P5、P7 全部完成；P6 完成 CR-08/CR-15，P8 完成终端恢复、动作错误可见与分页上限。
-- 未完成项以 TD-06（CR-13、CR-16）与 TD-07（CR-11、CR-21、CR-22、CR-31、CR-33）登记在 [debt.md](../debt.md)，没有用部分改动冒充关闭。
+- P9 完成测试 hygiene 与文档同步。
+- P10a/P10b 完成 CR-13/CR-16；P11a/P11b/P11c/P11d 完成 CR-22/CR-11/CR-21/CR-31/CR-33。CR-01 至 CR-33 全部关闭，没有用部分改动冒充完成。
+- 最终门禁：`cargo fmt --all --check` 退出 0；`cargo clippy --workspace --all-targets -- -D warnings` 退出 0；`cargo test --workspace` 为 5 + 28 + 201 + 29 + 45 passed + 1 ignored + 1 doctest = 309 passed、1 ignored、0 failed；`cargo build --release --workspace` 退出 0；`node scripts/check-docs.mjs` 通过（65 个文档，188 个已定义的编号）。
+- TD-06 与 TD-07 已从 [debt.md](../debt.md) 清单移除，明细保留结论与上述证据。
 - 所有改动停留在 `dev`，按约定未推送。

@@ -30,8 +30,6 @@
 |---|---|---|---|
 | TD-04 | 手测未覆盖的契约：退出码（H-1、H-2）、TCC 未授权（H-5）、实体外置盘断开（H-6） | 待验证 | [验收记录](./reviews/2026-12-05-acceptance.md) §12.3；自动化覆盖部分逻辑，但不声称覆盖真实场景 |
 | TD-05 | 真实使用尚未进行，下一阶段目标由使用反馈决定 | 待验证 | 业主日常使用 1 至 2 周；期满后形成新计划或明确不加功能 |
-| TD-06 | 提交失败后 best-effort `record_attempt`（CR-13）与跨视图一致性读（CR-16） | 待排期 | [整改记录](./reviews/2026-12-06-remediation.md) P6；需要改查询/视图契约 |
-| TD-07 | TUI notice 类型化与过期、运行时损坏态 Fatal 覆盖、输入线程异常退出超时、排序键文案与样式、详情字段与窄屏分档（CR-11/21/22/31/33） | 待排期 | [整改记录](./reviews/2026-12-06-remediation.md) P8 |
 
 ## 2. 明细
 
@@ -59,13 +57,17 @@
 
 扫描中 `q`/`y` 与 Ctrl-C/`y` 均确认可退出且终端恢复正常；CLI 中断与 TUI 退出现在会直接打印退出码，SIGINT 退出码 130（含文本提示与 JSON 失败信封）和伪终端退出码 0 均已冒烟确认。TCC 未授权场景未遇到：实测中几乎所有目录均可添加扫描。实体外置盘未测试；磁盘镜像用例覆盖同类逻辑，但不等于覆盖真实 TCC 或真实外置盘。
 
-### TD-06 提交失败记录与一致性读
+### TD-06 提交失败记录与一致性读（已关闭）
 
-2026-12-06 代码评审 CR-13 与 CR-16：`commit_full_scan` / `apply_subtree_refresh` 的 `StorageError` 仍直接返回，没有 best-effort `record_attempt`；一个视图跨多次 Store 调用构造，并发提交可让字段来自不同 scan_id。P6 只处理了同批的 `by_kind` 持久化与子树路径校验，这两项需要改查询/视图契约，留待单独批次。证据见[整改记录](./reviews/2026-12-06-remediation.md) P6。
+2026-12-06 代码评审 CR-13 与 CR-16：提交阶段 `StorageError` 直接返回、不记 attempt；一个视图跨多次 Store 调用构造，并发提交可让字段来自不同 scan_id。
 
-### TD-07 TUI 剩余健壮性与信息密度
+P10a（commit `cd579fb`）给提交失败补 best-effort `record_attempt`，并让 `fail_scan` 在 attempt 记录失败时保留原始扫描错误；P10b（commit `41dfc53`）拆出 `ReadStore` 并新增 `read_tx()`，所有视图构建在单个 SQLite 事务快照内完成。`TornReadStore` 注入测试证明修复前会撕裂读、修复后单元格同快照。两项均从清单移除，证据见[整改记录](./reviews/2026-12-06-remediation.md) P10a/P10b。
 
-2026-12-06 代码评审 CR-11/21/22/31/33：notice 仍是无类型 `Option<String>` 且旧错误会遮挡进度；运行时损坏态没有生产构造点；输入线程异常退出时主循环仍可能等待；排序菜单显示 Debug 文本，`Warning`/`Estimated` 角色未充分使用；详情弹层与窄屏列集信息不足。P8 只处理了终端 RAII、用户动作错误可见与分页溢出。证据见[整改记录](./reviews/2026-12-06-remediation.md) P8。
+### TD-07 TUI 剩余健壮性与信息密度（已关闭）
+
+2026-12-06 代码评审 CR-11/21/22/31/33：notice 无类型且旧错误遮挡进度、运行时损坏无生产 Fatal 屏、输入线程异常退出可能挂起、排序菜单显示 Debug 文本且角色样式未用、详情与窄屏信息不足。
+
+P11a（commit `148762d`）让输入线程出错发显式事件并给主循环加超时；P11b（commit `a943de7`）把 notice 类型化并加过期与优先级；P11c（commit `1f1afbf`）补运行时 `Overlay::Fatal` 与 `r` 恢复入口，CLI 复用恢复循环；P11d（commit `c3a196c`）补人读排序文案、角色样式、详情字段与窄屏分档。每项均有修复前失败的测试，证据见[整改记录](./reviews/2026-12-06-remediation.md) P11a–P11d。
 
 ### TD-05 真实使用
 
