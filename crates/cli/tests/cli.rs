@@ -580,6 +580,8 @@ fn verbose_writes_debug_level_to_the_log_file() {
 #[test]
 #[cfg(unix)]
 fn scan_many_hardlinks_counts_once_and_matches_du() {
+    use std::os::unix::fs::MetadataExt;
+
     let (_dir, config, data) = setup();
     let target = tempfile::tempdir().expect("target dir");
     let original = target.path().join("data.bin");
@@ -622,9 +624,16 @@ fn scan_many_hardlinks_counts_once_and_matches_du() {
     let allocated = json["data"]["watches"][0]["allocated_size"]
         .as_u64()
         .expect("allocated size");
+    // ADR-0013: a directory's own blocks are charged to its parent. `du` includes the
+    // watched root itself, but DirScope cannot charge it to an unscanned parent.
+    let root_blocks = std::fs::metadata(target.path())
+        .expect("stat target")
+        .blocks()
+        * 512;
     assert_eq!(
-        allocated, du_bytes,
-        "hard links must be counted once and agree with du"
+        allocated,
+        du_bytes.saturating_sub(root_blocks),
+        "hard links must be counted once and agree with du modulo the watch root inode"
     );
     assert!(
         allocated < 2 * 64 * 1024,

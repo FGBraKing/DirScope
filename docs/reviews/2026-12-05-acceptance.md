@@ -167,7 +167,7 @@ Linux 上首次运行 7-1 至 7-6 之后测试的结果：**待验证**。workfl
 
 | 用例 | 结果 | 证据 |
 |---|---|---|
-| 含大量硬链接的目录 | 通过 | `scan_many_hardlinks_counts_once_and_matches_du`：1 个 64 KiB 文件加 64 个硬链接，扫描后的分配大小只计一次，与 `/usr/bin/du -sk` 的换算值逐字节一致 |
+| 含大量硬链接的目录 | 通过 | `scan_many_hardlinks_counts_once_and_matches_du`：1 个 64 KiB 文件加 64 个硬链接，扫描后的分配大小只计一次，与 `/usr/bin/du -sk` 的换算值一致：macOS 上逐字节相同；Linux 上按 ADR-0013 扣除监控根目录自身的 4096 字节（该块计入未扫描的父目录） |
 | 目录失联后的合计 | 通过 | `detached_volume_watch_is_missing_excluded_and_recovers`：用 `hdiutil` 建 10 MiB 镜像、挂载、扫描、断开并移除挂载点；行显示 `missing`、合计排除该 watch，重新挂载后可再扫描 |
 
 实测确认了一个口径：失联的 watch 行保留上次快照的 `allocated_size`，被排除的是合计，与"显示失联、合计排除"的要求一致。
