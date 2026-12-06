@@ -36,11 +36,32 @@ impl AppService {
         paths: AppPaths,
         overrides: &RunOverrides,
     ) -> Result<(Self, Vec<ConfigWarning>), ServiceError> {
+        Self::open_inner(paths, overrides, true)
+    }
+
+    /// Open the service without the whole-file integrity check; the caller must run it later
+    /// through [`AppService::verify_storage`]. Used by the UI so the first frame is not delayed.
+    pub fn open_deferred_check(
+        paths: AppPaths,
+        overrides: &RunOverrides,
+    ) -> Result<(Self, Vec<ConfigWarning>), ServiceError> {
+        Self::open_inner(paths, overrides, false)
+    }
+
+    fn open_inner(
+        paths: AppPaths,
+        overrides: &RunOverrides,
+        check: bool,
+    ) -> Result<(Self, Vec<ConfigWarning>), ServiceError> {
         let (config, warnings) = load_config_file(&paths.config_file)?;
         let watches = load_watchlist(&paths.watchlist_file)?;
         ensure_data_dir(&paths.data_dir)?;
         let database = paths.data_dir.join("dirscope.db");
-        let store = Arc::new(SqliteStore::open(&database)?);
+        let store = Arc::new(if check {
+            SqliteStore::open(&database)?
+        } else {
+            SqliteStore::open_deferred_check(&database)?
+        });
         // Reconcile scan data at startup when the watchlist loads successfully.
         let ids: Vec<WatchId> = watches.iter().map(|w| w.id.clone()).collect();
         let _ = store.delete_scans_not_in(&ids)?;
@@ -66,6 +87,14 @@ impl AppService {
         });
         let coordinator = ScanCoordinator::new(inner.clone());
         Ok((Self { inner, coordinator }, warnings))
+    }
+
+    /// Run the whole-file integrity check after a deferred open.
+    pub fn verify_storage(&self) -> Result<(), ServiceError> {
+        self.inner
+            .store
+            .integrity_check()
+            .map_err(ServiceError::Storage)
     }
 
     /// Construct a service for tests with substitute dependencies.

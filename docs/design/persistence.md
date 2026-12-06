@@ -268,7 +268,7 @@ COMMIT
 
 | 情况 | 怎么发现 | 怎么处理 |
 |---|---|---|
-| 文件不是数据库，或者页损坏 | 打开失败，或启动时的 `quick_check` 失败 | `StorageError::Corrupt`。界面的阻断错误界面提供恢复入口：调用导出的独立函数 `recover_corrupt_database(data_dir)`，把文件改名为 `dirscope.db.corrupt-<时间戳>` 后新建，不直接删除。它不经过应用服务，因为此时服务还打不开 |
+| 文件不是数据库，或者页损坏 | 打开失败，或 `quick_check` 失败（CLI 在启动时、TUI 在首帧后的后台） | `StorageError::Corrupt`。界面的阻断错误界面提供恢复入口：调用导出的独立函数 `recover_corrupt_database(data_dir)`，把文件改名为 `dirscope.db.corrupt-<时间戳>` 后新建，不直接删除。它不经过应用服务，因为此时服务还打不开 |
 | 上次异常退出留下未完成的扫描 | 不需要发现 | 未提交的扫描在事务回滚后不存在，没有残留 |
 | 清单里的目录在数据库里留下孤儿数据 | 启动对账 | 删除孤儿扫描。清单文件本身损坏时跳过对账，避免误删 |
 | 数据库被另一个进程锁住 | `SQLITE_BUSY` 超过 `busy_timeout` | `StorageError::Busy`，提示稍后重试 |

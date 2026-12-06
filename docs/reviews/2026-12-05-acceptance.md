@@ -203,6 +203,8 @@ H-3 记录的启动白屏已定位到 `crates/tui/src/lib.rs` 的事件循环：
 
 自动化只证明首帧会被渲染，**不能替代真实终端的手测**：H-3 的观察结果保持未通过，需要业主启动 `dirscope`、不按任何键确认总览立即出现，再回填 §12.3 的结论后才关闭 NFR-P-01。
 
+同日的首帧延迟优化也记在这里：`PRAGMA quick_check` 对 412 MiB 缓存实测 503 ms，按 [ADR-0023](../decision/0023-deferred-integrity-check.md) 改为 TUI 首帧后在后台执行，CLI 仍同步检查。PTY 实测有缓存时首帧约 5 ms；这一读数不是真实终端的手测结果。
+
 [top-n-gates]: ./data/2026-12-06-top-n-gates.txt
 [history-trend-gates]: ./data/2026-12-06-history-trend-gates.txt
 [symlink-following-gates]: ./data/2026-12-06-symlink-following-gates.txt

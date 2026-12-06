@@ -134,7 +134,7 @@ dirscope/
 
 1. cli 解析参数，确定配置目录与数据目录（design/config.md）。
 2. config 加载 `config.toml` 与 `watchlist.toml`，校验并补默认值。
-3. storage 打开数据库并执行迁移，跑一次快速完整性检查。未提交的扫描从不落库，所以启动时没有东西需要清理。
+3. storage 打开数据库并执行迁移，跑一次快速完整性检查；CLI 同步跑完，TUI 延后到首帧后在后台跑（[ADR-0023](./decision/0023-deferred-integrity-check.md)）。未提交的扫描从不落库，所以启动时没有东西需要清理。
 4. service 做一次对账：删除清单里已经不存在的监控目录所对应的扫描数据。
 5. cli 装配 `AppService`。没有子命令就交给 tui 启动界面；有子命令就同步执行。
 

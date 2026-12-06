@@ -90,6 +90,9 @@ pub trait Store: Send + Sync {
     /// Clear all business tables.
     fn reset(&self) -> Result<(), StorageError>;
 
+    /// Run the whole-file integrity check on demand, independent of opening the store.
+    fn integrity_check(&self) -> Result<(), StorageError>;
+
     /// Read the current and previous snapshots.
     fn snapshots(
         &self,

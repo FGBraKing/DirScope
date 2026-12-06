@@ -122,8 +122,16 @@ fn open_service(
     paths: &dirscope_core::service::AppPaths,
     overrides: &dirscope_core::service::RunOverrides,
     recover: bool,
+    deferred_check: bool,
 ) -> Result<(dirscope_core::service::AppService, Vec<String>), OpenFailure> {
-    match dirscope_core::service::AppService::open(paths.clone(), overrides) {
+    let open_now = || {
+        if deferred_check {
+            dirscope_core::service::AppService::open_deferred_check(paths.clone(), overrides)
+        } else {
+            dirscope_core::service::AppService::open(paths.clone(), overrides)
+        }
+    };
+    match open_now() {
         Ok(result) => Ok((result.0, result.1.into_iter().map(|w| w.message).collect())),
         Err(error) if recover && dirscope_core::service::is_corrupt_storage_error(&error) => {
             match dirscope_core::service::recover_corrupt_database(
@@ -132,7 +140,7 @@ fn open_service(
             ) {
                 Ok(renamed) => {
                     let note = format!("saved corrupt database as {}", renamed.display());
-                    match dirscope_core::service::AppService::open(paths.clone(), overrides) {
+                    match open_now() {
                         Ok(result) => {
                             Ok((result.0, result.1.into_iter().map(|w| w.message).collect()))
                         }
@@ -180,7 +188,7 @@ fn run(cli: Cli) -> i32 {
         return start_tui(&cli, paths);
     };
 
-    let (service, warnings) = match open_service(&paths, &overrides, cli.recover_cache) {
+    let (service, warnings) = match open_service(&paths, &overrides, cli.recover_cache, false) {
         Ok(result) => result,
         Err(failure) => {
             eprintln!("{}", failure.message);
@@ -226,7 +234,7 @@ fn start_tui(cli: &Cli, paths: dirscope_core::service::AppPaths) -> i32 {
     dirscope_tui::install_panic_hook();
     let mut recover = cli.recover_cache;
     loop {
-        let (service, warnings) = match open_service(&paths, &overrides, recover) {
+        let (service, warnings) = match open_service(&paths, &overrides, recover, true) {
             Ok(result) => result,
             Err(failure) => {
                 match dirscope_tui::run_fatal_screen(&failure.message, failure.recoverable) {

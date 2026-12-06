@@ -595,6 +595,18 @@ fn storage_schema_too_new_is_rejected() {
 }
 
 #[test]
+fn storage_deferred_open_can_verify_later() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("dirscope.db");
+    drop(store(&dir));
+
+    let deferred = SqliteStore::open_deferred_check(&path).expect("deferred open");
+    deferred
+        .integrity_check()
+        .expect("healthy database passes the deferred check");
+}
+
+#[test]
 fn storage_corrupt_database_is_detected() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("dirscope.db");
