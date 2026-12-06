@@ -28,6 +28,8 @@
 | [ADR-0020](./0020-top-n-files.md) | Top-N 大文件 | 已确认（2026-12-06） | 每目录有界 Top-N，schema v2 单独存表，Top-N 去重独立于计量合计 |
 | [ADR-0021](./0021-history-snapshots-and-trend.md) | 历史快照与趋势 | 已确认（2026-12-06） | `retain` 生效，默认 5、允许 2..=20；详情弹层显示文本趋势与首尾差值 |
 | [ADR-0022](./0022-symlink-following.md) | 跟随符号链接与环检测 | 已确认（2026-12-06） | 默认关闭；配置开启后按 `(dev, ino)` 祖先栈检测环，仍遵守 `same_filesystem` |
+| [ADR-0023](./0023-deferred-integrity-check.md) | TUI 延后执行整库完整性检查 | 被 ADR-0024 取代（2026-12-06） | CLI 同步检查的条款已取代；TUI 先出首帧、后台检查仍有效 |
+| [ADR-0024](./0024-cli-deferred-check.md) | CLI 延后检查与显式 check 命令 | 已确认（2026-12-06） | 普通 CLI 子命令跳过整库检查；`dirscope check` 显式同步检查 |
 
 ## 状态流转
 

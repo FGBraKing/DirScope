@@ -49,6 +49,27 @@ fn no_subcommand_without_tty_exits_two() {
 }
 
 #[test]
+fn check_reports_ok_in_text_and_json() {
+    let (_dir, config, data) = setup();
+    let text = run(&["check"], &config, &data);
+    assert_eq!(
+        text.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&text.stderr)
+    );
+    assert!(stdout(&text).contains("cache ok"), "{}", stdout(&text));
+
+    let json_output = run(&["check", "--json"], &config, &data);
+    assert_eq!(json_output.status.code(), Some(0));
+    let value: serde_json::Value = serde_json::from_str(&stdout(&json_output)).expect("json");
+    assert_eq!(value["schema_version"], 1);
+    assert_eq!(value["command"], "check");
+    assert_eq!(value["ok"], true);
+    assert_eq!(value["data"]["ok"], true);
+}
+
+#[test]
 fn add_and_list_json() {
     let (_dir, config, data) = setup();
     let target = tempfile::tempdir().expect("target dir");
@@ -486,6 +507,26 @@ fn text_output_uses_display_units_and_precision() {
     let report = stdout(&run(&["report", "--depth", "2"], &config, &data));
     assert!(report.contains(&child_expected), "{report}");
     assert!(!report.contains("KiB"), "{report}");
+}
+
+#[test]
+fn check_reports_corrupt_database_and_recovers() {
+    let (_dir, config, data) = setup();
+    let db = data.join("dirscope.db");
+    std::fs::write(&db, b"not a database").expect("write corrupt db");
+
+    let failed = run(&["check"], &config, &data);
+    assert_eq!(failed.status.code(), Some(1));
+
+    let recovered = run(&["check", "--recover-cache", "--json"], &config, &data);
+    assert_eq!(
+        recovered.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&recovered.stderr)
+    );
+    let value: serde_json::Value = serde_json::from_str(&stdout(&recovered)).expect("json");
+    assert_eq!(value["data"]["ok"], true);
 }
 
 #[test]

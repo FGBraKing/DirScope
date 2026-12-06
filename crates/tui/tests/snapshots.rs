@@ -815,6 +815,10 @@ fn overview_shows_status_total_estimate_errors_and_overlap() {
     let app = app(svc, (100, 24));
     let mut term = terminal(100, 24);
     let text = render_text(&mut term, &app);
+    assert!(
+        text.lines().any(|line| line.starts_with("/w/inner")),
+        "overview must show the full watch path, not just its basename: {text}"
+    );
     assert!(text.contains(strings::OVERLAP), "{text}");
     assert!(text.contains(strings::ESTIMATED), "{text}");
     assert!(text.contains("files:"), "{text}");

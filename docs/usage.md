@@ -17,7 +17,7 @@ DirScope 离线运行，对被监控目录**只读**：不会删除、移动或�
 ```bash
 git clone https://github.com/FGBraKing/DirScope.git
 cd DirScope
-git checkout v0.2.0
+git checkout v0.2.1
 cargo build --release
 ./target/release/dirscope --help
 ```
@@ -73,6 +73,7 @@ dirscope --data-dir /tmp/dirscope-demo list
 | `dirscope list [--json] [--sort <field>] [--ascending]` | 列出监控目录与占用，复用总览数据 |
 | `dirscope scan <path>... \| --all [--jobs N]` | 扫描指定目录或全部；路径与 `--all` 必须二选一 |
 | `dirscope status` | 查看状态；不触发扫描 |
+| `dirscope check` | 显式执行整库完整性检查；发现损坏时加 `--recover-cache` 重建 |
 | `dirscope report [<path>] [--depth N] [--top N]` | 基于已缓存快照输出占用报告；不触发扫描 |
 
 `list --sort` 接受 `size`（默认，降序）、`name`（升序）、`files`（降序）；`--ascending` 反转
@@ -84,6 +85,8 @@ JSON 中对应字段为 `top_files`（每项含 `name`、`allocated_size`、`log
 时不输出这些内容。
 
 `scan --jobs N` 临时覆盖并发度；不传时用配置中的 `scan.jobs`。
+
+普通命令不会为了验证缓存而扫描整库，启动很快；需要主动确认缓存健康时运行 `dirscope check`，它按库体积耗时（本机 412 MiB 约 0.5 s），通过时输出 `cache ok` 或统一 JSON 信封。
 
 ### 3.2 全局选项
 
@@ -120,7 +123,7 @@ JSON 中对应字段为 `top_files`（每项含 `name`、`allocated_size`、`log
 不带子命令执行 `dirscope` 进入 TUI。空清单时显示"按 `a` 添加第一个目录"，没有扫描数据时显示
 "按 `r` 开始扫描"。
 
-- **总览**：一行一个监控目录，显示名称、路径、占用、相对上次扫描的增减、文件数与目录数，以及状态。
+- **总览**：一行一个监控目录，行首显示该目录的完整路径，随后是占用、相对上次扫描的增减、文件数与目录数，以及状态。
 - **浏览器**：在总览按 `Enter` 进入某个监控目录，逐层查看子目录占用、占比、文件数与目录数。
 
 读图时：`~` 表示估算值；`!` 表示警告（重叠或不完整）；`subset` 表示该目录已被另一个监控目录包含，

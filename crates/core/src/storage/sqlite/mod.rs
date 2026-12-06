@@ -27,6 +27,16 @@ pub struct SqliteStore {
 impl SqliteStore {
     /// Open a database, run migrations, and perform a quick integrity check.
     pub fn open(path: &Path) -> Result<Self, StorageError> {
+        Self::open_inner(path, true)
+    }
+
+    /// Open a database without the whole-file integrity check, so a UI can draw its first frame
+    /// before verification. The header, schema, and migrations are still validated.
+    pub fn open_deferred_check(path: &Path) -> Result<Self, StorageError> {
+        Self::open_inner(path, false)
+    }
+
+    fn open_inner(path: &Path, check: bool) -> Result<Self, StorageError> {
         // SQLite treats non-database files as empty databases, so check the file header first. Read only 16 bytes,
         // to avoid loading the whole database into memory (the main source of peak startup memory on large databases).
         let mut header = [0u8; 16];
@@ -43,7 +53,9 @@ impl SqliteStore {
             .query_row("SELECT count(*) FROM sqlite_master", [], |row| row.get(0))
             .map_err(|error| StorageError::Corrupt(error.to_string()))?;
         migrate::migrate(&mut read)?;
-        queries::quick_check(&read)?;
+        if check {
+            queries::quick_check(&read)?;
+        }
 
         let write = Connection::open(path)?;
         configure(&write)?;
@@ -88,6 +100,11 @@ pub fn recover_corrupt_database(
 }
 
 impl Store for SqliteStore {
+    fn integrity_check(&self) -> Result<(), StorageError> {
+        let read = self.read.lock().unwrap_or_else(|e| e.into_inner());
+        queries::quick_check(&read)
+    }
+
     fn commit_full_scan(
         &self,
         watch_id: &WatchId,

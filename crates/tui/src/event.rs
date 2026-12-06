@@ -19,6 +19,8 @@ pub enum UiEvent {
     Tick,
     /// Scan event.
     Scan(ScanEvent),
+    /// Result of the integrity check deferred until after the first frame.
+    Integrity(Result<(), String>),
 }
 
 /// Spawns the input thread, sending key presses, pastes, and resizes to the channel; emits a Tick every second while idle.

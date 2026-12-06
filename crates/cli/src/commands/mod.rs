@@ -1,4 +1,4 @@
-//! Implementations of the six non-interactive subcommands.
+//! Implementations of the seven non-interactive subcommands.
 
 use std::io::{BufWriter, IsTerminal, Write as _};
 use std::path::{Path, PathBuf};
@@ -33,6 +33,7 @@ pub fn dispatch(command: &Command, ctx: &Context) -> i32 {
         Command::List { sort, ascending } => list("list", sort.as_deref(), *ascending, ctx),
         Command::Scan { paths, all, .. } => scan(paths, *all, ctx),
         Command::Status => list("status", None, false, ctx),
+        Command::Check => check(ctx),
         Command::Report { path, depth, top } => report(path.as_deref(), *depth, *top, ctx),
     }
 }
@@ -714,6 +715,23 @@ fn report(path: Option<&std::path::Path>, depth: u32, top: Option<usize>, ctx: &
             }
         }
         let _ = out.flush();
+    }
+    exit::OK
+}
+
+#[derive(Serialize)]
+struct CheckData {
+    ok: bool,
+}
+
+/// `check` opens the service with the synchronous integrity check (see `main.rs`),
+/// so reaching this function means the whole database file passed verification.
+fn check(ctx: &Context) -> i32 {
+    let data = CheckData { ok: true };
+    if ctx.json {
+        output::json::print(&output::json::success("check", &data, Vec::new()));
+    } else {
+        safe_println!("{}", output::messages::CACHE_OK);
     }
     exit::OK
 }

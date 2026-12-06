@@ -270,6 +270,16 @@ impl App {
                     self.dirty = true;
                 }
             }
+            UiEvent::Integrity(Ok(())) => {}
+            UiEvent::Integrity(Err(reason)) => {
+                self.notice = Some(format!(
+                    "{}: {} ({})",
+                    strings::INTEGRITY_FAILED,
+                    reason,
+                    strings::RECOVER_HINT
+                ));
+                self.dirty = true;
+            }
             UiEvent::Scan(ScanEvent::Progress { watch_id, progress }) => {
                 self.scan_progress.insert(watch_id, progress);
                 self.refresh_overview();

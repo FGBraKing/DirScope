@@ -12,6 +12,7 @@
 | [spec.md](./spec.md) | 对外行为与数值口径：可验证的规格 | Phase 2 与规格定义 |
 | [roadmap.md](./roadmap.md) | 按什么顺序做、怎样算完成、有什么风险 | 全程 |
 | [oq.md](./oq.md) | 还有哪些没有定论的问题 | 全程 |
+| [debt.md](./debt.md) | 还有哪些已经明确、但尚未完成的工作 | 全程 |
 | [architecture.md](./architecture.md) | 系统由哪些部分组成、边界在哪里、数据怎么流动 | Phase 3 |
 | [decision/](./decision/README.md) | 做过哪些决定，为什么 | 全程 |
 | [design/](./design/README.md) | 每个部分具体怎么实现 | Phase 3 |
@@ -26,7 +27,7 @@
 - 评审设计：architecture.md → decision/ 里待评审的记录 → design/。
 - 开始实现：development/ → roadmap.md 的 4-1 → 这一步对应的 design/ 文档。
 - 查看验证结果：reviews/ 的索引 → 最新一组评审报告、基准报告、处理记录、验收记录。
-- 接手当前工作：roadmap.md 第 2 章的未完成项 → 它引用的决策与设计；已完成的临时计划归档见验收记录第 11 章。
+- 接手当前工作：debt.md 的债务清单 → roadmap.md 第 2 章的未完成项 → 它引用的决策与设计；已完成的临时计划归档见验收记录第 11 章。
 
 ## 维护规则
 

@@ -70,6 +70,10 @@ pub const INCOMPLETE: &str = "incomplete";
 
 /// Prefix for scan-failure messages.
 pub const SCAN_FAILED: &str = "scan failed";
+/// Notice when the deferred database integrity check finds corruption.
+pub const INTEGRITY_FAILED: &str = "cache check failed";
+/// Recovery advice shown with the integrity failure notice.
+pub const RECOVER_HINT: &str = "restart with --recover-cache";
 /// Scan-cancellation message.
 pub const SCAN_CANCEL_REQUESTED: &str = "cancel requested";
 /// Message when there is no scan to cancel.
