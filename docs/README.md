@@ -17,9 +17,11 @@
 | [design/](./design/README.md) | 每个部分具体怎么实现 | Phase 3 |
 | [development/](./development/README.md) | 怎么写代码、按什么流程写、门禁是什么 | Phase 4 之前 |
 | [reviews/](./reviews/README.md) | 做过哪些评审与基准、发现了什么 | Phase 5 起 |
+| [usage.md](./usage.md) | 怎么安装、配置、用命令行和终端界面完成日常操作 | 用户使用 |
 
 ## 阅读顺序
 
+- 使用产品：usage.md；需要精确行为口径时再查 spec.md。
 - 了解产品：intent.md → requirement.md → roadmap.md。
 - 评审设计：architecture.md → decision/ 里待评审的记录 → design/。
 - 开始实现：development/ → roadmap.md 的 4-1 → 这一步对应的 design/ 文档。
