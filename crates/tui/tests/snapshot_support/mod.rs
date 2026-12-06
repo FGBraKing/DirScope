@@ -6,6 +6,27 @@ use std::path::{Path, PathBuf};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 
+/// The digest covers platform-gated scan flags, so its value differs between macOS and Ubuntu CI.
+fn normalize_config_digest(line: &str) -> String {
+    const MARKER: &str = "config: ";
+    let Some(start) = line.find(MARKER) else {
+        return line.to_owned();
+    };
+    let value_start = start + MARKER.len();
+    let digits = line[value_start..]
+        .bytes()
+        .take_while(u8::is_ascii_hexdigit)
+        .count();
+    if digits == 0 {
+        return line.to_owned();
+    }
+    let mut out = String::with_capacity(line.len());
+    out.push_str(&line[..value_start]);
+    out.push_str("<config-digest>");
+    out.push_str(&line[value_start + digits..]);
+    out
+}
+
 /// Replaces random 32-bit hexadecimal watch ids with a stable placeholder.
 fn normalize(line: &str) -> String {
     let bytes = line.as_bytes();
@@ -24,18 +45,20 @@ fn normalize(line: &str) -> String {
             index += 1;
         }
     }
-    if replacements.is_empty() {
-        return line.to_owned();
-    }
-    let mut out = String::with_capacity(line.len());
-    let mut cursor = 0;
-    for (start, end) in replacements {
-        out.push_str(&line[cursor..start]);
-        out.push_str("<watch-id>");
-        cursor = end;
-    }
-    out.push_str(&line[cursor..]);
-    out
+    let normalized = if replacements.is_empty() {
+        line.to_owned()
+    } else {
+        let mut out = String::with_capacity(line.len());
+        let mut cursor = 0;
+        for (start, end) in replacements {
+            out.push_str(&line[cursor..start]);
+            out.push_str("<watch-id>");
+            cursor = end;
+        }
+        out.push_str(&line[cursor..]);
+        out
+    };
+    normalize_config_digest(&normalized)
 }
 
 /// Renders one frame as reviewable text: first outputs characters line by line, then lists cells with non-default styles.
@@ -91,4 +114,18 @@ pub fn assert_snapshot(name: &str, term: &Terminal<TestBackend>) {
         )
     });
     assert_eq!(actual, expected, "snapshot mismatch for {name}");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::normalize_config_digest;
+
+    #[test]
+    fn config_digest_is_stable_across_platforms() {
+        let macos = "  duration: 0ns  config: f3e4dbac8398a0│";
+        let ubuntu = "  duration: 0ns  config: 7f9ab2ddfc04ec│";
+        let expected = "  duration: 0ns  config: <config-digest>│";
+        assert_eq!(normalize_config_digest(macos), expected);
+        assert_eq!(normalize_config_digest(ubuntu), expected);
+    }
 }

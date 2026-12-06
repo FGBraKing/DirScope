@@ -6,7 +6,7 @@ DirScope  watches: 1  total: 12.0 KiB  files: 2  dirs: 1  errors: 0  overlaps: 0
           │status: complete                                                              │
           │canonical: /w                                                                 │
           │current: scan 1  files: 2  dirs: 1  errors: 0  finished: 2027-01-15T08:00:00.0│
-          │started: 2027-01-15T08:00:00.000000000Z  duration: 0ns  config: f3e4dbac8398a0│
+          │started: 2027-01-15T08:00:00.000000000Z  duration: 0ns  config: <config-digest>│
           │previous: never scanned                                                       │
           │trend: -  change: new                                                         │
           │top files: watch root                                                         │
