@@ -14,4 +14,14 @@
 - **变更**：新增四篇 ADR 并更新 `docs/decision/README.md` 索引；`spec.md` 的 JSON 约定补 `ok` 语义；`design/cli.md` 第 4 章补部分失败信封；`design/scanning.md` 第 6、10 章补取消与子树路径校验约束。
 - **修复前**：四项口径未裁决，P4/P6/P7 无法开工；`ok:true` 与退出码 2/3 自相矛盾。
 - **修复后**：四项都有明确结论与落点，后续批次按裁决实现。
+- **提交**：`9279a49`。
 - **门禁**：`node scripts/check-docs.mjs` → `文档校验通过（65 个文档，188 个已定义的编号）`。本批只改文档，按项目约定不跑 `cargo` 门禁。
+
+### P1 列表滚动回归（CR-01）
+
+- **变更**：`crates/tui/src/widgets/list_view.rs` 新增 `state_for_slice(start, end)`，为已切片窗口重基光标（`offset=0`、`selected=Some(cursor-start)` 或越界为 `None`）；`crates/tui/src/render.rs` 总览与浏览器两处改用该方法；`crates/tui/tests/snapshots.rs` 新增两条渲染级回归测试。未改既有 golden 快照。
+- **失败测试先行**：先在 `crates/tui/tests/snapshots.rs` 加入 `explorer_scrolled_rows_fill_viewport_and_show_cursor_row`，修复前按 `End` 失败信息为 `expected a full viewport after End, got 1`，与评审探针一致；临时把浏览器渲染点改回全局 state 后，浏览器用例仍失败。两条测试修复后均通过。
+- **修复前**：60 行列表按 `End` 只渲染 1 行；总览临时回退后按 `End` 只渲染 2 行（其中 1 行来自状态栏）。
+- **修复后**：`End` 与滚动回退后 viewport 至少 10 行、光标行可见；测试数由 268 增至 270。
+- **门禁**：`cargo fmt --all --check` 退出 0；`cargo clippy --workspace --all-targets -- -D warnings` 退出 0；`cargo test --workspace` 为 5 + 25 + 180 + 20 + 40 = 270 passed、0 failed；`node scripts/check-docs.mjs` → `文档校验通过（66 个文档，188 个已定义的编号）`。
+- **取舍**：评审建议补 `.snap` golden；本批改为渲染级断言（直接统计可见行数与光标行文本），比文本快照更直接锁定回归，也避免批量重写快照。

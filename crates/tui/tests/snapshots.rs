@@ -644,6 +644,84 @@ fn home_and_end_jump_to_first_and_last_visible_row() {
 }
 
 #[test]
+fn explorer_scrolled_rows_fill_viewport_and_show_cursor_row() {
+    let mut app = many_children_app(60);
+    let height = app.list_height();
+    assert!(height >= 10, "test needs a meaningful viewport: {height}");
+
+    app.handle(key(KeyCode::End));
+    assert_eq!(app.explorer_list.cursor(), 59);
+    let mut term = terminal(100, 24);
+    let text = render_text(&mut term, &app);
+    let rendered = text.matches("child-").count();
+    assert!(
+        rendered >= 10,
+        "expected a full viewport after End, got {rendered}: {text}"
+    );
+    assert!(
+        text.contains("child-0059"),
+        "cursor row must be visible: {text}"
+    );
+
+    // Explorer has no PgUp binding; scroll up into an earlier window with Up.
+    for _ in 0..height {
+        app.handle(key(KeyCode::Up));
+    }
+    assert_eq!(app.explorer_list.cursor(), 59 - height);
+    let text = render_text(&mut term, &app);
+    let rendered = text.matches("child-").count();
+    assert!(
+        rendered >= 10,
+        "expected a full viewport after scrolling up, got {rendered}: {text}"
+    );
+    assert!(
+        text.contains(&format!("child-{:04}", 59 - height)),
+        "cursor row must be visible after scrolling up: {text}"
+    );
+}
+
+#[test]
+fn overview_scrolled_rows_fill_viewport_and_show_cursor_row() {
+    let config = tempfile::tempdir().expect("config dir");
+    let mut builder = MemFs::builder();
+    let paths: Vec<String> = (0..60).map(|index| format!("/w{index:02}")).collect();
+    for path in &paths {
+        builder = builder.dir(path);
+    }
+    let svc = service_with_fs(config.path(), builder.build(), "");
+    for path in &paths {
+        svc.add_watch(path).expect("add watch");
+    }
+    let mut app = app(svc, (100, 24));
+    let height = app.list_height();
+    assert!(height >= 10, "test needs a meaningful viewport: {height}");
+
+    app.handle(key(KeyCode::End));
+    assert_eq!(app.overview_list.cursor(), 59);
+    let mut term = terminal(100, 24);
+    let text = render_text(&mut term, &app);
+    let rendered = text.matches("/w").count();
+    assert!(
+        rendered >= 10,
+        "expected a full viewport after End, got {rendered}: {text}"
+    );
+    assert!(text.contains("/w59"), "cursor row must be visible: {text}");
+
+    app.handle(key(KeyCode::PageUp));
+    assert_eq!(app.overview_list.cursor(), 59 - height);
+    let text = render_text(&mut term, &app);
+    let rendered = text.matches("/w").count();
+    assert!(
+        rendered >= 10,
+        "expected a full viewport after PgUp, got {rendered}: {text}"
+    );
+    assert!(
+        text.contains(&format!("/w{:02}", 59 - height)),
+        "cursor row must be visible after PgUp: {text}"
+    );
+}
+
+#[test]
 fn progress_event_shows_entries_and_cancel_key_gives_feedback() {
     let dir = tempfile::tempdir().expect("temp dir");
     let fs = MemFs::builder().dir("/w").file("/w/f.txt", 1).build();

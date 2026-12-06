@@ -25,6 +25,17 @@ impl ListView {
         self.state
     }
 
+    /// State for rendering an already sliced `[start, end)` window.
+    ///
+    /// Ratatui interprets `ListState` indices relative to the slice it renders: passing the
+    /// global cursor/offset after virtualization clamps both into the slice and collapses the
+    /// viewport to a single row. A fresh state rebases the cursor onto the slice instead.
+    pub fn state_for_slice(&self, start: usize, end: usize) -> ListState {
+        let cursor = self.cursor();
+        let selected = (start..end).contains(&cursor).then_some(cursor - start);
+        ListState::default().with_selected(selected)
+    }
+
     /// Index of the current selection.
     pub fn cursor(&self) -> usize {
         self.state.selected().unwrap_or(0)

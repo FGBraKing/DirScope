@@ -193,7 +193,7 @@ fn render_overview(frame: &mut Frame<'_>, area: Rect, app: &App, prefs: DisplayP
         let widget = List::new(items)
             .block(Block::default().borders(Borders::NONE))
             .highlight_style(app.theme.style(Role::Selected));
-        let mut state = app.overview_list.state();
+        let mut state = app.overview_list.state_for_slice(start, end);
         frame.render_stateful_widget(widget, list_area, &mut state);
     }
 
@@ -390,7 +390,7 @@ fn render_explorer(frame: &mut Frame<'_>, area: Rect, app: &App, prefs: DisplayP
             })
             .collect();
         let widget = List::new(items).highlight_style(app.theme.style(Role::Selected));
-        let mut state = app.explorer_list.state();
+        let mut state = app.explorer_list.state_for_slice(start, end);
         frame.render_stateful_widget(widget, list_area, &mut state);
     }
     let status_text = format!("{}  {}", watch_id, path);
