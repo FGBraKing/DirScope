@@ -73,3 +73,10 @@
 - **修复前**：退出码 2/3 与 `ok:true` 矛盾；启动失败无信封；无进度回调的长命令缺少安全点；多进程日志轮转可用 rename 后失效的 fd。
 - **修复后**：部分失败信封含 `error.exit_code` 与完整明细；启动失败输出合法信封；长命令返回后检查中断；日志轮转跨进程串行且失败时不写已改名 fd。
 - **门禁**：`cargo fmt --all --check` 退出 0；`cargo clippy --workspace --all-targets -- -D warnings` 退出 0（按提示为锁文件设置 `truncate(false)`）；`cargo test --workspace` 为 5 + 28 + 198 + 20 + 40 + 1 doctest = 292 passed、0 failed；`node scripts/check-docs.mjs` → `文档校验通过（66 个文档，188 个已定义的编号）`。
+
+### P8 TUI 健壮性与信息密度（部分完成）
+
+- **变更**：新增 `TerminalGuard`，正常、错误、panic 三条路径共用 `restore_terminal()`（按 `DisableBracketedPaste → LeaveAlternateScreen → disable_raw_mode → Show cursor` 顺序）；删除动作的错误写入 notice；错误列表 `PageDown` 改用 `saturating_add`。
+- **失败测试先行**：`failed_user_action_is_visible_in_notice` 修复前 `notice` 为 `None`；`error_list_page_is_bounded` 修复前 `state.page += 1` 在 `u32::MAX` 溢出 panic。两处修复后通过。
+- **未完成的评审项**：CR-11（notice 类型化与过期）、CR-21（运行时损坏态 `Overlay::Fatal` 与恢复入口）、CR-22（输入线程异常退出时主循环超时）、CR-31（排序键文案与 Warning/Estimated 样式）、CR-33（详情字段与窄屏分档）未实现。本批没有用 snapshot 小修冒充完整关闭；这些条目继续留在债务清单。
+- **门禁**：`cargo fmt --all --check` 退出 0；`cargo clippy --workspace --all-targets -- -D warnings` 退出 0；`cargo test --workspace` 为 5 + 28 + 198 + 20 + 42 + 1 doctest = 294 passed、0 failed；`node scripts/check-docs.mjs` → `文档校验通过（66 个文档，188 个已定义的编号）`。

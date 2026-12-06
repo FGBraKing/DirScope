@@ -515,7 +515,9 @@ impl App {
             }
             Overlay::ConfirmRemove(watch) => {
                 if key.code == crossterm::event::KeyCode::Char('y') {
-                    let _ = self.service.remove_watch(&watch, false);
+                    if let Err(error) = self.service.remove_watch(&watch, false) {
+                        self.notice = Some(error.to_string());
+                    }
                     self.explorer_cache.clear();
                     self.refresh_overview();
                     self.overlay = None;
@@ -549,7 +551,7 @@ impl App {
             }
             Overlay::ErrorList(mut state) => {
                 if key.code == KeyCode::PageDown {
-                    state.page += 1;
+                    state.page = state.page.saturating_add(1);
                 } else if key.code == KeyCode::PageUp {
                     state.page = state.page.saturating_sub(1);
                 } else if key.code == KeyCode::Esc {

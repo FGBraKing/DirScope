@@ -246,6 +246,41 @@ fn sort_menu_overlay_snapshot() {
 }
 
 #[test]
+fn failed_user_action_is_visible_in_notice() {
+    let dir = tempfile::tempdir().expect("config dir");
+    let mut app = app(service(dir.path()), (100, 24));
+    app.overlay = Some(UiOverlay::ConfirmRemove(WatchId::new()));
+    app.handle(key(KeyCode::Char('y')));
+    assert!(
+        app.notice.is_some(),
+        "a failed remove must be reported instead of silently discarded"
+    );
+    let mut term = terminal(100, 24);
+    let text = render_text(&mut term, &app);
+    assert!(
+        text.contains(app.notice.as_deref().expect("notice")),
+        "notice must reach the status line: {text}"
+    );
+}
+
+#[test]
+fn error_list_page_is_bounded() {
+    let dir = tempfile::tempdir().expect("config dir");
+    let mut app = app(service(dir.path()), (100, 24));
+    app.handle(key(KeyCode::Char('e')));
+    let UiOverlay::ErrorList(mut state) = app.overlay.clone().expect("error overlay") else {
+        panic!("expected error overlay");
+    };
+    state.page = u32::MAX;
+    app.overlay = Some(UiOverlay::ErrorList(state));
+    app.handle(key(KeyCode::PageDown));
+    let UiOverlay::ErrorList(state) = app.overlay.clone().expect("error overlay") else {
+        panic!("expected error overlay");
+    };
+    assert_eq!(state.page, u32::MAX, "page must not overflow");
+}
+
+#[test]
 fn error_list_overlay_snapshot() {
     let dir = tempfile::tempdir().expect("temp dir");
     let mut app = app(service(dir.path()), (100, 24));

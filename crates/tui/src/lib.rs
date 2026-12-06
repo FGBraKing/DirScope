@@ -33,11 +33,30 @@ use ratatui::backend::CrosstermBackend;
 use crate::app::App;
 use crate::event::{UiEvent, spawn_input_thread, spawn_scan_bridge};
 
+/// Restores every terminal mode acquired by the UI. Kept as a standalone function so the panic
+/// hook, normal exit, and error paths all use exactly the same sequence.
+fn restore_terminal() {
+    let _ = execute!(io::stdout(), crossterm::event::DisableBracketedPaste);
+    let _ = execute!(io::stdout(), LeaveAlternateScreen);
+    let _ = disable_raw_mode();
+    let _ = execute!(io::stdout(), crossterm::cursor::Show);
+}
+
+/// Guards the terminal state; `Drop` restores it even when rendering returns early.
+struct TerminalGuard;
+
+impl Drop for TerminalGuard {
+    fn drop(&mut self) {
+        restore_terminal();
+    }
+}
+
 /// Starts the UI, enters the alternate screen and raw mode, and restores the terminal on exit.
 pub fn run(service: AppService, color: bool) -> Result<(), Box<dyn std::error::Error>> {
     let preferences = service.display_preferences();
     let theme = theme::Theme::new(&preferences, color);
     enable_raw_mode()?;
+    let _guard = TerminalGuard;
     let mut output = stdout();
     execute!(
         output,
@@ -71,13 +90,7 @@ pub fn run(service: AppService, color: bool) -> Result<(), Box<dyn std::error::E
     let result = event_loop(&mut terminal, app, rx);
     threads.stop();
 
-    disable_raw_mode()?;
-    execute!(
-        terminal.backend_mut(),
-        LeaveAlternateScreen,
-        crossterm::event::DisableBracketedPaste
-    )?;
-    terminal.show_cursor()?;
+    drop(terminal);
     result
 }
 
@@ -195,6 +208,7 @@ pub fn run_fatal_screen(
 ) -> Result<FatalAction, Box<dyn std::error::Error>> {
     let mut output = stdout();
     enable_raw_mode()?;
+    let _guard = TerminalGuard;
     execute!(output, EnterAlternateScreen)?;
     let mut terminal = Terminal::new(CrosstermBackend::new(output))?;
     let action = loop {
@@ -205,8 +219,7 @@ pub fn run_fatal_screen(
             break action;
         }
     };
-    disable_raw_mode()?;
-    execute!(terminal.backend_mut(), LeaveAlternateScreen)?;
+    drop(terminal);
     Ok(action)
 }
 
@@ -219,8 +232,7 @@ pub fn render_for_test(frame: &mut ratatui::Frame<'_>, app: &App) {
 pub fn install_panic_hook() {
     let original = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
-        let _ = disable_raw_mode();
-        let _ = execute!(io::stdout(), LeaveAlternateScreen);
+        restore_terminal();
         original(info);
     }));
 }
