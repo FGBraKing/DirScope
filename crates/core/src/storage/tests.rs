@@ -9,7 +9,7 @@ use crate::domain::{
 };
 
 use super::sqlite::SqliteStore;
-use super::{StorageError, Store};
+use super::{ReadStore, StorageError, Store};
 
 fn store(dir: &tempfile::TempDir) -> SqliteStore {
     SqliteStore::open(&dir.path().join("dirscope.db")).expect("open store")

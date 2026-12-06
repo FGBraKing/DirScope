@@ -55,44 +55,9 @@ pub enum StorageError {
     Io(#[from] std::io::Error),
 }
 
-/// Persistence layer contract.
-pub trait Store: Send + Sync {
-    /// Commit a full scan, switch the current and previous snapshots, and keep at most `retain` snapshots in one transaction.
-    fn commit_full_scan(
-        &self,
-        watch_id: &WatchId,
-        outcome: &ScanOutcome,
-        retain: u32,
-    ) -> Result<SnapshotMeta, StorageError>;
-
-    /// Replace a subtree and recompute totals along the ancestor chain in one transaction.
-    fn apply_subtree_refresh(
-        &self,
-        watch_id: &WatchId,
-        outcome: &ScanOutcome,
-    ) -> Result<SnapshotMeta, StorageError>;
-
-    /// Record the most recent failed or cancelled attempt. The time is provided by the caller via the injected clock.
-    fn record_attempt(
-        &self,
-        watch_id: &WatchId,
-        status: ScanState,
-        message: Option<&str>,
-        at: Timestamp,
-    ) -> Result<(), StorageError>;
-
-    /// Delete all scan data for a watched directory.
-    fn delete_watch_data(&self, watch_id: &WatchId) -> Result<(), StorageError>;
-
-    /// Reconcile: delete scan data for watched directories missing from the list, returning the number of scans deleted.
-    fn delete_scans_not_in(&self, watch_ids: &[WatchId]) -> Result<u64, StorageError>;
-
-    /// Clear all business tables.
-    fn reset(&self) -> Result<(), StorageError>;
-
-    /// Run the whole-file integrity check on demand, independent of opening the store.
-    fn integrity_check(&self) -> Result<(), StorageError>;
-
+/// Consistent read contract. A `ReadStore` handle is either a single read call or an open
+/// read transaction; all reads through one handle observe the same SQLite snapshot.
+pub trait ReadStore {
     /// Read the current and previous snapshots.
     fn snapshots(
         &self,
@@ -140,4 +105,48 @@ pub trait Store: Send + Sync {
         dir_id: u64,
         limit: usize,
     ) -> Result<Vec<TopFile>, StorageError>;
+}
+
+/// Persistence layer contract.
+pub trait Store: ReadStore + Send + Sync {
+    /// Commit a full scan, switch the current and previous snapshots, and keep at most `retain` snapshots in one transaction.
+    fn commit_full_scan(
+        &self,
+        watch_id: &WatchId,
+        outcome: &ScanOutcome,
+        retain: u32,
+    ) -> Result<SnapshotMeta, StorageError>;
+
+    /// Replace a subtree and recompute totals along the ancestor chain in one transaction.
+    fn apply_subtree_refresh(
+        &self,
+        watch_id: &WatchId,
+        outcome: &ScanOutcome,
+    ) -> Result<SnapshotMeta, StorageError>;
+
+    /// Record the most recent failed or cancelled attempt. The time is provided by the caller via the injected clock.
+    fn record_attempt(
+        &self,
+        watch_id: &WatchId,
+        status: ScanState,
+        message: Option<&str>,
+        at: Timestamp,
+    ) -> Result<(), StorageError>;
+
+    /// Delete all scan data for a watched directory.
+    fn delete_watch_data(&self, watch_id: &WatchId) -> Result<(), StorageError>;
+
+    /// Reconcile: delete scan data for watched directories missing from the list, returning the number of scans deleted.
+    fn delete_scans_not_in(&self, watch_ids: &[WatchId]) -> Result<u64, StorageError>;
+
+    /// Clear all business tables.
+    fn reset(&self) -> Result<(), StorageError>;
+
+    /// Run the whole-file integrity check on demand, independent of opening the store.
+    fn integrity_check(&self) -> Result<(), StorageError>;
+
+    /// Open a read transaction so that every read through the returned handle sees one snapshot.
+    /// The handle holds the read connection for its lifetime; callers must not keep it across a
+    /// scan commit they expect to observe. Dropping the handle rolls the transaction back.
+    fn read_tx(&self) -> Result<Box<dyn ReadStore + '_>, StorageError>;
 }

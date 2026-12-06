@@ -8,13 +8,13 @@ pub(crate) mod schema;
 
 use std::io::Read;
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
 
 use rusqlite::Connection;
 
 use super::{
-    DirRecord, EntryErrorKind, ErrorEntry, ScanOutcome, ScanState, SnapshotMeta, StorageError,
-    Store, Timestamp, TopFile, WatchId, WatchStatusRecord,
+    DirRecord, EntryErrorKind, ErrorEntry, ReadStore, ScanOutcome, ScanState, SnapshotMeta,
+    StorageError, Store, Timestamp, TopFile, WatchId, WatchStatusRecord,
 };
 use crate::domain::Clock;
 
@@ -197,6 +197,33 @@ impl Store for SqliteStore {
         queries_maintenance::reset(&mut write)
     }
 
+    fn read_tx(&self) -> Result<Box<dyn ReadStore + '_>, StorageError> {
+        let read = self.read.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(Box::new(SqliteReadTx::begin(read)?))
+    }
+}
+
+/// One read transaction: holds the read connection and starts an explicit deferred transaction.
+/// SQLite takes the snapshot on the first read; every later read through this handle sees it.
+struct SqliteReadTx<'a> {
+    conn: MutexGuard<'a, Connection>,
+}
+
+impl<'a> SqliteReadTx<'a> {
+    fn begin(conn: MutexGuard<'a, Connection>) -> Result<Self, StorageError> {
+        conn.execute_batch("BEGIN DEFERRED")?;
+        Ok(Self { conn })
+    }
+}
+
+impl Drop for SqliteReadTx<'_> {
+    fn drop(&mut self) {
+        let _ = self.conn.execute_batch("ROLLBACK");
+    }
+}
+
+/// A single read call uses no explicit transaction and just locks the connection per call.
+impl ReadStore for SqliteStore {
     fn snapshots(
         &self,
         watch_id: &WatchId,
@@ -261,5 +288,65 @@ impl Store for SqliteStore {
     ) -> Result<Vec<TopFile>, StorageError> {
         let read = self.read.lock().unwrap_or_else(|e| e.into_inner());
         queries_read::top_files(&read, scan_id, dir_id, limit)
+    }
+}
+
+/// The transaction handle forwards each read to the same connection inside the open transaction.
+impl ReadStore for SqliteReadTx<'_> {
+    fn snapshots(
+        &self,
+        watch_id: &WatchId,
+    ) -> Result<Option<(SnapshotMeta, Option<SnapshotMeta>)>, StorageError> {
+        queries_read::snapshots(&self.conn, watch_id)
+    }
+
+    fn watch_status(&self, watch_id: &WatchId) -> Result<WatchStatusRecord, StorageError> {
+        queries_read::watch_status(&self.conn, watch_id)
+    }
+
+    fn snapshot_history(
+        &self,
+        watch_id: &WatchId,
+        limit: u32,
+    ) -> Result<Vec<SnapshotMeta>, StorageError> {
+        queries_read::snapshot_history(&self.conn, watch_id, limit)
+    }
+
+    fn dir(&self, scan_id: i64, path: &str) -> Result<Option<DirRecord>, StorageError> {
+        queries_read::dir(&self.conn, scan_id, path)
+    }
+
+    fn children(&self, scan_id: i64, parent_id: u64) -> Result<Vec<DirRecord>, StorageError> {
+        queries_read::children(&self.conn, scan_id, parent_id)
+    }
+
+    fn errors(
+        &self,
+        scan_id: i64,
+        offset: u32,
+        limit: u32,
+    ) -> Result<Vec<ErrorEntry>, StorageError> {
+        queries_read::errors(&self.conn, scan_id, offset, limit)
+    }
+
+    fn error_counts(&self, scan_id: i64) -> Result<Vec<(EntryErrorKind, u32)>, StorageError> {
+        queries_read::error_counts(&self.conn, scan_id)
+    }
+
+    fn directories_up_to_depth(
+        &self,
+        scan_id: i64,
+        max_depth: u32,
+    ) -> Result<Vec<DirRecord>, StorageError> {
+        queries_read::directories_up_to_depth(&self.conn, scan_id, max_depth)
+    }
+
+    fn top_files(
+        &self,
+        scan_id: i64,
+        dir_id: u64,
+        limit: usize,
+    ) -> Result<Vec<TopFile>, StorageError> {
+        queries_read::top_files(&self.conn, scan_id, dir_id, limit)
     }
 }

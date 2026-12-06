@@ -12,12 +12,13 @@ use super::views::SortKey;
 use super::{AppPaths, FixedClock, ServiceError};
 use crate::config::app_config::AppConfig;
 use crate::domain::{
-    EntryErrorKind, ErrorListBuilder, ScanFatalError, ScanScope, ScanState, Timestamp, WatchId,
+    DirRecord, EntryErrorKind, ErrorEntry, ErrorListBuilder, ScanFatalError, ScanOutcome,
+    ScanScope, ScanState, SnapshotMeta, Timestamp, TopFile, WatchId,
 };
 use crate::fs::mem::MemFs;
 use crate::fs::{DeviceId, EntryError, EntryStat, FollowStat, FsBackend, PathInfo};
-use crate::storage::Store;
 use crate::storage::sqlite::SqliteStore;
+use crate::storage::{ReadStore, StorageError, Store, WatchStatusRecord};
 
 fn service_with_store(
     fs: MemFs,
@@ -687,6 +688,145 @@ fn service_enqueue_rejects_duplicate_scan() {
     app.shutdown(std::time::Duration::from_millis(100));
 }
 
+/// A store wrapper that commits a second snapshot right after the first `snapshots` read of a
+/// view. A view built from several independent reads will mix snapshots; a view built inside one
+/// `read_tx` will keep seeing the first snapshot because SQLite pins it on the first read.
+struct TornReadStore {
+    inner: Arc<dyn Store>,
+    watch_id: WatchId,
+    fired: AtomicBool,
+    outcome: ScanOutcome,
+}
+
+impl TornReadStore {
+    fn new(inner: Arc<dyn Store>, watch_id: WatchId, outcome: ScanOutcome) -> Self {
+        Self {
+            inner,
+            watch_id,
+            fired: AtomicBool::new(false),
+            outcome,
+        }
+    }
+
+    fn commit_once_on_first_read(&self) {
+        if !self.fired.swap(true, Ordering::SeqCst) {
+            let _ = self
+                .inner
+                .commit_full_scan(&self.watch_id, &self.outcome, 5);
+        }
+    }
+}
+
+impl ReadStore for TornReadStore {
+    fn snapshots(
+        &self,
+        watch_id: &WatchId,
+    ) -> Result<Option<(SnapshotMeta, Option<SnapshotMeta>)>, StorageError> {
+        let result = self.inner.snapshots(watch_id);
+        self.commit_once_on_first_read();
+        result
+    }
+
+    fn snapshot_history(
+        &self,
+        watch_id: &WatchId,
+        limit: u32,
+    ) -> Result<Vec<SnapshotMeta>, StorageError> {
+        self.inner.snapshot_history(watch_id, limit)
+    }
+
+    fn watch_status(&self, watch_id: &WatchId) -> Result<WatchStatusRecord, StorageError> {
+        self.inner.watch_status(watch_id)
+    }
+
+    fn dir(&self, scan_id: i64, path: &str) -> Result<Option<DirRecord>, StorageError> {
+        self.inner.dir(scan_id, path)
+    }
+
+    fn children(&self, scan_id: i64, parent_id: u64) -> Result<Vec<DirRecord>, StorageError> {
+        self.inner.children(scan_id, parent_id)
+    }
+
+    fn errors(
+        &self,
+        scan_id: i64,
+        offset: u32,
+        limit: u32,
+    ) -> Result<Vec<ErrorEntry>, StorageError> {
+        self.inner.errors(scan_id, offset, limit)
+    }
+
+    fn error_counts(&self, scan_id: i64) -> Result<Vec<(EntryErrorKind, u32)>, StorageError> {
+        self.inner.error_counts(scan_id)
+    }
+
+    fn directories_up_to_depth(
+        &self,
+        scan_id: i64,
+        max_depth: u32,
+    ) -> Result<Vec<DirRecord>, StorageError> {
+        self.inner.directories_up_to_depth(scan_id, max_depth)
+    }
+
+    fn top_files(
+        &self,
+        scan_id: i64,
+        dir_id: u64,
+        limit: usize,
+    ) -> Result<Vec<TopFile>, StorageError> {
+        self.inner.top_files(scan_id, dir_id, limit)
+    }
+}
+
+impl Store for TornReadStore {
+    fn commit_full_scan(
+        &self,
+        watch_id: &WatchId,
+        outcome: &ScanOutcome,
+        retain: u32,
+    ) -> Result<SnapshotMeta, StorageError> {
+        self.inner.commit_full_scan(watch_id, outcome, retain)
+    }
+
+    fn apply_subtree_refresh(
+        &self,
+        watch_id: &WatchId,
+        outcome: &ScanOutcome,
+    ) -> Result<SnapshotMeta, StorageError> {
+        self.inner.apply_subtree_refresh(watch_id, outcome)
+    }
+
+    fn record_attempt(
+        &self,
+        watch_id: &WatchId,
+        status: ScanState,
+        message: Option<&str>,
+        at: Timestamp,
+    ) -> Result<(), StorageError> {
+        self.inner.record_attempt(watch_id, status, message, at)
+    }
+
+    fn delete_watch_data(&self, watch_id: &WatchId) -> Result<(), StorageError> {
+        self.inner.delete_watch_data(watch_id)
+    }
+
+    fn delete_scans_not_in(&self, watch_ids: &[WatchId]) -> Result<u64, StorageError> {
+        self.inner.delete_scans_not_in(watch_ids)
+    }
+
+    fn reset(&self) -> Result<(), StorageError> {
+        self.inner.reset()
+    }
+
+    fn integrity_check(&self) -> Result<(), StorageError> {
+        self.inner.integrity_check()
+    }
+
+    fn read_tx(&self) -> Result<Box<dyn ReadStore + '_>, StorageError> {
+        self.inner.read_tx()
+    }
+}
+
 /// Wraps a filesystem so the first `read_dir` signals entry and waits for release.
 struct GatedFs {
     inner: MemFs,
@@ -771,7 +911,7 @@ fn open_gate(gate: &Arc<(Mutex<bool>, Condvar)>) {
 fn blocking_scan_cancelled_before_commit_does_not_publish_snapshot() {
     let inner = MemFs::builder().dir("/w").file("/w/a", 100).build();
     let (fs, entered, release) = GatedFs::new(inner);
-    let (app, _store, _dir) = service_with_fs_backend(Arc::new(fs));
+    let (app, store, _dir) = service_with_fs_backend(Arc::new(fs));
     let id = add(&app, "/w");
     app.enqueue_scan(&id, ScanScope::Full).expect("enqueue");
     wait_for_gate(&entered);
@@ -779,13 +919,12 @@ fn blocking_scan_cancelled_before_commit_does_not_publish_snapshot() {
     assert!(app.cancel(&id), "active scan must accept cancellation");
     open_gate(&release);
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
-    while app.inner_store_snapshots(&id).expect("snapshots").is_some()
-        && std::time::Instant::now() < deadline
+    while store.snapshots(&id).expect("snapshots").is_some() && std::time::Instant::now() < deadline
     {
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
     assert!(
-        app.inner_store_snapshots(&id).expect("snapshots").is_none(),
+        store.snapshots(&id).expect("snapshots").is_none(),
         "a cancelled scan must not publish a snapshot"
     );
     app.shutdown(std::time::Duration::from_millis(100));
@@ -795,7 +934,7 @@ fn blocking_scan_cancelled_before_commit_does_not_publish_snapshot() {
 fn reset_during_blocking_scan_rejects_stale_commit() {
     let inner = MemFs::builder().dir("/w").file("/w/a", 100).build();
     let (fs, entered, release) = GatedFs::new(inner);
-    let (app, _store, _dir) = service_with_fs_backend(Arc::new(fs));
+    let (app, store, _dir) = service_with_fs_backend(Arc::new(fs));
     let id = add(&app, "/w");
     let worker = app.clone();
     let worker_id = id.clone();
@@ -810,7 +949,7 @@ fn reset_during_blocking_scan_rejects_stale_commit() {
         matches!(result, Err(ServiceError::Cancelled)),
         "stale scan must be rejected after reset: {result:?}"
     );
-    assert!(app.inner_store_snapshots(&id).expect("snapshots").is_none());
+    assert!(store.snapshots(&id).expect("snapshots").is_none());
 }
 
 #[test]
@@ -1260,6 +1399,79 @@ fn service_subtree_refresh_falls_back_when_path_not_in_snapshot() {
     );
     let (after, _) = store.snapshots(&id).expect("snapshots").expect("current");
     assert_eq!(after.totals.logical_size, 50);
+}
+
+#[test]
+fn overview_cells_come_from_one_snapshot_when_a_commit_interleaves() {
+    let now = Timestamp::from_nanoseconds(1_800_000_000_000_000_000).expect("timestamp");
+    let fs = MemFs::builder().dir("/w").file("/w/a", 100).build();
+    let dir = tempfile::tempdir().expect("temp dir");
+    let paths = AppPaths::new(
+        dir.path().join("config.toml"),
+        dir.path().join("watchlist.toml"),
+        dir.path().to_path_buf(),
+    );
+    let clock = Arc::new(FixedClock::new(now));
+    let real_store: Arc<dyn Store> =
+        Arc::new(SqliteStore::open(&dir.path().join("dirscope.db")).expect("store"));
+    let mut config = AppConfig::default();
+    config.history.retain = 5;
+    let app = AppService::with_dependencies(
+        paths,
+        config,
+        Vec::new(),
+        Arc::clone(&real_store),
+        Arc::new(fs),
+        clock,
+    );
+    let id = add(&app, "/w");
+    app.scan_blocking(&id, ScanScope::Full, &mut |_| {})
+        .expect("first scan");
+
+    // Replace the store with one that commits a newer snapshot immediately after the first read.
+    // A view assembled from independent reads sees `data_from` at scan 2 but `scanned_at`/`totals`
+    // at scan 1; inside one read transaction every cell stays at scan 1.
+    let mut second = outcome_at(now);
+    second.dirs[0].totals.logical_size = 777;
+    let torn = Arc::new(TornReadStore::new(
+        Arc::clone(&real_store),
+        id.clone(),
+        second,
+    ));
+    let torn_app = AppService::with_dependencies(
+        AppPaths::new(
+            dir.path().join("config.toml"),
+            dir.path().join("watchlist.toml"),
+            dir.path().to_path_buf(),
+        ),
+        AppConfig::default(),
+        vec![
+            app.watches()
+                .into_iter()
+                .find(|w| w.id == id)
+                .expect("watch"),
+        ],
+        torn,
+        Arc::new(MemFs::builder().dir("/w").file("/w/a", 100).build()),
+        Arc::new(FixedClock::new(now)),
+    );
+
+    let overview = torn_app.overview(super::SortKey::NameAsc);
+    let view = overview
+        .watches
+        .iter()
+        .find(|v| v.watch.id == id)
+        .expect("view");
+    let data_from = view.status.data_from.as_ref().expect("data_from");
+    assert_eq!(
+        view.totals.map(|t| t.logical_size),
+        Some(100),
+        "totals must come from the first snapshot"
+    );
+    assert_eq!(
+        data_from.totals.logical_size, 100,
+        "status data_from must come from the same first snapshot, not the interleaved commit"
+    );
 }
 
 #[test]

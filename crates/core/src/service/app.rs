@@ -20,8 +20,8 @@ use crate::domain::{
 };
 use crate::fs::real::RealFs;
 use crate::fs::{FsBackend, PathInfo};
-use crate::storage::Store;
 use crate::storage::sqlite::SqliteStore;
+use crate::storage::{ReadStore, Store};
 
 /// A lightweight, cloneable handle to the application service.
 #[derive(Clone)]
@@ -230,17 +230,23 @@ impl AppService {
             .ok_or_else(|| WatchlistError::NotFoundWatch(id.to_string()))?
             .clone();
         drop(watches);
-        let (current, previous) = self.inner.store.snapshots(id)?.unzip();
-        // Details are a point-in-time read: the UI fetches once when the overlay opens and does not refresh it during a scan.
-        let history = self
-            .inner
-            .store
-            .snapshot_history(id, self.inner.config.history.retain)?;
-        let status = self.derive_status(&watch)?;
-        let top_files = if current.is_some() {
-            self.top_files(id, path, self.inner.config.top_files.count)?
-        } else {
-            Vec::new()
+        // Every read below shares one transaction so a concurrent commit cannot mix snapshots.
+        let tx = self.inner.store.read_tx()?;
+        let (current, previous) = tx.snapshots(id)?.unzip();
+        let history = tx.snapshot_history(id, self.inner.config.history.retain)?;
+        let status = self.derive_status_in(&*tx, &watch)?;
+        let top_files = match &current {
+            Some(current) => {
+                let dir = tx
+                    .dir(current.scan_id, path)?
+                    .ok_or_else(|| ServiceError::Message("path not in snapshot".to_owned()))?;
+                tx.top_files(
+                    current.scan_id,
+                    dir.dir_id,
+                    self.inner.config.top_files.count,
+                )?
+            }
+            None => Vec::new(),
         };
         Ok(WatchDetails {
             watch,
@@ -255,7 +261,12 @@ impl AppService {
 }
 
 impl AppService {
-    pub(super) fn derive_status(&self, watch: &Watch) -> Result<WatchStatus, ServiceError> {
+    /// Derive status from a single consistent read handle.
+    pub(super) fn derive_status_in(
+        &self,
+        reader: &dyn ReadStore,
+        watch: &Watch,
+    ) -> Result<WatchStatus, ServiceError> {
         let running = self.coordinator.is_running(&watch.id);
         let queued = self
             .coordinator
@@ -270,7 +281,7 @@ impl AppService {
                     DisplayStatus::Queued
                 },
                 last_attempt: None,
-                data_from: self.inner.store.snapshots(&watch.id)?.map(|(c, _)| c),
+                data_from: reader.snapshots(&watch.id)?.map(|(c, _)| c),
             });
         }
         // The user path may be a symlink; the contract only requires the canonical path to be readable, and scans use the canonical path.
@@ -289,10 +300,10 @@ impl AppService {
             return Ok(WatchStatus {
                 display: DisplayStatus::Missing,
                 last_attempt: None,
-                data_from: self.inner.store.snapshots(&watch.id)?.map(|(c, _)| c),
+                data_from: reader.snapshots(&watch.id)?.map(|(c, _)| c),
             });
         }
-        let record = self.inner.store.watch_status(&watch.id)?;
+        let record = reader.watch_status(&watch.id)?;
         let last_attempt = record
             .last_attempt_status
             .map(|status| crate::domain::AttemptRecord {
@@ -300,7 +311,7 @@ impl AppService {
                 at: record.last_attempt_at.unwrap_or(Timestamp::UNIX_EPOCH),
                 message: record.last_attempt_message.clone(),
             });
-        let Some((current, _)) = self.inner.store.snapshots(&watch.id)? else {
+        let Some((current, _)) = reader.snapshots(&watch.id)? else {
             return Ok(WatchStatus {
                 display: DisplayStatus::NeverScanned,
                 last_attempt,
@@ -431,68 +442,6 @@ impl AppService {
 }
 
 impl AppService {
-    pub(super) fn inner_store_snapshots(
-        &self,
-        id: &WatchId,
-    ) -> Result<
-        Option<(
-            crate::domain::SnapshotMeta,
-            Option<crate::domain::SnapshotMeta>,
-        )>,
-        ServiceError,
-    > {
-        Ok(self.inner.store.snapshots(id)?)
-    }
-
-    pub(super) fn inner_store_dir(
-        &self,
-        scan_id: i64,
-        path: &str,
-    ) -> Result<Option<crate::domain::DirRecord>, ServiceError> {
-        Ok(self.inner.store.dir(scan_id, path)?)
-    }
-
-    pub(super) fn inner_store_children(
-        &self,
-        scan_id: i64,
-        parent_id: u64,
-    ) -> Result<Vec<crate::domain::DirRecord>, ServiceError> {
-        Ok(self.inner.store.children(scan_id, parent_id)?)
-    }
-
-    pub(super) fn inner_store_errors(
-        &self,
-        scan_id: i64,
-        offset: u32,
-        limit: u32,
-    ) -> Result<Vec<crate::domain::ErrorEntry>, ServiceError> {
-        Ok(self.inner.store.errors(scan_id, offset, limit)?)
-    }
-
-    pub(super) fn inner_store_error_counts(
-        &self,
-        scan_id: i64,
-    ) -> Result<Vec<(crate::domain::EntryErrorKind, u32)>, ServiceError> {
-        Ok(self.inner.store.error_counts(scan_id)?)
-    }
-
-    pub(super) fn inner_store_dirs_up_to_depth(
-        &self,
-        scan_id: i64,
-        depth: u32,
-    ) -> Result<Vec<crate::domain::DirRecord>, ServiceError> {
-        Ok(self.inner.store.directories_up_to_depth(scan_id, depth)?)
-    }
-
-    pub(super) fn inner_store_top_files(
-        &self,
-        scan_id: i64,
-        dir_id: u64,
-        limit: usize,
-    ) -> Result<Vec<crate::domain::TopFile>, ServiceError> {
-        Ok(self.inner.store.top_files(scan_id, dir_id, limit)?)
-    }
-
     pub(super) fn inner_now(&self) -> Timestamp {
         self.inner.clock.now()
     }

@@ -12,18 +12,30 @@ use crate::accounting::overview::{
 use crate::domain::{
     DisplayStatus, EntryErrorKind, TopFile, Watch, WatchId, WatchStatus, dir_flags,
 };
+use crate::storage::ReadStore;
 
 impl AppService {
     /// Build the overview view model.
     pub fn overview(&self, sort: SortKey) -> super::views::OverviewModel {
         let watches = self.watches();
+        // One read transaction pins every cell of this view to the same snapshot.
+        let tx = match self.inner_store().read_tx() {
+            Ok(tx) => tx,
+            Err(_) => {
+                return super::views::OverviewModel {
+                    watches: Vec::new(),
+                    aggregate: aggregate_overview(&[]),
+                };
+            }
+        };
+        let reader: &dyn ReadStore = &*tx;
         let snapshots: Vec<_> = watches
             .iter()
-            .map(|watch| self.inner_store_snapshots(&watch.id).ok().flatten())
+            .map(|watch| reader.snapshots(&watch.id).ok().flatten())
             .collect();
         let mut views: Vec<WatchView> = Vec::new();
         for (index, watch) in watches.iter().enumerate() {
-            let status = self.derive_status(watch).unwrap_or(WatchStatus {
+            let status = self.derive_status_in(reader, watch).unwrap_or(WatchStatus {
                 display: DisplayStatus::NeverScanned,
                 last_attempt: None,
                 data_from: None,
@@ -102,18 +114,20 @@ impl AppService {
             .into_iter()
             .find(|w| &w.id == id)
             .ok_or_else(|| WatchlistError::NotFoundWatch(id.to_string()))?;
-        let (current, _) = self
-            .inner_store_snapshots(id)?
+        let tx = self.inner_store().read_tx()?;
+        let reader: &dyn ReadStore = &*tx;
+        let (current, _) = reader
+            .snapshots(id)?
             .ok_or_else(|| ServiceError::Message("no snapshot for watch".to_owned()))?;
         let mut resolved = path.to_owned();
-        let mut found = self.inner_store_dir(current.scan_id, &resolved)?;
+        let mut found = reader.dir(current.scan_id, &resolved)?;
         // When the path is absent from the snapshot, fall back to the nearest ancestor that still exists.
         while found.is_none() {
             resolved = match resolved.rsplit_once('/') {
                 Some((parent, _)) => parent.to_owned(),
                 None => String::new(),
             };
-            found = self.inner_store_dir(current.scan_id, &resolved)?;
+            found = reader.dir(current.scan_id, &resolved)?;
             if resolved.is_empty() && found.is_none() {
                 return Err(ServiceError::Message("no root in snapshot".to_owned()));
             }
@@ -121,7 +135,7 @@ impl AppService {
         let dir = found.ok_or_else(|| ServiceError::Message("no root in snapshot".to_owned()))?;
         let basis = self.display_preferences().size_basis;
         let dir_size = basis_size(dir.totals, basis);
-        let child_records = self.inner_store_children(current.scan_id, dir.dir_id)?;
+        let child_records = reader.children(current.scan_id, dir.dir_id)?;
         let mut children: Vec<ChildRow> = child_records
             .into_iter()
             .map(|record| {
@@ -143,7 +157,7 @@ impl AppService {
             current.finished_at,
             super::stale_threshold(self.inner_config()),
         );
-        let top_files = self.inner_store_top_files(
+        let top_files = reader.top_files(
             current.scan_id,
             dir.dir_id,
             self.inner_config().top_files.count,
@@ -168,22 +182,26 @@ impl AppService {
         path: &str,
         limit: usize,
     ) -> Result<Vec<TopFile>, ServiceError> {
-        let (current, _) = self
-            .inner_store_snapshots(id)?
+        let tx = self.inner_store().read_tx()?;
+        let reader: &dyn ReadStore = &*tx;
+        let (current, _) = reader
+            .snapshots(id)?
             .ok_or_else(|| ServiceError::Message("no snapshot for watch".to_owned()))?;
-        let dir = self
-            .inner_store_dir(current.scan_id, path)?
+        let dir = reader
+            .dir(current.scan_id, path)?
             .ok_or_else(|| ServiceError::Message("path not in snapshot".to_owned()))?;
-        self.inner_store_top_files(current.scan_id, dir.dir_id, limit)
+        Ok(reader.top_files(current.scan_id, dir.dir_id, limit)?)
     }
 
     /// Read a page of error details.
     pub fn errors(&self, id: &WatchId, offset: u32, limit: u32) -> Result<ErrorPage, ServiceError> {
-        let (current, _) = self
-            .inner_store_snapshots(id)?
+        let tx = self.inner_store().read_tx()?;
+        let reader: &dyn ReadStore = &*tx;
+        let (current, _) = reader
+            .snapshots(id)?
             .ok_or_else(|| ServiceError::Message("no snapshot for watch".to_owned()))?;
-        let entries = self.inner_store_errors(current.scan_id, offset, limit)?;
-        let by_kind: Vec<(EntryErrorKind, u32)> = self.inner_store_error_counts(current.scan_id)?;
+        let entries = reader.errors(current.scan_id, offset, limit)?;
+        let by_kind: Vec<(EntryErrorKind, u32)> = reader.error_counts(current.scan_id)?;
         Ok(ErrorPage {
             entries,
             total: current.errors_total,
@@ -202,13 +220,13 @@ impl AppService {
             ],
             None => self.watches(),
         };
+        let tx = self.inner_store().read_tx()?;
+        let reader: &dyn ReadStore = &*tx;
         let mut reports = Vec::new();
         for watch in watches {
-            let snapshot = self
-                .inner_store_snapshots(&watch.id)?
-                .map(|(current, _)| current);
+            let snapshot = reader.snapshots(&watch.id)?.map(|(current, _)| current);
             let dirs = match &snapshot {
-                Some(snapshot) => self.inner_store_dirs_up_to_depth(snapshot.scan_id, depth)?,
+                Some(snapshot) => reader.directories_up_to_depth(snapshot.scan_id, depth)?,
                 None => Vec::new(),
             };
             reports.push(WatchReport {
