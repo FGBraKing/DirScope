@@ -30,6 +30,7 @@
 | [ADR-0022](./0022-symlink-following.md) | 跟随符号链接与环检测 | 已确认（2026-12-06） | 默认关闭；配置开启后按 `(dev, ino)` 祖先栈检测环，仍遵守 `same_filesystem` |
 | [ADR-0023](./0023-deferred-integrity-check.md) | TUI 延后执行整库完整性检查 | 被 ADR-0024 取代（2026-12-06） | CLI 同步检查的条款已取代；TUI 先出首帧、后台检查仍有效 |
 | [ADR-0024](./0024-cli-deferred-check.md) | CLI 延后检查与显式 check 命令 | 已确认（2026-12-06） | 普通 CLI 子命令跳过整库检查；`dirscope check` 显式同步检查 |
+| [ADR-0025](./0025-scan-memory-budget.md) | 扫描内存预算改为按目录数计量的存活堆口径 | 已确认（2026-12-06） | 以每目录存活堆字节取代 30% 相对下降目标；TD-02 以"目标被取代"关闭 |
 
 ## 状态流转
 
