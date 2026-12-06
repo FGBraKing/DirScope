@@ -73,6 +73,7 @@ dirscope --data-dir /tmp/dirscope-demo list
 | `dirscope list [--json] [--sort <field>] [--ascending]` | 列出监控目录与占用，复用总览数据 |
 | `dirscope scan <path>... \| --all [--jobs N]` | 扫描指定目录或全部；路径与 `--all` 必须二选一 |
 | `dirscope status` | 查看状态；不触发扫描 |
+| `dirscope check` | 显式执行整库完整性检查；发现损坏时加 `--recover-cache` 重建 |
 | `dirscope report [<path>] [--depth N] [--top N]` | 基于已缓存快照输出占用报告；不触发扫描 |
 
 `list --sort` 接受 `size`（默认，降序）、`name`（升序）、`files`（降序）；`--ascending` 反转
@@ -84,6 +85,8 @@ JSON 中对应字段为 `top_files`（每项含 `name`、`allocated_size`、`log
 时不输出这些内容。
 
 `scan --jobs N` 临时覆盖并发度；不传时用配置中的 `scan.jobs`。
+
+普通命令不会为了验证缓存而扫描整库，启动很快；需要主动确认缓存健康时运行 `dirscope check`，它按库体积耗时（本机 412 MiB 约 0.5 s），通过时输出 `cache ok` 或统一 JSON 信封。
 
 ### 3.2 全局选项
 

@@ -109,7 +109,7 @@ impl AppService {
 `AppService::open` 依次执行：
 
 1. 加载配置与清单。
-2. 打开存储：迁移，然后跑一次 `quick_check`。TUI 用 `AppService::open_deferred_check` 跳过整库检查，首帧后在后台执行（[ADR-0023](../decision/0023-deferred-integrity-check.md)）。
+2. 打开存储：迁移，然后跑一次 `quick_check`。TUI 与普通 CLI 子命令用 `AppService::open_deferred_check` 跳过整库检查，前者首帧后在后台执行（[ADR-0023](../decision/0023-deferred-integrity-check.md)），后者只在 `dirscope check` 中同步执行（[ADR-0024](../decision/0024-cli-deferred-check.md)）。
 3. 清单加载成功时做启动对账，删除孤儿扫描。
 4. 构造扫描协调器。路径可访问性不在启动时缓存，见第 6 章与 [ADR-0014](../decision/0014-path-accessibility.md)。
 

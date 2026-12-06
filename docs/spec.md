@@ -149,6 +149,7 @@ V-01 至 V-06 已于 2026-12-05 在 macOS/APFS 上完成，结论并入 2.2 与 
 | `dirscope list` | 列出监控目录 | 复用总览的数据；`--sort=size,name`、`--ascending`、`--json` |
 | `dirscope scan [--all 或 <path>...]` | 触发扫描 | 前台执行并打印进度；`--jobs N` 临时覆盖并发度；`--json` 输出结果 |
 | `dirscope status` | 查看状态 | 不扫描；输出每个目录的状态、上次扫描时间、是否陈旧 |
+| `dirscope check` | 显式执行整库完整性检查 | 同步执行 `quick_check`；通过则文本输出 `cache ok`、`--json` 输出统一信封；失败时用 `--recover-cache` 重建 |
 | `dirscope report [<path>]` | 输出占用报告 | 基于已缓存的快照，不触发扫描；含相对上一份快照的增减量；`--depth N` 限制层级；`--top N` 为各报告目录输出 Top-N；`--json` |
 
 全局选项：`--config <file>`、`--data-dir <dir>`、`--no-color`、`--json`、`--quiet`、`--verbose`。
