@@ -600,6 +600,17 @@ fn render_overlay(frame: &mut Frame<'_>, area: Rect, app: &App, overlay: &Overla
             inner.height.saturating_sub(1),
         ),
     );
+    if let Overlay::AddPath(form) = overlay {
+        // The input line is "> {value}"; place the terminal caret at the Unicode scalar cursor.
+        let prefix_width = form.input.value[..form.input.cursor_byte()].width();
+        let offset = u16::try_from(prefix_width).unwrap_or(u16::MAX);
+        let x = inner
+            .x
+            .saturating_add(2)
+            .saturating_add(offset)
+            .min(inner.x.saturating_add(inner.width).saturating_sub(1));
+        frame.set_cursor_position((x, inner.y + 1));
+    }
 }
 
 fn append_snapshot_lines(

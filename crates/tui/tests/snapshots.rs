@@ -172,6 +172,47 @@ fn add_overlay_snapshot_and_validation() {
 }
 
 #[test]
+fn add_overlay_places_caret_at_the_editable_position() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let mut app = app(service(dir.path()), (100, 24));
+    let mut term = terminal(100, 24);
+
+    app.handle(key(KeyCode::Char('a')));
+    render_text(&mut term, &app);
+    term.backend_mut().assert_cursor_position((13, 4));
+
+    for ch in ['a', 'b', 'c'] {
+        app.handle(key(KeyCode::Char(ch)));
+    }
+    app.handle(key(KeyCode::Left));
+    app.handle(key(KeyCode::Left));
+    render_text(&mut term, &app);
+    term.backend_mut().assert_cursor_position((14, 4));
+
+    app.overlay = Some(UiOverlay::AddPath(Box::new(dirscope_tui::app::AddForm {
+        input: dirscope_tui::widgets::text_input::TextInput {
+            value: "目录x".to_owned(),
+            cursor: 2,
+        },
+        validation: String::new(),
+        can_add: false,
+    })));
+    render_text(&mut term, &app);
+    term.backend_mut().assert_cursor_position((17, 4));
+
+    app.overlay = Some(UiOverlay::AddPath(Box::new(dirscope_tui::app::AddForm {
+        input: dirscope_tui::widgets::text_input::TextInput {
+            value: "a".repeat(100),
+            cursor: 100,
+        },
+        validation: String::new(),
+        can_add: false,
+    })));
+    render_text(&mut term, &app);
+    term.backend_mut().assert_cursor_position((88, 4));
+}
+
+#[test]
 fn help_overlay_closes_with_any_key() {
     let dir = tempfile::tempdir().expect("temp dir");
     let mut app = app(service(dir.path()), (100, 24));
