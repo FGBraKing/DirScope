@@ -2,7 +2,7 @@
 
 | 项 | 内容 |
 |---|---|
-| 状态 | v0.2.2 收口后的遗留项 |
+| 状态 | v0.2.3 收口后的遗留项 |
 | 日期 | 2026-12-06 |
 | 关联文档 | [roadmap.md](./roadmap.md)、[oq.md](./oq.md)、[reviews/](./reviews/README.md) |
 

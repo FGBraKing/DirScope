@@ -12,7 +12,7 @@ DirScope 是一个离线运行的目录存储占用查看器：监控若干目�
 ```bash
 git clone https://github.com/FGBraKing/DirScope.git
 cd DirScope
-git checkout v0.2.2
+git checkout v0.2.3
 cargo build --release
 ./target/release/dirscope --help
 ```

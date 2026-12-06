@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-12-06
+
 ### Changed
 
 - 默认配置与数据目录统一为 `~/.dirscope`（macOS 与 Linux 相同），不再使用 macOS Application Support 与 Linux XDG 位置；旧目录数据不自动迁移（ADR-0026）。
@@ -84,7 +86,8 @@
 
 - 扫描时延迟生成相对路径、默认不跟随符号链接时共享空祖先栈，降低次要分配。
 
-[Unreleased]: https://github.com/FGBraKing/DirScope/compare/v0.2.2...HEAD
+[Unreleased]: https://github.com/FGBraKing/DirScope/compare/v0.2.3...HEAD
+[0.2.3]: https://github.com/FGBraKing/DirScope/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/FGBraKing/DirScope/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/FGBraKing/DirScope/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/FGBraKing/DirScope/releases/tag/v0.2.0
