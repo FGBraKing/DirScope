@@ -100,6 +100,7 @@ pub enum Command {
 - 估算值的数字旁带 `estimated: true`。
 - 时间是 RFC 3339 UTC。
 - `schema_version` 是整数，结构有不兼容变化时加一。
+- `ok` 跟随退出码：退出码 0 为 `true`，非 0 为 `false`（含退出码 3 的部分失败）；部分失败仍在 `data` 里保留 `added` / `failed` / `results` 明细（ADR-0027）。
 
 各命令 `data` 的内容：
 

@@ -272,7 +272,8 @@ impl CancelToken { pub fn cancel(&self); pub fn is_set(&self) -> bool; }
 ```
 
 - 检查点：每个目录开始前；目录项每 256 条；聚合阶段每 4096 个节点。
-- 取消后 `run` 返回 `Cancelled`，节点数组整体丢弃，没有任何落库动作。
+- `cancel()` 返回"已请求取消"，不表示扫描已停止；服务层在提交前复查令牌，取消后 `run` 返回 `Cancelled`，节点数组整体丢弃，没有任何落库动作（ADR-0028）。
+- 取消不再借 `Other("scan cancelled")` 表达，避免根目录路径下被误判为 `RootInaccessible`。
 - `run` 的返回要等所有工作线程退出。如果某个线程卡在不返回的系统调用里，`run` 不会返回，扫描占住调度线程，后续排队的扫描要等它。界面操作不受影响。是否接受这一点见 OQ-05。
 
 ## 7. 进度
@@ -310,7 +311,7 @@ impl CancelToken { pub fn cancel(&self); pub fn is_set(&self) -> bool; }
 
 ## 10. 子树扫描
 
-- 扫描根是监控目录路径拼上子树路径。根目录验证失败时返回 `RootInaccessible`，由应用服务决定回退为全量扫描。
+- 扫描根是监控目录路径拼上子树路径。路径必须是监控根下的相对路径：公共入口先做词法检查（空串、绝对路径、`..` 一律拒绝），拼根后再确认规范化路径仍在监控根内；根目录验证失败时返回 `RootInaccessible`，由应用服务决定回退为全量扫描（ADR-0030）。新增公共入口必须复用同一校验函数。
 - 节点的 `path` 带上子树路径前缀，`depth` 从子树根的深度开始。
 - 硬链接集合只覆盖这棵子树（[ADR-0011](../decision/0011-subtree-refresh-storage.md)）；Top-N 候选与独立 inode 集合也只覆盖这棵子树（ADR-0020）。
 

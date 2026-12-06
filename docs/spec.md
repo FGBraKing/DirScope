@@ -164,7 +164,7 @@ V-01 至 V-06 已于 2026-12-05 在 macOS/APFS 上完成，结论并入 2.2 与 
 | 3 | 部分失败（扫描有不完整或失败的目录；add 有部分路径失败） |
 | 130 | 被 Ctrl-C 中断 |
 
-JSON 约定：顶层带 `schema_version`；大小同时给出整数字节和格式化字符串；估算值带 `estimated: true`；时间用 RFC 3339 UTC。
+JSON 约定：顶层带 `schema_version`；`ok` 跟随退出码，非 0 退出码（含部分失败）一律为 `false`，部分失败的明细仍在 `data` 中；大小同时给出整数字节和格式化字符串；估算值带 `estimated: true`；时间用 RFC 3339 UTC。
 
 CLI 与 TUI 必须经过同一个应用服务层，不允许各自实现业务规则。
 

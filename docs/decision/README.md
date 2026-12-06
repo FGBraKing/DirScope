@@ -32,6 +32,10 @@
 | [ADR-0024](./0024-cli-deferred-check.md) | CLI 延后检查与显式 check 命令 | 已确认（2026-12-06） | 普通 CLI 子命令跳过整库检查；`dirscope check` 显式同步检查 |
 | [ADR-0025](./0025-scan-memory-budget.md) | 扫描内存预算改为按目录数计量的存活堆口径 | 已确认（2026-12-06） | 以每目录存活堆字节取代 30% 相对下降目标；TD-02 以"目标被取代"关闭 |
 | [ADR-0026](./0026-unified-default-directory.md) | 统一默认配置与数据目录为 `~/.dirscope` | 已确认（2026-12-06） | 全平台统一到 `$HOME/.dirscope`，不再使用平台惯例位置 |
+| [ADR-0027](./0027-cli-json-failure-contract.md) | `--json` 信封的 `ok` 跟随退出码 | 已确认（2026-12-06） | 非 0 退出码一律 `ok:false`，部分失败保留 `data` 明细 |
+| [ADR-0028](./0028-cancel-semantics.md) | `cancel()` 表示已请求取消，提交前复查 | 已确认（2026-12-06） | 取消后不落库；CLI 的 SIGINT 先取消再退出 130 |
+| [ADR-0029](./0029-persist-error-kind-counts.md) | 持久化 `ErrorList.by_kind` | 已确认（2026-12-06） | 分类计数随快照落库，`sum(by_kind)==total`；schema 递增 |
+| [ADR-0030](./0030-subtree-path-validation.md) | 子树路径在公共入口校验，不引入 newtype | 已确认（2026-12-06） | 拒绝空/绝对/`..` 路径，保持 `ScanScope` 公开形状 |
 
 ## 状态流转
 
