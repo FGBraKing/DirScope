@@ -21,6 +21,8 @@ pub enum UiEvent {
     Scan(ScanEvent),
     /// Result of the integrity check deferred until after the first frame.
     Integrity(Result<(), String>),
+    /// The input thread stopped after a terminal error; the main loop must not wait forever.
+    InputFailed(String),
 }
 
 /// Spawns the input thread, sending key presses, pastes, and resizes to the channel; emits a Tick every second while idle.
@@ -31,43 +33,63 @@ pub fn spawn_input_thread(
     stop: Arc<AtomicBool>,
 ) -> std::thread::JoinHandle<()> {
     std::thread::spawn(move || {
-        let mut last_tick = Instant::now();
-        loop {
-            if stop.load(Ordering::SeqCst) {
-                break;
-            }
-            match crossterm::event::poll(Duration::from_millis(200)) {
-                Ok(true) => match crossterm::event::read() {
-                    Ok(crossterm::event::Event::Key(key)) => {
-                        if tx.send(UiEvent::Key(key)).is_err() {
-                            break;
-                        }
-                    }
-                    Ok(crossterm::event::Event::Paste(text)) => {
-                        if tx.send(UiEvent::Paste(text)).is_err() {
-                            break;
-                        }
-                    }
-                    Ok(crossterm::event::Event::Resize(width, height)) => {
-                        if tx.send(UiEvent::Resize(width, height)).is_err() {
-                            break;
-                        }
-                    }
-                    Ok(_) => {}
-                    Err(_) => break,
-                },
-                Ok(false) => {
-                    if last_tick.elapsed() >= Duration::from_secs(1)
-                        && tx.send(UiEvent::Tick).is_err()
-                    {
+        input_loop(tx, stop, crossterm::event::poll, crossterm::event::read);
+    })
+}
+
+/// The input loop with injectable terminal functions, so a poll/read failure can be reproduced
+/// deterministically. On an error it emits `InputFailed` before exiting; the sender is still held
+/// by the service, so channel closure alone would never wake the main loop.
+fn input_loop<P, R>(tx: Sender<UiEvent>, stop: Arc<AtomicBool>, mut poll: P, mut read: R)
+where
+    P: FnMut(Duration) -> std::io::Result<bool>,
+    R: FnMut() -> std::io::Result<crossterm::event::Event>,
+{
+    let mut last_tick = Instant::now();
+    loop {
+        if stop.load(Ordering::SeqCst) {
+            break;
+        }
+        match poll(Duration::from_millis(200)) {
+            Ok(true) => match read() {
+                Ok(crossterm::event::Event::Key(key)) => {
+                    if tx.send(UiEvent::Key(key)).is_err() {
                         break;
                     }
-                    last_tick = Instant::now();
                 }
-                Err(_) => break,
+                Ok(crossterm::event::Event::Paste(text)) => {
+                    if tx.send(UiEvent::Paste(text)).is_err() {
+                        break;
+                    }
+                }
+                Ok(crossterm::event::Event::Resize(width, height)) => {
+                    if tx.send(UiEvent::Resize(width, height)).is_err() {
+                        break;
+                    }
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    let _ = tx.send(UiEvent::InputFailed(format!(
+                        "terminal read failed: {error}"
+                    )));
+                    break;
+                }
+            },
+            Ok(false) => {
+                if last_tick.elapsed() >= Duration::from_secs(1) && tx.send(UiEvent::Tick).is_err()
+                {
+                    break;
+                }
+                last_tick = Instant::now();
+            }
+            Err(error) => {
+                let _ = tx.send(UiEvent::InputFailed(format!(
+                    "terminal poll failed: {error}"
+                )));
+                break;
             }
         }
-    })
+    }
 }
 
 /// Bridges scan events to the UI event channel.
@@ -104,6 +126,45 @@ mod tests {
     use super::*;
     use std::sync::mpsc;
     use std::thread;
+
+    #[test]
+    fn input_thread_reports_poll_failure_before_exiting() {
+        let (tx, rx) = mpsc::channel::<UiEvent>();
+        let stop = Arc::new(AtomicBool::new(false));
+        let poll_error = |_| Err(std::io::Error::other("injected poll failure"));
+        let read_ok = || {
+            Ok(crossterm::event::Event::Key(
+                crossterm::event::KeyEvent::new(
+                    crossterm::event::KeyCode::Char('x'),
+                    crossterm::event::KeyModifiers::empty(),
+                ),
+            ))
+        };
+        input_loop(tx, stop, poll_error, read_ok);
+
+        match rx.try_recv() {
+            Ok(UiEvent::InputFailed(reason)) => {
+                assert!(reason.contains("poll failed"), "{reason}");
+            }
+            _ => panic!("input failure must be reported explicitly"),
+        }
+    }
+
+    #[test]
+    fn input_thread_reports_read_failure_before_exiting() {
+        let (tx, rx) = mpsc::channel::<UiEvent>();
+        let stop = Arc::new(AtomicBool::new(false));
+        let poll_ok = |_| Ok(true);
+        let read_error = || Err(std::io::Error::other("injected read failure"));
+        input_loop(tx, stop, poll_ok, read_error);
+
+        match rx.try_recv() {
+            Ok(UiEvent::InputFailed(reason)) => {
+                assert!(reason.contains("read failed"), "{reason}");
+            }
+            _ => panic!("input failure must be reported explicitly"),
+        }
+    }
 
     #[test]
     fn scan_bridge_stops_within_a_second_while_sender_is_held() {

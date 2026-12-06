@@ -19,7 +19,7 @@ pub mod widgets;
 use std::io::{self, stdout};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::Duration;
 
 use crossterm::execute;
@@ -145,10 +145,14 @@ where
             terminal.draw(|frame| render::render(frame, &app))?;
             app.dirty = false;
         }
-        let Some(event) = rx.recv().ok() else {
-            break;
-        };
-        app.handle(event);
+        // A dead input thread leaves the channel open (the service holds a sender), so an
+        // unbounded recv() could block forever. Wake periodically to observe app.quit, which
+        // InputFailed sets when the terminal can no longer produce events.
+        match rx.recv_timeout(Duration::from_millis(200)) {
+            Ok(event) => app.handle(event),
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => break,
+        }
         // Coalesces queued events into a single redraw.
         while let Ok(event) = rx.try_recv() {
             app.handle(event);
@@ -275,6 +279,34 @@ mod tests {
         assert!(
             text.contains("DirScope"),
             "first frame must render before any key press: {text}"
+        );
+    }
+
+    #[test]
+    fn input_failure_exits_the_event_loop_while_sender_is_held() {
+        use ratatui::backend::TestBackend;
+        let temp = tempfile::tempdir().expect("temp dir");
+        let paths = AppPaths::new(
+            temp.path().join("config.toml"),
+            temp.path().join("watchlist.toml"),
+            temp.path().to_path_buf(),
+        );
+        let (service, _) = AppService::open(paths, &RunOverrides::default()).expect("service");
+        let preferences = service.display_preferences();
+        let mut app = App::new(service, (80, 24), preferences, crate::theme::Theme::plain());
+        app.dirty = false;
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).expect("terminal");
+        let (tx, rx) = mpsc::channel::<UiEvent>();
+        // Keep the sender alive to simulate the service-held channel of a dead input thread.
+        tx.send(UiEvent::InputFailed("terminal poll failed".to_owned()))
+            .expect("send");
+
+        let started = Instant::now();
+        event_loop(&mut terminal, app, rx).expect("event loop");
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "the loop must exit promptly on input failure: {:?}",
+            started.elapsed()
         );
     }
 

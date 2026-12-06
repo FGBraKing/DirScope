@@ -280,6 +280,11 @@ impl App {
                 ));
                 self.dirty = true;
             }
+            UiEvent::InputFailed(reason) => {
+                self.notice = Some(format!("{}: {}", strings::INPUT_FAILED, reason));
+                self.quit = true;
+                self.dirty = true;
+            }
             UiEvent::Scan(ScanEvent::Progress { watch_id, progress }) => {
                 self.scan_progress.insert(watch_id, progress);
                 self.refresh_overview();

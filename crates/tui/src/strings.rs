@@ -74,6 +74,8 @@ pub const SCAN_FAILED: &str = "scan failed";
 pub const INTEGRITY_FAILED: &str = "cache check failed";
 /// Recovery advice shown with the integrity failure notice.
 pub const RECOVER_HINT: &str = "restart with --recover-cache";
+/// Prefix for a terminal input failure that forces the UI to exit.
+pub const INPUT_FAILED: &str = "input failed";
 /// Scan-cancellation message.
 pub const SCAN_CANCEL_REQUESTED: &str = "cancel requested";
 /// Message when there is no scan to cancel.
