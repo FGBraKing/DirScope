@@ -619,12 +619,17 @@ impl ScanEngine {
         visit: &mut DirVisit,
         state: &mut WalkState,
     ) {
-        let relative = join_path(parent_relative, &stat.name);
-
         if !self.policy.include_hidden && stat.name.starts_with('.') {
             return;
         }
-        if is_excluded(&self.policy.exclude, &relative) {
+        // A relative path is only needed by exclusion rules and by directory nodes.
+        // Plain files under the default (empty) exclude list need no per-entry allocation.
+        let relative =
+            (!self.policy.exclude.is_empty()).then(|| join_path(parent_relative, &stat.name));
+        if relative
+            .as_deref()
+            .is_some_and(|relative| is_excluded(&self.policy.exclude, relative))
+        {
             visit.own.excluded += 1;
             return;
         }
@@ -688,11 +693,19 @@ impl ScanEngine {
                 ctx.counter
                     .add_entry(stat.blocks.unwrap_or(stat.size).saturating_mul(512), false);
                 let actual_path = parent_path.join(&stat.name);
+                let relative = relative.unwrap_or_else(|| join_path(parent_relative, &stat.name));
+                let child_ancestors = if self.policy.follow_symlinks {
+                    extend_ancestors(ancestors, stat.inode)
+                } else {
+                    // Without symlink following no cycle can occur; share one empty stack
+                    // instead of allocating a fresh Vec for every directory.
+                    Arc::clone(&ctx.root_ancestors)
+                };
                 visit.children.push(Child {
                     name: stat.name,
                     relative,
                     actual_path,
-                    ancestors: extend_ancestors(ancestors, stat.inode),
+                    ancestors: child_ancestors,
                     mount_skipped,
                 });
             }
@@ -702,6 +715,7 @@ impl ScanEngine {
                 if !self.policy.follow_symlinks {
                     return;
                 }
+                let relative = relative.unwrap_or_else(|| join_path(parent_relative, &stat.name));
                 let link_path = parent_path.join(&stat.name);
                 let follow = match self.backend.stat_follow(&link_path) {
                     Ok(follow) => follow,

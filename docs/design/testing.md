@@ -178,6 +178,7 @@ fn snapshot(name: &str, size: (u16, u16), script: &[Action])
 - 吞吐、聚合耗时、提交耗时用 `/usr/bin/time` 加进程内探针测量（决策 12：不引入 criterion）；并发度取 1、2、4、8。
 - 暖缓存：重复扫描同一棵树。冷缓存：每次生成一棵新的树，首次扫描就是冷缓存。macOS 上清缓存需要管理员权限，不作为常规手段。
 - 峰值内存：macOS 用 `/usr/bin/time -l`，Linux 用 `/usr/bin/time -v`。
+- 常驻分配剖析：macOS 在扫描进行中用 `heap -s -H <pid>` 读物理占用、`vmmap -summary <pid>` 读脏页；调用栈用 `MallocStackLogging=1` 启动后以 `malloc_history -invert -callTree` 取样。`maxrss` 含大量干净映射页，只作同环境下的 A/B 相对对照，不作验收尺子。
 - 对照：在同一棵树上运行 `du -s`，记录耗时，作为"同一数量级"的参照。
 - 产物：Phase 5 的基准报告，结论回填 roadmap.md 与 oq.md。
 
