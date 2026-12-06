@@ -15,7 +15,7 @@ use crate::domain::{
 use crate::fs::FsBackend;
 use crate::scan::ScanEngine;
 use crate::scan::policy::{ScanPolicy, build_exclude};
-use crate::storage::Store;
+use crate::storage::{StorageError, Store};
 
 /// Internal state of the application service. Implements `ScanExecutor` to run real scans.
 pub(super) struct Inner {
@@ -78,22 +78,30 @@ impl Inner {
         })
     }
 
+    /// Record a failed attempt without letting a storage failure replace the original error.
+    fn record_failure(&self, watch_id: &WatchId, status: ScanState, message: &str) {
+        let _ = self
+            .store
+            .record_attempt(watch_id, status, Some(message), self.clock.now());
+    }
+
     /// Record fatal errors consistently and convert them into service errors.
     fn fail_scan(&self, watch_id: &WatchId, error: ScanFatalError) -> ServiceError {
         let (status, message) = match &error {
-            ScanFatalError::Cancelled => (ScanState::Cancelled, Some("scan cancelled".to_owned())),
-            other => (ScanState::Failed, Some(other.to_string())),
+            ScanFatalError::Cancelled => (ScanState::Cancelled, "scan cancelled".to_owned()),
+            other => (ScanState::Failed, other.to_string()),
         };
-        match self
-            .store
-            .record_attempt(watch_id, status, message.as_deref(), self.clock.now())
-        {
-            Ok(()) => match error {
-                ScanFatalError::Cancelled => ServiceError::Cancelled,
-                other => ServiceError::Scan(other),
-            },
-            Err(error) => ServiceError::Storage(error),
+        self.record_failure(watch_id, status, &message);
+        match error {
+            ScanFatalError::Cancelled => ServiceError::Cancelled,
+            other => ServiceError::Scan(other),
         }
+    }
+
+    /// Record a commit failure, then return the original storage error.
+    fn fail_commit(&self, watch_id: &WatchId, error: StorageError) -> ServiceError {
+        self.record_failure(watch_id, ScanState::Failed, &error.to_string());
+        ServiceError::Storage(error)
     }
 
     /// Reject subtree paths that are empty, absolute, or try to escape the watch root.
@@ -194,11 +202,14 @@ impl Inner {
 
         let retain = self.config.history.retain;
         let meta = match effective_scope.clone() {
-            ScanScope::Full => self.store.commit_full_scan(watch_id, &outcome, retain)?,
+            ScanScope::Full => self
+                .store
+                .commit_full_scan(watch_id, &outcome, retain)
+                .map_err(|error| self.fail_commit(watch_id, error))?,
             ScanScope::Subtree { .. } => match self.store.apply_subtree_refresh(watch_id, &outcome)
             {
                 Ok(meta) => meta,
-                Err(crate::storage::StorageError::NotFound) => {
+                Err(StorageError::NotFound) => {
                     // When the subtree path is absent from the current snapshot, fall back only once here as well.
                     let mut full = match run_scan(ScanScope::Full) {
                         Ok(full) => full,
@@ -210,9 +221,11 @@ impl Inner {
                     full.config_digest = digest.clone();
                     outcome = full;
                     effective_scope = ScanScope::Full;
-                    self.store.commit_full_scan(watch_id, &outcome, retain)?
+                    self.store
+                        .commit_full_scan(watch_id, &outcome, retain)
+                        .map_err(|error| self.fail_commit(watch_id, error))?
                 }
-                Err(error) => return Err(ServiceError::Storage(error)),
+                Err(error) => return Err(self.fail_commit(watch_id, error)),
             },
         };
 

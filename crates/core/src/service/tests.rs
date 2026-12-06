@@ -273,6 +273,74 @@ fn service_failed_scan_records_attempt_at_injected_time() {
 }
 
 #[test]
+fn service_commit_failure_records_attempt_and_keeps_storage_error() {
+    let fs = MemFs::builder().dir("/w").file("/w/a.txt", 100).build();
+    let (app, store, dir) = service_with_store(fs, AppConfig::default());
+    let id = add(&app, "/w");
+    app.scan_blocking(&id, ScanScope::Full, &mut |_| {})
+        .expect("first scan");
+    // Fail the INSERT INTO scans of the next commit through a separate connection.
+    let connection = rusqlite::Connection::open(dir.path().join("dirscope.db")).expect("db");
+    connection
+        .execute_batch(
+            "CREATE TRIGGER fail_commit BEFORE INSERT ON scans
+             BEGIN SELECT RAISE(ABORT, 'injected commit failure'); END;",
+        )
+        .expect("trigger");
+    drop(connection);
+
+    let error = app
+        .scan_blocking(&id, ScanScope::Full, &mut |_| {})
+        .expect_err("commit must fail");
+    assert!(
+        matches!(error, ServiceError::Storage(_)),
+        "the original storage error must survive: {error:?}"
+    );
+    let status = store.watch_status(&id).expect("watch status");
+    assert_eq!(
+        status.last_attempt_status,
+        Some(ScanState::Failed),
+        "commit failure must be recorded as a failed attempt"
+    );
+    assert!(
+        status
+            .last_attempt_message
+            .as_deref()
+            .is_some_and(|message| message.contains("injected commit failure")),
+        "attempt message must explain the commit failure: {status:?}"
+    );
+}
+
+#[test]
+fn service_failed_scan_keeps_scan_error_when_attempt_recording_fails() {
+    let fs = MemFs::builder()
+        .dir("/w")
+        .file("/w/a.txt", 100)
+        .fail_after(2)
+        .build();
+    let (app, _store, dir) = service_with_store(fs, AppConfig::default());
+    let id = add(&app, "/w");
+    app.scan_blocking(&id, ScanScope::Full, &mut |_| {})
+        .expect("first scan");
+    let connection = rusqlite::Connection::open(dir.path().join("dirscope.db")).expect("db");
+    connection
+        .execute_batch(
+            "CREATE TRIGGER fail_attempt BEFORE UPDATE ON watch_state
+             BEGIN SELECT RAISE(ABORT, 'injected attempt failure'); END;",
+        )
+        .expect("trigger");
+    drop(connection);
+
+    let error = app
+        .scan_blocking(&id, ScanScope::Full, &mut |_| {})
+        .expect_err("second scan must fail");
+    assert!(
+        matches!(error, ServiceError::Scan(_)),
+        "record_attempt is best-effort; the scan error must survive: {error:?}"
+    );
+}
+
+#[test]
 fn service_error_kind_counts_cover_the_whole_snapshot() {
     let (app, store, _dir) =
         service_with_store(MemFs::builder().dir("/w").build(), AppConfig::default());
