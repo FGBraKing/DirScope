@@ -50,6 +50,6 @@
 
 ## 5. 持续集成
 
-MVP 阶段不强制。如果引入，建议在 macOS 与 Linux 两个平台的最新版上跑格式检查、lint、全部测试三项，与第 2 节"步骤完成"的内容一致。
+CI 已引入且仅 `workflow_dispatch` 手动触发，平台收敛为 `ubuntu-latest`，步骤为 fmt、clippy、test、check-docs，与第 2 节"步骤完成"的内容一致。macOS 不再列入 CI 需求，按本地开发门禁执行。
 
-Linux 门禁按 [oq.md](../oq.md) 的 OQ-11：用 `ssh <linux-host>` 远程的 Ubuntu，把仓库复制到临时目录后跑检查，不修改系统环境、不跑高负载压测，结束后清理临时目录。
+Linux 门禁以 CI 的 Ubuntu runner 为准；[oq.md](../oq.md) 的 OQ-11 记录保留为早期远程验证环境，不再作为日常门禁方式。

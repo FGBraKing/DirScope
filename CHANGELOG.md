@@ -4,7 +4,9 @@
 
 ## [Unreleased]
 
-无。
+### Changed
+
+- CI 自动化门禁收敛为仅 Ubuntu（`ubuntu-latest`）；macOS 不再作为 CI 平台要求。
 
 ## [0.2.1] - 2026-12-06
 
@@ -37,7 +39,7 @@
 - 离线只读的目录占用查看器：监控目录、扫描计量、CLI 与终端界面。
 - 运行期定时刷新、有界历史快照与详情弹层趋势、面包屑导航、每目录 Top-N 大文件。
 - 符号链接跟随与环检测、受保护路径的授权提示、双方言 DDL 与 schema v2。
-- macOS 与 Ubuntu 双平台门禁。
+- macOS 与 Ubuntu 双平台门禁（当时配置；现已收敛为仅 Ubuntu）。
 
 ### Changed
 

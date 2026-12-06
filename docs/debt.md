@@ -50,7 +50,7 @@
 
 ### TD-03 CI 推送与跨平台门禁
 
-`.github/workflows/ci.yml` 覆盖 macOS 与 Ubuntu 的 fmt、clippy、test、check-docs，触发方式仅为 `workflow_dispatch`，普通 push 与 PR 不消耗 CI 额度。workflow 已随 v0.2.1 推送到远端。首轮手动 dispatch（run `47618677537`）在 Ubuntu 的硬链接用例上暴露 4 KiB 差额：测试把监控根目录自身的 `st_blocks` 算进 `du`，而 DirScope 按 ADR-0013 把它计入未扫描的父目录；修正测试比较口径（commit `fe76435`）后，第二轮手动 dispatch（run `47619352045`）在两个平台上四项门禁全部通过。验收记录见[验收记录](./reviews/2026-12-05-acceptance.md) §12.1。Linux 手工验收仍按业主决定取消；这里验证的是远端自动化门禁。该债务已关闭并从第 1 章清单移除。
+`.github/workflows/ci.yml` 初版覆盖 macOS 与 Ubuntu 的 fmt、clippy、test、check-docs，触发方式仅为 `workflow_dispatch`，普通 push 与 PR 不消耗 CI 额度。workflow 已随 v0.2.1 推送到远端。首轮手动 dispatch（run `47618677537`）在 Ubuntu 的硬链接用例上暴露 4 KiB 差额：测试把监控根目录自身的 `st_blocks` 算进 `du`，而 DirScope 按 ADR-0013 把它计入未扫描的父目录；修正测试比较口径（commit `fe76435`）后，第二轮手动 dispatch（run `47619352045`）在两个平台上四项门禁全部通过。验收记录见[验收记录](./reviews/2026-12-05-acceptance.md) §12.1。2026-12-06 后续按业主决定，CI 平台收敛为仅 Ubuntu，macOS 不再列入自动化门禁；四项门禁与手动触发方式不变。Linux 手工验收仍按业主决定取消；这里验证的是远端自动化门禁。该债务已关闭并从第 1 章清单移除。
 
 ### TD-04 未验证的手测契约
 
