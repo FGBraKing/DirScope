@@ -159,8 +159,35 @@
 
 Linux 上首次运行 7-1 至 7-6 之后测试的结果：**待验证**。workflow 只有推送到远端后才生效，推送需业主授权；待两个平台的工作流跑完后把结果回填本节。
 
+### 12.2 自动化补缺（2026-12-06）
+
+两项新用例已加入 `crates/cli/tests/cli.rs`，走真实二进制与 RealFs：
+
+| 用例 | 结果 | 证据 |
+|---|---|---|
+| 含大量硬链接的目录 | 通过 | `scan_many_hardlinks_counts_once_and_matches_du`：1 个 64 KiB 文件加 64 个硬链接，扫描后的分配大小只计一次，与 `/usr/bin/du -sk` 的换算值逐字节一致 |
+| 目录失联后的合计 | 通过 | `detached_volume_watch_is_missing_excluded_and_recovers`：用 `hdiutil` 建 10 MiB 镜像、挂载、扫描、断开并移除挂载点；行显示 `missing`、合计排除该 watch，重新挂载后可再扫描 |
+
+实测确认了一个口径：失联的 watch 行保留上次快照的 `allocated_size`，被排除的是合计，与"显示失联、合计排除"的要求一致。
+
+全量门禁 252 项通过，原始输出见 [data/2026-12-06-acceptance-gaps-gates.txt][acceptance-gaps-gates]。
+
+### 12.3 待业主手测的清单（约 30 分钟）
+
+以下项目在自动化里无法可靠复现，留空由业主填写。观察结果未填的项保持"未验证"，不声称通过。
+
+| 项 | 操作 | 预期 | 观察结果 | 结论 |
+|---|---|---|---|---|
+| H-1 扫描中 `q`/`y` 退出 | 对大目录启动扫描，扫描进行中按 `q`，再按 `y` | 进程退出，终端恢复正常，提示符可见、无残留控制序列 |  | 未验证 |
+| H-2 扫描中 Ctrl-C/`y` 退出 | 对大目录启动扫描，扫描进行中按 Ctrl-C，再按 `y` | 退出码 130，终端恢复正常 |  | 未验证 |
+| H-3 首帧体感（NFR-P-01） | 有缓存时启动 `dirscope` 到总览出现 | 体感快速；请记录大致秒数 |  | 未验证 |
+| H-4 按键延迟（NFR-P-03） | 后台扫描期间按方向键与 `Enter` | 画面及时更新；请记录体感延迟 |  | 未验证 |
+| H-5 TCC 未授权提示 | 对未授权的 `~/Documents` 等目录添加并扫描 | TUI 与 CLI 给出去系统设置授权的提示 |  | 未验证 |
+| H-6 实体外置盘断开（可选） | 添加外置盘目录并扫描，拔盘后查看 | 行显示失联、合计排除，插回后可重扫；磁盘镜像用例已覆盖同类逻辑 |  | 未验证 |
+
 [top-n-gates]: ./data/2026-12-06-top-n-gates.txt
 [history-trend-gates]: ./data/2026-12-06-history-trend-gates.txt
 [symlink-following-gates]: ./data/2026-12-06-symlink-following-gates.txt
 [final-gates]: ./data/2026-12-06-final-gates.txt
 [v020-gates]: ./data/2026-12-06-v020-gates.txt
+[acceptance-gaps-gates]: ./data/2026-12-06-acceptance-gaps-gates.txt
