@@ -88,6 +88,8 @@ enum Command {
     },
     /// Show watch status.
     Status,
+    /// Verify the whole scan cache with a full integrity check.
+    Check,
     /// Print a storage report.
     Report {
         /// Watched directory to report; omit for all.
@@ -188,13 +190,16 @@ fn run(cli: Cli) -> i32 {
         return start_tui(&cli, paths);
     };
 
-    let (service, warnings) = match open_service(&paths, &overrides, cli.recover_cache, false) {
-        Ok(result) => result,
-        Err(failure) => {
-            eprintln!("{}", failure.message);
-            return failure.code;
-        }
-    };
+    // Only the explicit `check` command runs the whole-file integrity check at open.
+    let deferred_check = !matches!(cli.command.as_ref(), Some(Command::Check));
+    let (service, warnings) =
+        match open_service(&paths, &overrides, cli.recover_cache, deferred_check) {
+            Ok(result) => result,
+            Err(failure) => {
+                eprintln!("{}", failure.message);
+                return failure.code;
+            }
+        };
     if !cli.quiet {
         for warning in &warnings {
             eprintln!("warning: {warning}");
