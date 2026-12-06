@@ -149,7 +149,18 @@
 
 仍未验证：macOS 真实终端的首帧体感、按键延迟与逐一手测；Linux 手工验收（业主已取消）；真实 TCC 未授权目录、外置卷与跟随开启下的性能基准。
 
+## 12. v0.2 收口验证补记（2026-12-06）
+
+### 12.1 CI 配置与本地复核
+
+`.github/workflows/ci.yml` 已加入：矩阵 `macos-latest` 与 `ubuntu-latest`，步骤 fmt、clippy、test、check-docs，触发 `main` 与 `dev` 的 push 与 pull request；不缓存、不发布产物、不交叉编译。YAML 结构与触发条件已本地解析校验，矩阵与四步均正确。
+
+本地在 macOS 上复跑同样的四项门禁全部通过：250 项测试、54 个文档、188 个编号，原始输出见 [data/2026-12-06-v020-gates.txt][v020-gates]。
+
+Linux 上首次运行 7-1 至 7-6 之后测试的结果：**待验证**。workflow 只有推送到远端后才生效，推送需业主授权；待两个平台的工作流跑完后把结果回填本节。
+
 [top-n-gates]: ./data/2026-12-06-top-n-gates.txt
 [history-trend-gates]: ./data/2026-12-06-history-trend-gates.txt
 [symlink-following-gates]: ./data/2026-12-06-symlink-following-gates.txt
 [final-gates]: ./data/2026-12-06-final-gates.txt
+[v020-gates]: ./data/2026-12-06-v020-gates.txt
