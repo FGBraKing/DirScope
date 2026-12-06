@@ -22,13 +22,12 @@
 - **待验证**：动作已做，结果尚未确认。
 - **待决策**：是否执行需要业主确认（方向本身已明确）。
 
-债务完成后从本文删除，证据写入 [reviews/](./reviews/README.md) 或对应正式文档。若结论改变了目标，新增 decision/ 记录并同步相关规格。
+债务完成后从第 1 章清单删除，第 2 章明细保留结论与证据；证据写入 [reviews/](./reviews/README.md) 或对应正式文档。若结论改变了目标，新增 decision/ 记录并同步相关规格。
 
 ## 1. 债务清单
 
 | ID | 债务 | 状态 | 证据与去处 |
 |---|---|---|---|
-| TD-01 | TUI 启动时出现白屏，需要键盘激活才能进入 UI；NFR-P-01 本轮手测未通过 | 待验证 | 根因已定位并修复：事件循环先画首帧再阻塞等事件；回归测试修复前失败、修复后通过。仍需真实终端手测首帧，证据见[验收记录](./reviews/2026-12-05-acceptance.md) §12.5 |
 | TD-02 | NFR-M-02 的 30% 常驻分配下降未达成；两处单点优化只触及次要分配，DirNode 结构重构未做 | 待排期 | [基准报告](./reviews/2026-12-05-benchmark.md) §16；重构或修订 300 MB 目标时新增 ADR 并同步 NFR-M-02 |
 | TD-03 | CI workflow 已改为仅手动触发但未推送，Linux 上的门禁结果未验证 | 待决策 | 配置见 `.github/workflows/ci.yml`；推送后手动 dispatch 并把结果回填[验收记录](./reviews/2026-12-05-acceptance.md) §12.1 |
 | TD-04 | 手测未覆盖的契约：退出码（H-1、H-2）、TCC 未授权（H-5）、实体外置盘断开（H-6） | 待验证 | [验收记录](./reviews/2026-12-05-acceptance.md) §12.3；自动化覆盖部分逻辑，但不声称覆盖真实场景 |
@@ -42,7 +41,7 @@
 
 根因已定位：`crates/tui/src/lib.rs` 的事件循环原来先调用 `rx.recv()` 阻塞等事件，之后才检查 `app.dirty` 画帧；而 `App::new` 虽然把 `dirty` 置为 `true`，到来第一个按键或每 30 秒一次的 Tick 之前不会有任何事件，首帧因此一直不画。修复方式是把画帧移到阻塞之前，首帧随 `EnterAlternateScreen` 之后立即渲染。
 
-回归用例 `tests::first_frame_is_drawn_before_any_event` 用 TestBackend 造一条完全没有事件的通道：修复前缓冲区全空、测试失败，修复后首帧含标题、测试通过。TUI 全量测试通过。**真实终端手测仍未做**，NFR-P-01 保持未通过，直到业主在真实终端确认首帧。
+回归用例 `tests::first_frame_is_drawn_before_any_event` 用 TestBackend 造一条完全没有事件的通道：修复前缓冲区全空、测试失败，修复后首帧含标题、测试通过。TUI 全量测试通过。业主随后在真实终端复测：不按键即出现总览，首帧迅速，判定通过，证据见[验收记录](./reviews/2026-12-05-acceptance.md) §12.5；该债务已从第 1 章清单移除。
 
 首帧延迟随后也做了优化：整库 `quick_check` 在本机 412 MiB 缓存上实测 503 ms，按 [ADR-0023](./decision/0023-deferred-integrity-check.md) 改为 TUI 首帧后在后台执行，CLI 子命令仍同步检查。PTY 实测有缓存时首帧约 5 ms。
 
