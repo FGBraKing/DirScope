@@ -3,6 +3,8 @@
 DirScope 是一个离线运行的目录存储占用查看器：监控若干目录，扫描它们的存储占用，
 在终端里查看总览与目录浏览器。它对被监控目录**只读**：不会删除、移动或修改任何用户文件。
 
+版本变化见 [CHANGELOG.md](./CHANGELOG.md)。
+
 ## 从源码安装
 
 运行要求：Rust 1.100.1（见 `rust-toolchain.toml`）、C 编译器（macOS 上是 Xcode 命令行工具的 Apple clang，Linux 上是 GCC）、至少 80×24 的终端。程序离线运行，不需要账户或网络。macOS 与 Linux 都能构建。Linux 是"能构建、自动化测试通过"的支持级别（验证机是单核）：没有做过性能基准，也没有在真实终端里手测；格式检查、lint、全部测试于 2026-12-05 通过。
@@ -10,7 +12,7 @@ DirScope 是一个离线运行的目录存储占用查看器：监控若干目�
 ```bash
 git clone https://github.com/FGBraKing/DirScope.git
 cd DirScope
-git checkout v0.2.0
+git checkout v0.2.1
 cargo build --release
 ./target/release/dirscope --help
 ```

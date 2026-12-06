@@ -17,7 +17,7 @@ DirScope 离线运行，对被监控目录**只读**：不会删除、移动或�
 ```bash
 git clone https://github.com/FGBraKing/DirScope.git
 cd DirScope
-git checkout v0.2.0
+git checkout v0.2.1
 cargo build --release
 ./target/release/dirscope --help
 ```
