@@ -30,7 +30,7 @@
 |---|---|---|---|
 | TD-01 | TUI 启动时出现白屏，需要键盘激活才能进入 UI；NFR-P-01 本轮手测未通过 | 待验证 | 根因已定位并修复：事件循环先画首帧再阻塞等事件；回归测试修复前失败、修复后通过。仍需真实终端手测首帧，证据见[验收记录](./reviews/2026-12-05-acceptance.md) §12.5 |
 | TD-02 | NFR-M-02 的 30% 常驻分配下降未达成；两处单点优化只触及次要分配，DirNode 结构重构未做 | 待排期 | [基准报告](./reviews/2026-12-05-benchmark.md) §16；重构或修订 300 MB 目标时新增 ADR 并同步 NFR-M-02 |
-| TD-03 | CI workflow 已加入但未推送，Linux 上的门禁结果未验证 | 待决策 | 配置见 `.github/workflows/ci.yml`；推送后把结果回填[验收记录](./reviews/2026-12-05-acceptance.md) §12.1 |
+| TD-03 | CI workflow 已改为仅手动触发但未推送，Linux 上的门禁结果未验证 | 待决策 | 配置见 `.github/workflows/ci.yml`；推送后手动 dispatch 并把结果回填[验收记录](./reviews/2026-12-05-acceptance.md) §12.1 |
 | TD-04 | 手测未覆盖的契约：退出码（H-1、H-2）、TCC 未授权（H-5）、实体外置盘断开（H-6） | 待验证 | [验收记录](./reviews/2026-12-05-acceptance.md) §12.3；自动化覆盖部分逻辑，但不声称覆盖真实场景 |
 | TD-05 | 真实使用尚未进行，下一阶段目标由使用反馈决定 | 待验证 | 业主日常使用 1 至 2 周；期满后形成新计划或明确不加功能 |
 
@@ -50,7 +50,7 @@
 
 ### TD-03 CI 未推送
 
-`.github/workflows/ci.yml` 覆盖 macOS 与 Ubuntu 的 fmt、clippy、test、check-docs，YAML 与本地复跑已校验。业主决定暂缓推送，因此 workflow 未生效，Linux 上首次运行 7-1 至 7-6 之后测试的结果仍为待验证。推送后回填验收记录 §12.1；若暴露回归，只修到门禁通过，不扩大范围。
+`.github/workflows/ci.yml` 覆盖 macOS 与 Ubuntu 的 fmt、clippy、test、check-docs，YAML 与本地复跑已校验。触发方式已改为仅 `workflow_dispatch`：普通 push 与 PR 不再消耗 CI 额度，只在业主手动 dispatch 时运行。业主决定暂缓推送，因此 workflow 未生效，Linux 上首次运行 7-1 至 7-6 之后测试的结果仍为待验证。推送后手动 dispatch 并回填验收记录 §12.1；若暴露回归，只修到门禁通过，不扩大范围。
 
 ### TD-04 未验证的手测契约
 

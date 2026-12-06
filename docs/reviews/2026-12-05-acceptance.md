@@ -159,6 +159,8 @@
 
 Linux 上首次运行 7-1 至 7-6 之后测试的结果：**待验证**。workflow 只有推送到远端后才生效，推送需业主授权；待两个平台的工作流跑完后把结果回填本节。
 
+2026-12-06 后续调整：触发方式改为仅 `workflow_dispatch`，不再随 push 或 PR 自动运行，避免占用 CI 额度；action 与 Node 版本以 `.github/workflows/ci.yml` 为准。矩阵和四项门禁不变，workflow 仍未推送，上面关于 Linux 待验证的结论不变。
+
 ### 12.2 自动化补缺（2026-12-06）
 
 两项新用例已加入 `crates/cli/tests/cli.rs`，走真实二进制与 RealFs：
