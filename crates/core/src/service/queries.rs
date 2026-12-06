@@ -237,6 +237,9 @@ impl AppService {
                 "scan still running after reset timeout".to_owned(),
             ));
         }
+        // A blocking scan is not registered with the coordinator; bump the generation so any
+        // scan that started before this reset refuses to commit even if it is still running.
+        self.bump_generation();
         Ok(self.inner_store().reset()?)
     }
 }

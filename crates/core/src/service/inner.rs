@@ -1,6 +1,6 @@
 //! Internal state of the application service and the actual scan executor.
 
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::Instant;
 
@@ -27,6 +27,8 @@ pub(super) struct Inner {
     pub(super) clock: Arc<dyn Clock>,
     pub(super) jobs: usize,
     pub(super) stopping: AtomicBool,
+    /// Incremented by `reset_cache`; scans started before a reset must not commit afterwards.
+    pub(super) generation: AtomicU64,
 }
 
 impl Inner {
@@ -110,12 +112,17 @@ impl Inner {
         }
         let lock_file =
             std::fs::File::create(&lock_path).map_err(crate::storage::StorageError::from)?;
-        lock_file
-            .try_lock()
-            .map_err(|_| ServiceError::AlreadyScanning(watch_id.clone()))?;
+        lock_file.try_lock().map_err(|error| match error {
+            // Only a genuine "already locked" result means another scan owns the file.
+            std::fs::TryLockError::WouldBlock => ServiceError::AlreadyScanning(watch_id.clone()),
+            std::fs::TryLockError::Error(error) => {
+                ServiceError::Storage(crate::storage::StorageError::Io(error))
+            }
+        })?;
 
         let started = Instant::now();
         let started_at = self.clock.now();
+        let generation = self.generation.load(Ordering::SeqCst);
         let policy = self.policy_for(watch_id)?;
         let digest = config_digest(&policy);
         let root = {
@@ -153,6 +160,13 @@ impl Inner {
             }
             Err(error) => return Err(self.fail_scan(watch_id, error)),
         };
+        if cancel.is_set() {
+            return Err(self.fail_scan(watch_id, ScanFatalError::Cancelled));
+        }
+        if self.generation.load(Ordering::SeqCst) != generation {
+            // A reset ran while this scan was in flight; its result is stale and must not be committed.
+            return Err(self.fail_scan(watch_id, ScanFatalError::Cancelled));
+        }
         outcome.config_digest = digest.clone();
 
         let retain = self.config.history.retain;
@@ -167,6 +181,9 @@ impl Inner {
                         Ok(full) => full,
                         Err(error) => return Err(self.fail_scan(watch_id, error)),
                     };
+                    if cancel.is_set() || self.generation.load(Ordering::SeqCst) != generation {
+                        return Err(self.fail_scan(watch_id, ScanFatalError::Cancelled));
+                    }
                     full.config_digest = digest.clone();
                     outcome = full;
                     effective_scope = ScanScope::Full;

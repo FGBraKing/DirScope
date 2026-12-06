@@ -41,3 +41,11 @@
 - **修复前**：`jobs=1` 跨挂载点统计文件与字节；一次 worker panic 永久占用 `active` 槽位，整次扫描挂起。
 - **修复后**：`jobs=1/4` 对挂载点一致（`direct_files=0`、`logical_size=0`）；注入 panic 后立即返回 `internal error: scan worker panicked`。
 - **门禁**：`cargo fmt --all --check` 退出 0；`cargo clippy --workspace --all-targets -- -D warnings` 退出 0（按提示把 `match` 改为 `?`）；`cargo test --workspace` 为 5 + 26 + 188 + 20 + 40 + 1 doctest = 280 passed、0 failed；`node scripts/check-docs.mjs` → `文档校验通过（66 个文档，188 个已定义的编号）`。
+
+### P4 协调器生命周期与取消语义（CR-05、CR-06、CR-12、CR-19、CR-20）
+
+- **变更**：`enqueue` 在锁内复查 stop；`shutdown` 在同一临界区置位并清空队列，worker 与 scheduler 共用单一 deadline；执行器返回后复查取消令牌，late-cancel 不发布成功；`Inner` 增加 generation，reset 递增后旧扫描拒绝提交；`try_lock` 区分 `WouldBlock` 与其它 I/O 错误。
+- **失败测试先行**：`enqueue_racing_shutdown_leaves_no_queued_task` 用测试门闩固定交错，移除锁内复查后返回 `Ok(())` 并留下 Queued 任务；`late_cancel_is_not_reported_as_finished_success` 在移除令牌复查后收到 `Finished(Ok)`；`reset_during_blocking_scan_rejects_stale_commit` 在移除 generation 检查后提交成功；`shutdown_uses_one_deadline_for_worker_and_scheduler` 在恢复两段独立超时后耗时约 200 ms，超过 180 ms 断言。恢复修复后全部通过。
+- **修复前**：shutdown 与 enqueue 可交错留下永不完成的 Queued；late-cancel 同时返回 `cancel()==true` 与成功；reset 后旧扫描仍可提交；shutdown 总耗时可接近 2 倍 timeout；锁文件 I/O 错误被误报为已在扫描。
+- **修复后**：竞态 enqueue 被拒；late-cancel 记为失败；reset 后旧扫描按 Cancelled 处理并拒绝提交；shutdown 总耗时不超过一个 timeout；锁 I/O 错误保留底层原因。
+- **门禁**：`cargo fmt --all --check` 退出 0；`cargo clippy --workspace --all-targets -- -D warnings` 退出 0（按提示删除无用 helper、为测试门闩加类型别名）；`cargo test --workspace` 为 5 + 26 + 193 + 20 + 40 + 1 doctest = 285 passed、0 failed；`node scripts/check-docs.mjs` → `文档校验通过（66 个文档，188 个已定义的编号）`。

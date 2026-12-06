@@ -4,8 +4,8 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 
 use super::app::AppService;
 use super::views::SortKey;
@@ -15,6 +15,7 @@ use crate::domain::{
     EntryErrorKind, ErrorListBuilder, ScanFatalError, ScanScope, ScanState, Timestamp, WatchId,
 };
 use crate::fs::mem::MemFs;
+use crate::fs::{DeviceId, EntryError, EntryStat, FollowStat, FsBackend, PathInfo};
 use crate::storage::Store;
 use crate::storage::sqlite::SqliteStore;
 
@@ -47,6 +48,31 @@ fn service_with_store(
 fn service(fs: MemFs) -> (AppService, tempfile::TempDir) {
     let (app, _store, dir) = service_with_store(fs, AppConfig::default());
     (app, dir)
+}
+
+fn service_with_fs_backend(
+    fs: Arc<dyn FsBackend>,
+) -> (AppService, Arc<dyn Store>, tempfile::TempDir) {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let paths = AppPaths::new(
+        dir.path().join("config.toml"),
+        dir.path().join("watchlist.toml"),
+        dir.path().to_path_buf(),
+    );
+    let store: Arc<dyn Store> =
+        Arc::new(SqliteStore::open(&dir.path().join("dirscope.db")).expect("store"));
+    let clock = Arc::new(FixedClock::new(
+        Timestamp::from_nanoseconds(1_800_000_000_000_000_000).unwrap(),
+    ));
+    let app = AppService::with_dependencies(
+        paths,
+        AppConfig::default(),
+        Vec::new(),
+        Arc::clone(&store),
+        fs,
+        clock,
+    );
+    (app, store, dir)
 }
 
 fn outcome_at(finished_at: Timestamp) -> crate::domain::ScanOutcome {
@@ -543,7 +569,7 @@ fn service_running_scan_without_progress_is_running() {
 #[test]
 fn service_enqueue_and_cancel() {
     let fs = MemFs::builder().dir("/w").file("/w/a", 1).build();
-    let (app, _dir) = service(fs);
+    let (app, _store, _dir) = service_with_fs_backend(Arc::new(fs));
     let id = add(&app, "/w");
     app.enqueue_scan(&id, ScanScope::Full).expect("enqueue");
     assert!(app.cancel(&id));
@@ -565,6 +591,132 @@ fn service_enqueue_rejects_duplicate_scan() {
     );
     fs.release();
     app.shutdown(std::time::Duration::from_millis(100));
+}
+
+/// Wraps a filesystem so the first `read_dir` signals entry and waits for release.
+struct GatedFs {
+    inner: MemFs,
+    entered: Arc<(Mutex<bool>, Condvar)>,
+    release: Arc<(Mutex<bool>, Condvar)>,
+}
+
+type Gate = Arc<(Mutex<bool>, Condvar)>;
+
+impl GatedFs {
+    fn new(inner: MemFs) -> (Self, Gate, Gate) {
+        let entered = Arc::new((Mutex::new(false), Condvar::new()));
+        let release = Arc::new((Mutex::new(false), Condvar::new()));
+        (
+            Self {
+                inner,
+                entered: Arc::clone(&entered),
+                release: Arc::clone(&release),
+            },
+            entered,
+            release,
+        )
+    }
+}
+
+impl FsBackend for GatedFs {
+    fn stat_root(&self, path: &Path) -> Result<DeviceId, EntryError> {
+        self.inner.stat_root(path)
+    }
+
+    fn stat_path(&self, path: &Path) -> Result<PathInfo, EntryError> {
+        self.inner.stat_path(path)
+    }
+
+    fn stat_follow(&self, path: &Path) -> Result<FollowStat, EntryError> {
+        self.inner.stat_follow(path)
+    }
+
+    fn read_dir(
+        &self,
+        dir: &Path,
+    ) -> Result<Box<dyn Iterator<Item = Result<EntryStat, EntryError>> + Send>, EntryError> {
+        {
+            let (lock, cvar) = &*self.entered;
+            let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+            *guard = true;
+            cvar.notify_all();
+        }
+        let (lock, cvar) = &*self.release;
+        let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        while !*guard {
+            guard = cvar.wait(guard).unwrap_or_else(|e| e.into_inner());
+        }
+        self.inner.read_dir(dir)
+    }
+
+    fn canonicalize(&self, path: &Path) -> Result<PathBuf, std::io::Error> {
+        self.inner.canonicalize(path)
+    }
+
+    fn same_device(&self, a: DeviceId, b: DeviceId) -> bool {
+        self.inner.same_device(a, b)
+    }
+}
+
+fn wait_for_gate(gate: &Arc<(Mutex<bool>, Condvar)>) {
+    let (lock, cvar) = &**gate;
+    let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+    while !*guard {
+        guard = cvar.wait(guard).unwrap_or_else(|e| e.into_inner());
+    }
+}
+
+fn open_gate(gate: &Arc<(Mutex<bool>, Condvar)>) {
+    let (lock, cvar) = &**gate;
+    let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+    *guard = true;
+    cvar.notify_all();
+}
+
+#[test]
+fn blocking_scan_cancelled_before_commit_does_not_publish_snapshot() {
+    let inner = MemFs::builder().dir("/w").file("/w/a", 100).build();
+    let (fs, entered, release) = GatedFs::new(inner);
+    let (app, _store, _dir) = service_with_fs_backend(Arc::new(fs));
+    let id = add(&app, "/w");
+    app.enqueue_scan(&id, ScanScope::Full).expect("enqueue");
+    wait_for_gate(&entered);
+    // Cancel while the worker is reading: no snapshot may be published through this path.
+    assert!(app.cancel(&id), "active scan must accept cancellation");
+    open_gate(&release);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while app.inner_store_snapshots(&id).expect("snapshots").is_some()
+        && std::time::Instant::now() < deadline
+    {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(
+        app.inner_store_snapshots(&id).expect("snapshots").is_none(),
+        "a cancelled scan must not publish a snapshot"
+    );
+    app.shutdown(std::time::Duration::from_millis(100));
+}
+
+#[test]
+fn reset_during_blocking_scan_rejects_stale_commit() {
+    let inner = MemFs::builder().dir("/w").file("/w/a", 100).build();
+    let (fs, entered, release) = GatedFs::new(inner);
+    let (app, _store, _dir) = service_with_fs_backend(Arc::new(fs));
+    let id = add(&app, "/w");
+    let worker = app.clone();
+    let worker_id = id.clone();
+    let handle =
+        std::thread::spawn(move || worker.scan_blocking(&worker_id, ScanScope::Full, &mut |_| {}));
+    wait_for_gate(&entered);
+    // Simulate the reset generation bump that a reset after the scan started performs.
+    app.bump_generation();
+    open_gate(&release);
+    let result = handle.join().expect("scan thread");
+    assert!(
+        matches!(result, Err(ServiceError::Cancelled)),
+        "stale scan must be rejected after reset: {result:?}"
+    );
+    assert!(app.inner_store_snapshots(&id).expect("snapshots").is_none());
 }
 
 #[test]

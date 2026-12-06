@@ -84,6 +84,7 @@ impl AppService {
             clock,
             jobs: overrides.jobs.unwrap_or(0),
             stopping: std::sync::atomic::AtomicBool::new(false),
+            generation: std::sync::atomic::AtomicU64::new(0),
         });
         let coordinator = ScanCoordinator::new(inner.clone());
         Ok((Self { inner, coordinator }, warnings))
@@ -116,6 +117,7 @@ impl AppService {
             clock,
             jobs: 1,
             stopping: std::sync::atomic::AtomicBool::new(false),
+            generation: std::sync::atomic::AtomicU64::new(0),
         });
         let coordinator = ScanCoordinator::new(inner.clone());
         Self { inner, coordinator }
@@ -495,6 +497,12 @@ impl AppService {
 impl AppService {
     pub(super) fn inner_store(&self) -> &Arc<dyn Store> {
         &self.inner.store
+    }
+
+    pub(super) fn bump_generation(&self) {
+        self.inner
+            .generation
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     }
 
     pub(super) fn inner_config(&self) -> &crate::config::app_config::AppConfig {

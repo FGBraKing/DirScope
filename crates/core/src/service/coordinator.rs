@@ -71,19 +71,26 @@ pub struct ScanCoordinator {
     stop: Arc<AtomicBool>,
     worker: Arc<Mutex<Option<JoinHandle<()>>>>,
     scheduler: Arc<Mutex<Option<JoinHandle<()>>>>,
+    /// Test-only gates to hold an enqueue between its early stop check and the state lock.
+    #[cfg(test)]
+    enqueue_gate: Option<(TestGate, TestGate)>,
 }
 
-fn join_within(handle: Option<JoinHandle<()>>, timeout: Duration) -> bool {
+#[cfg(test)]
+type TestGate = Arc<(Mutex<bool>, Condvar)>;
+
+fn join_until(handle: Option<JoinHandle<()>>, deadline: Instant) -> bool {
     let Some(handle) = handle else {
         return true;
     };
-    let deadline = Instant::now() + timeout;
     while Instant::now() < deadline {
         if handle.is_finished() {
             let _ = handle.join();
             return true;
         }
-        thread::sleep(Duration::from_millis(5));
+        thread::sleep(
+            Duration::from_millis(5).min(deadline.saturating_duration_since(Instant::now())),
+        );
     }
     false
 }
@@ -98,6 +105,8 @@ impl ScanCoordinator {
             stop: Arc::new(AtomicBool::new(false)),
             worker: Arc::new(Mutex::new(None)),
             scheduler: Arc::new(Mutex::new(None)),
+            #[cfg(test)]
+            enqueue_gate: None,
         }
     }
 
@@ -139,8 +148,29 @@ impl ScanCoordinator {
                 "coordinator is shutting down".to_owned(),
             ));
         }
+        #[cfg(test)]
+        if let Some((checked, proceed)) = &self.enqueue_gate {
+            {
+                let (lock, cvar) = &**checked;
+                let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+                *guard = true;
+                cvar.notify_all();
+            }
+            let (lock, cvar) = &**proceed;
+            let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+            while !*guard {
+                guard = cvar.wait(guard).unwrap_or_else(|e| e.into_inner());
+            }
+        }
         let (lock, condvar) = &*self.state;
         let mut state = lock.lock().unwrap_or_else(|e| e.into_inner());
+        // `stop` can be set between the early check and acquiring the lock; recheck here so an
+        // enqueue racing shutdown cannot leave a task queued after `cancel_all` has drained it.
+        if self.stop.load(Ordering::SeqCst) {
+            return Err(ServiceError::Message(
+                "coordinator is shutting down".to_owned(),
+            ));
+        }
         if state.queued_or_running.contains(&watch_id) {
             return Err(ServiceError::AlreadyScanning(watch_id));
         }
@@ -246,11 +276,36 @@ impl ScanCoordinator {
         }
     }
 
-    /// Stop the scheduling thread, waiting up to `timeout`. Returns false on timeout.
+    /// Stop the scheduling thread, waiting up to `timeout` in total. Returns false on timeout.
     pub fn shutdown(&self, timeout: Duration) -> bool {
-        self.stop.store(true, Ordering::SeqCst);
-        self.cancel_all();
-        let (_, condvar) = &*self.state;
+        let (lock, condvar) = &*self.state;
+        {
+            // Set the flag and drain the queue in one critical section so a racing enqueue can
+            // never insert a task after `cancel_all` has finished.
+            let mut state = lock.lock().unwrap_or_else(|e| e.into_inner());
+            self.stop.store(true, Ordering::SeqCst);
+            let queued: Vec<WatchId> = state.queue.drain(..).map(|(id, _)| id).collect();
+            for id in &queued {
+                state.queued_or_running.remove(id);
+            }
+            drop(state);
+            for id in &queued {
+                self.emit(ScanEvent::Finished {
+                    watch_id: id.clone(),
+                    result: Err("scan cancelled".to_owned()),
+                });
+            }
+        }
+        if let Some((_, token, _)) = self
+            .state
+            .0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .active
+            .as_ref()
+        {
+            token.cancel();
+        }
         condvar.notify_all();
         let worker = self.worker.lock().unwrap_or_else(|e| e.into_inner()).take();
         let scheduler = self
@@ -258,7 +313,12 @@ impl ScanCoordinator {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .take();
-        join_within(worker, timeout) && join_within(scheduler, timeout)
+        // One shared deadline: a slow worker cannot hand the scheduler a fresh full timeout.
+        // One shared deadline: a slow worker cannot hand the scheduler a fresh full timeout.
+        let deadline = Instant::now() + timeout;
+        let worker_ok = join_until(worker, deadline);
+        let scheduler_ok = join_until(scheduler, deadline);
+        worker_ok && scheduler_ok
     }
 
     /// Total number of enqueued tasks, for test assertions.
@@ -340,9 +400,14 @@ impl ScanCoordinator {
                     })
             }));
             // An executor panic must not leave a directory stuck as "scanning"; convert it to a failure and clean up as usual.
-            let result = executed.unwrap_or_else(|_| {
+            let mut result = executed.unwrap_or_else(|_| {
                 Err(ServiceError::Message("scan executor panicked".to_owned()))
             });
+            // D-2: a cancel request arriving after the executor returned but before publication
+            // must not be reported as a successful finish.
+            if token.is_set() && result.is_ok() {
+                result = Err(ServiceError::Cancelled);
+            }
             {
                 let (lock, _) = &*self.state;
                 let mut state = lock.lock().unwrap_or_else(|e| e.into_inner());
@@ -453,6 +518,46 @@ mod tests {
         cvar.notify_all();
     }
 
+    fn wait_for_flag(gate: &Arc<(Mutex<bool>, Condvar)>) {
+        let (lock, cvar) = &**gate;
+        let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        while !*guard {
+            guard = cvar.wait(guard).unwrap_or_else(|e| e.into_inner());
+        }
+    }
+
+    fn open_gate(gate: &Arc<(Mutex<bool>, Condvar)>) {
+        let (lock, cvar) = &**gate;
+        let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+        *guard = true;
+        cvar.notify_all();
+    }
+
+    #[test]
+    fn enqueue_racing_shutdown_leaves_no_queued_task() {
+        let mut coordinator = ScanCoordinator::new(Arc::new(NoopExecutor));
+        let checked = Arc::new((Mutex::new(false), Condvar::new()));
+        let proceed = Arc::new((Mutex::new(false), Condvar::new()));
+        coordinator.enqueue_gate = Some((Arc::clone(&checked), Arc::clone(&proceed)));
+        let watch = WatchId::new();
+        let racing = coordinator.clone();
+        let handle = thread::spawn(move || racing.enqueue(watch, ScanScope::Full));
+        // The enqueue thread has passed its early stop check. Shut down (which drains the queue)
+        // before allowing it to acquire the state lock.
+        wait_for_flag(&checked);
+        assert!(coordinator.shutdown(Duration::from_millis(100)));
+        open_gate(&proceed);
+        let result = handle.join().expect("enqueue thread");
+        assert!(
+            matches!(result, Err(ServiceError::Message(_))),
+            "enqueue during shutdown must be rejected, got {result:?}"
+        );
+        assert!(
+            coordinator.active_scans().is_empty(),
+            "no task may stay queued after shutdown"
+        );
+    }
+
     #[test]
     fn coordinator_rejects_enqueue_after_shutdown() {
         let coordinator = ScanCoordinator::new(Arc::new(NoopExecutor));
@@ -512,6 +617,102 @@ mod tests {
         let stopped_at = coordinator.queued_count();
         thread::sleep(Duration::from_millis(100));
         assert_eq!(coordinator.queued_count(), stopped_at, "timer must stop");
+    }
+
+    /// Executor that cancels its token and still returns success, simulating a late cancel.
+    struct LateCancelExecutor;
+
+    impl ScanExecutor for LateCancelExecutor {
+        fn execute(
+            &self,
+            watch_id: &WatchId,
+            _scope: &ScanScope,
+            cancel: &CancelToken,
+            _emit: &dyn Fn(ProgressSnapshot),
+        ) -> Result<CommitSummary, ServiceError> {
+            cancel.cancel();
+            Ok(CommitSummary {
+                scan_id: 1,
+                watch_id: watch_id.clone(),
+                status: crate::domain::ScanState::Complete,
+                scope: ScanScope::Full,
+                totals: crate::domain::DirTotals::default(),
+                errors_total: 0,
+                duration: Duration::ZERO,
+            })
+        }
+    }
+
+    #[test]
+    fn late_cancel_is_not_reported_as_finished_success() {
+        let coordinator = ScanCoordinator::new(Arc::new(LateCancelExecutor));
+        let rx = coordinator.subscribe();
+        coordinator
+            .enqueue(WatchId::new(), ScanScope::Full)
+            .expect("enqueue");
+        let event = rx
+            .recv_timeout(Duration::from_secs(1))
+            .expect("finished event");
+        assert!(
+            matches!(event, ScanEvent::Finished { result: Err(_), .. }),
+            "late cancel must not publish a successful finish: {event:?}"
+        );
+        coordinator.shutdown(Duration::from_secs(1));
+    }
+
+    #[test]
+    fn shutdown_uses_one_deadline_for_worker_and_scheduler() {
+        let gate = Arc::new((Mutex::new((false, false)), Condvar::new()));
+        let provider_gate = Arc::new((Mutex::new(false), Condvar::new()));
+        let provider_entered = Arc::new((Mutex::new(false), Condvar::new()));
+        let coordinator = ScanCoordinator::new(Arc::new(BlockingExecutor {
+            gate: Arc::clone(&gate),
+        }));
+        let provider: WatchProvider = {
+            let provider_gate = Arc::clone(&provider_gate);
+            let provider_entered = Arc::clone(&provider_entered);
+            Arc::new(move || {
+                {
+                    let (lock, cvar) = &*provider_entered;
+                    let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+                    *guard = true;
+                    cvar.notify_all();
+                }
+                let (lock, cvar) = &*provider_gate;
+                let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+                while !*guard {
+                    guard = cvar.wait(guard).unwrap_or_else(|e| e.into_inner());
+                }
+                Vec::new()
+            })
+        };
+        coordinator.start_refresh(provider, Duration::from_millis(5));
+        coordinator
+            .enqueue(WatchId::new(), ScanScope::Full)
+            .expect("enqueue");
+        {
+            let (lock, cvar) = &*gate;
+            let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+            while !guard.0 {
+                guard = cvar.wait(guard).unwrap_or_else(|e| e.into_inner());
+            }
+        }
+        wait_for_flag(&provider_entered);
+        let begin = Instant::now();
+        assert!(!coordinator.shutdown(Duration::from_millis(100)));
+        assert!(
+            begin.elapsed() < Duration::from_millis(180),
+            "shutdown must share one deadline, took {:?}",
+            begin.elapsed()
+        );
+        {
+            let (lock, cvar) = &*gate;
+            let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+            guard.1 = true;
+            cvar.notify_all();
+        }
+        // Keep the provider blocked until after shutdown returns so the scheduler is stuck too.
+        drop(provider_gate);
     }
 
     #[test]
