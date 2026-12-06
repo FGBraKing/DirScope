@@ -452,12 +452,31 @@ fn confirm_quit_overlay_snapshot() {
 fn fatal_overlay_snapshot() {
     let dir = tempfile::tempdir().expect("temp dir");
     let mut app = app(service(dir.path()), (100, 24));
-    app.overlay = Some(UiOverlay::Fatal("database is corrupt".to_owned()));
+    app.overlay = Some(UiOverlay::Fatal {
+        message: "database is corrupt".to_owned(),
+        recoverable: true,
+    });
     let mut term = terminal(100, 24);
     let text = render_text(&mut term, &app);
     assert!(text.contains("Cannot start DirScope"), "{text}");
     assert!(text.contains("database is corrupt"), "{text}");
+    assert!(text.contains("reset cache"), "{text}");
     snapshot_support::assert_snapshot("fatal_overlay", &term);
+}
+
+#[test]
+fn fatal_overlay_hides_recover_hint_when_unrecoverable() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let mut app = app(service(dir.path()), (100, 24));
+    app.overlay = Some(UiOverlay::Fatal {
+        message: "schema is too new".to_owned(),
+        recoverable: false,
+    });
+    let mut term = terminal(100, 24);
+    let text = render_text(&mut term, &app);
+    assert!(text.contains("schema is too new"), "{text}");
+    assert!(!text.contains("r reset cache"), "{text}");
+    assert!(text.contains("q quit"), "{text}");
 }
 
 #[test]

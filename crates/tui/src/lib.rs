@@ -26,12 +26,12 @@ use crossterm::execute;
 use crossterm::terminal::{
     EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
 };
-use dirscope_core::service::AppService;
+use dirscope_core::service::{AppService, is_corrupt_storage_error};
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 
 use crate::app::App;
-use crate::event::{UiEvent, spawn_input_thread, spawn_scan_bridge};
+use crate::event::{IntegrityFailure, UiEvent, spawn_input_thread, spawn_scan_bridge};
 
 /// Restores every terminal mode acquired by the UI. Kept as a standalone function so the panic
 /// hook, normal exit, and error paths all use exactly the same sequence.
@@ -51,8 +51,17 @@ impl Drop for TerminalGuard {
     }
 }
 
+/// How the UI session ended, so the caller can re-open the service after a cache reset.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RunOutcome {
+    /// Normal exit.
+    Quit,
+    /// The user asked to reset the cache and re-enter from a runtime fatal error.
+    Recover,
+}
+
 /// Starts the UI, enters the alternate screen and raw mode, and restores the terminal on exit.
-pub fn run(service: AppService, color: bool) -> Result<(), Box<dyn std::error::Error>> {
+pub fn run(service: AppService, color: bool) -> Result<RunOutcome, Box<dyn std::error::Error>> {
     let preferences = service.display_preferences();
     let theme = theme::Theme::new(&preferences, color);
     enable_raw_mode()?;
@@ -83,7 +92,10 @@ pub fn run(service: AppService, color: bool) -> Result<(), Box<dyn std::error::E
     std::thread::spawn(move || {
         let result = verify_service
             .verify_storage()
-            .map_err(|error| error.to_string());
+            .map_err(|error| IntegrityFailure {
+                message: error.to_string(),
+                recoverable: is_corrupt_storage_error(&error),
+            });
         let _ = verify_tx.send(UiEvent::Integrity(result));
     });
 
@@ -134,7 +146,7 @@ fn event_loop<B: ratatui::backend::Backend>(
     terminal: &mut Terminal<B>,
     mut app: App,
     rx: mpsc::Receiver<UiEvent>,
-) -> Result<(), Box<dyn std::error::Error>>
+) -> Result<RunOutcome, Box<dyn std::error::Error>>
 where
     B::Error: 'static,
 {
@@ -162,7 +174,11 @@ where
         }
     }
     let _ = app.service.shutdown(Duration::from_secs(2));
-    Ok(())
+    Ok(if app.recover_requested {
+        RunOutcome::Recover
+    } else {
+        RunOutcome::Quit
+    })
 }
 
 /// Key outcome for the blocking-error screen.
@@ -176,17 +192,10 @@ pub enum FatalAction {
 
 /// Renders the blocking-error screen: description, advice, and key hints. Does not construct an App and can be called directly by tests.
 pub fn render_fatal_frame(frame: &mut ratatui::Frame<'_>, message: &str, recoverable: bool) {
-    let hint = if recoverable {
-        strings::FATAL_HINT
-    } else {
-        strings::FATAL_QUIT_HINT
-    };
     let text = format!(
-        "{}\n\n{}\n\n{}\n\n{}",
+        "{}\n\n{}",
         strings::FATAL_TITLE,
-        message,
-        strings::FATAL_ADVICE,
-        hint
+        strings::fatal_body(message, recoverable)
     );
     frame.render_widget(ratatui::widgets::Paragraph::new(text), frame.area());
 }
@@ -311,6 +320,35 @@ mod tests {
     }
 
     #[test]
+    fn event_loop_returns_recover_after_fatal_reset_key() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        use ratatui::backend::TestBackend;
+        let temp = tempfile::tempdir().expect("temp dir");
+        let paths = AppPaths::new(
+            temp.path().join("config.toml"),
+            temp.path().join("watchlist.toml"),
+            temp.path().to_path_buf(),
+        );
+        let (service, _) = AppService::open(paths, &RunOverrides::default()).expect("service");
+        let preferences = service.display_preferences();
+        let mut app = App::new(service, (80, 24), preferences, crate::theme::Theme::plain());
+        app.overlay = Some(crate::app::Overlay::Fatal {
+            message: "database is corrupt".to_owned(),
+            recoverable: true,
+        });
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).expect("terminal");
+        let (tx, rx) = mpsc::channel::<UiEvent>();
+        tx.send(UiEvent::Key(KeyEvent::new(
+            KeyCode::Char('r'),
+            KeyModifiers::empty(),
+        )))
+        .expect("send");
+
+        let outcome = event_loop(&mut terminal, app, rx).expect("event loop");
+        assert_eq!(outcome, RunOutcome::Recover);
+    }
+
+    #[test]
     fn integrity_failure_shows_recovery_notice() {
         let temp = tempfile::tempdir().expect("temp dir");
         let paths = AppPaths::new(
@@ -323,14 +361,18 @@ mod tests {
         let mut app = App::new(service, (80, 24), preferences, crate::theme::Theme::plain());
         app.dirty = false;
 
-        app.handle(UiEvent::Integrity(Err(
-            "database disk image is malformed".to_owned()
-        )));
+        app.handle(UiEvent::Integrity(Err(IntegrityFailure {
+            message: "database disk image is malformed".to_owned(),
+            recoverable: true,
+        })));
 
-        assert!(app.dirty, "the notice must trigger a repaint");
-        let notice = app.notice.as_deref().expect("notice");
-        assert!(notice.contains("cache check failed"), "{notice}");
-        assert!(notice.contains("--recover-cache"), "{notice}");
+        assert!(app.dirty, "a fatal overlay must trigger a repaint");
+        match app.overlay {
+            Some(crate::app::Overlay::Fatal { recoverable, .. }) => {
+                assert!(recoverable, "corruption must offer recovery");
+            }
+            other => panic!("integrity failure must show the fatal overlay: {other:?}"),
+        }
     }
 
     #[test]

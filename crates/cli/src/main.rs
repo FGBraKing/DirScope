@@ -299,14 +299,19 @@ fn start_tui(cli: &Cli, paths: dirscope_core::service::AppPaths) -> i32 {
         for warning in &warnings {
             eprintln!("warning: {warning}");
         }
-        let code = match dirscope_tui::run(service, !cli.no_color) {
-            Ok(()) => exit::OK,
+        match dirscope_tui::run(service, !cli.no_color) {
+            Ok(dirscope_tui::RunOutcome::Quit) => return tui_exit(exit::OK),
+            Ok(dirscope_tui::RunOutcome::Recover) => {
+                // A runtime corruption offered the same reset entry as a startup failure;
+                // rebuild the service through the existing recovery loop.
+                recover = true;
+                continue;
+            }
             Err(error) => {
                 eprintln!("{error}");
-                exit::RUNTIME
+                return tui_exit(exit::RUNTIME);
             }
-        };
-        return tui_exit(code);
+        }
     }
 }
 

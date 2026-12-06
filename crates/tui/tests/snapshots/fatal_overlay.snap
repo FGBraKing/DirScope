@@ -4,9 +4,9 @@ No watched directories. Press 'a' to add one.
           │Cannot start DirScope                                                         │
           │database is corrupt                                                           │
           │                                                                              │
+          │Check the configuration and the data directory. If the cache is corrupt, reset│
           │                                                                              │
-          │                                                                              │
-          │                                                                              │
+          │r reset cache   q quit                                                        │
           │                                                                              │
           │                                                                              │
           │                                                                              │

@@ -76,6 +76,16 @@ pub const INTEGRITY_FAILED: &str = "cache check failed";
 pub const RECOVER_HINT: &str = "restart with --recover-cache";
 /// Prefix for a terminal input failure that forces the UI to exit.
 pub const INPUT_FAILED: &str = "input failed";
+/// Build the full fatal-screen body: reason, advice, and the key hint for the recovery mode.
+pub fn fatal_body(message: &str, recoverable: bool) -> String {
+    let hint = if recoverable {
+        FATAL_HINT
+    } else {
+        FATAL_QUIT_HINT
+    };
+    format!("{message}\n\n{FATAL_ADVICE}\n\n{hint}")
+}
+
 /// Prefix for a failed request to start a scan.
 pub const SCAN_REQUEST_FAILED: &str = "cannot start scan";
 /// Notice when the details view cannot be loaded.

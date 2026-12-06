@@ -585,7 +585,13 @@ fn render_overlay(frame: &mut Frame<'_>, area: Rect, app: &App, overlay: &Overla
             lines.push(strings::CLOSE_HINT.to_owned());
             (strings::DETAILS_TITLE, lines.join("\n"))
         }
-        Overlay::Fatal(message) => (strings::FATAL_TITLE, message.clone()),
+        Overlay::Fatal {
+            message,
+            recoverable,
+        } => (
+            strings::FATAL_TITLE,
+            strings::fatal_body(message, *recoverable),
+        ),
     };
     frame.render_widget(
         Paragraph::new(title).style(app.theme.style(Role::Title)),

@@ -152,8 +152,13 @@ pub enum Overlay {
     ErrorList(ErrorListState),
     /// Directory details.
     Details(Box<WatchDetails>),
-    /// Blocking error.
-    Fatal(String),
+    /// Blocking error, with a recovery hint only when the cache can be reset.
+    Fatal {
+        /// Human-readable failure detail.
+        message: String,
+        /// Whether `--recover-cache` can fix it.
+        recoverable: bool,
+    },
 }
 
 /// Application state.
@@ -190,6 +195,8 @@ pub struct App {
     pub dirty: bool,
     /// Whether to quit.
     pub quit: bool,
+    /// Whether the user asked to reset the cache and re-enter the UI after a runtime fatal error.
+    pub recover_requested: bool,
     /// Terminal size.
     pub size: (u16, u16),
     /// Latest message; transient notices expire on a tick.
@@ -229,6 +236,7 @@ impl App {
             tick_count: 0,
             dirty: true,
             quit: false,
+            recover_requested: false,
             size,
             notice: None,
         }
@@ -347,16 +355,14 @@ impl App {
                 }
             }
             UiEvent::Integrity(Ok(())) => {}
-            UiEvent::Integrity(Err(reason)) => {
-                self.set_sticky_notice(
-                    format!(
-                        "{}: {} ({})",
-                        strings::INTEGRITY_FAILED,
-                        reason,
-                        strings::RECOVER_HINT
-                    ),
-                    NoticeKind::Error,
-                );
+            UiEvent::Integrity(Err(failure)) => {
+                // A runtime corruption is blocking, just like a startup one: use the same screen
+                // with the same advice, and offer `r` only when a cache reset can repair it.
+                self.overlay = Some(Overlay::Fatal {
+                    message: failure.message,
+                    recoverable: failure.recoverable,
+                });
+                self.dirty = true;
             }
             UiEvent::InputFailed(reason) => {
                 self.set_sticky_notice(
@@ -593,9 +599,19 @@ impl App {
 
     fn handle_overlay_key(&mut self, overlay: Overlay, key: &KeyEvent) {
         match overlay {
-            Overlay::Help | Overlay::Details(_) | Overlay::Fatal(_) => {
+            Overlay::Help | Overlay::Details(_) => {
                 if keys::is_quit(key) {
                     self.request_quit();
+                }
+            }
+            Overlay::Fatal { recoverable, .. } => {
+                match crate::fatal_action_for_key(*key, recoverable) {
+                    Some(crate::FatalAction::Recover) => {
+                        self.recover_requested = true;
+                        self.quit = true;
+                    }
+                    Some(crate::FatalAction::Quit) => self.request_quit(),
+                    None => {}
                 }
             }
             Overlay::AddPath(mut form) => {
@@ -918,7 +934,7 @@ mod tests {
 
     use super::{App, NoticeKind, RELATIVE_TIME_REFRESH_TICKS, Screen, SortMenuState, sort_keys};
     use crate::event::UiEvent;
-    use crossterm::event::KeyCode;
+    use crossterm::event::{KeyCode, KeyEvent};
     use dirscope_core::domain::{ProgressSnapshot, ScanScope, Timestamp};
     use dirscope_core::service::{AppPaths, AppService, RunOverrides, ScanEvent, SortKey};
 
@@ -973,6 +989,38 @@ mod tests {
         app.handle(UiEvent::Tick);
         assert!(app.notice.is_none(), "expired notice must be cleared");
         assert!(app.dirty, "clearing a notice must repaint");
+    }
+
+    #[test]
+    fn fatal_overlay_recovery_key_requests_recovery() {
+        let mut app = app_fixture();
+        app.overlay = Some(super::Overlay::Fatal {
+            message: "database is corrupt".to_owned(),
+            recoverable: true,
+        });
+        app.handle(UiEvent::Key(KeyEvent::new(
+            KeyCode::Char('r'),
+            crossterm::event::KeyModifiers::empty(),
+        )));
+        assert!(app.recover_requested, "r must request a cache reset");
+        assert!(app.quit, "recovery must leave the current UI session");
+    }
+
+    #[test]
+    fn fatal_overlay_hides_recovery_when_unrecoverable() {
+        let mut app = app_fixture();
+        app.overlay = Some(super::Overlay::Fatal {
+            message: "schema too new".to_owned(),
+            recoverable: false,
+        });
+        app.handle(UiEvent::Key(KeyEvent::new(
+            KeyCode::Char('r'),
+            crossterm::event::KeyModifiers::empty(),
+        )));
+        assert!(
+            !app.recover_requested,
+            "r must do nothing when the failure is not recoverable"
+        );
     }
 
     #[test]

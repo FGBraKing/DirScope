@@ -20,9 +20,18 @@ pub enum UiEvent {
     /// Scan event.
     Scan(ScanEvent),
     /// Result of the integrity check deferred until after the first frame.
-    Integrity(Result<(), String>),
+    Integrity(Result<(), IntegrityFailure>),
     /// The input thread stopped after a terminal error; the main loop must not wait forever.
     InputFailed(String),
+}
+
+/// A deferred integrity failure, with enough context to decide whether recovery is possible.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IntegrityFailure {
+    /// Human-readable reason.
+    pub message: String,
+    /// Whether a cache reset can repair it.
+    pub recoverable: bool,
 }
 
 /// Spawns the input thread, sending key presses, pastes, and resizes to the channel; emits a Tick every second while idle.
