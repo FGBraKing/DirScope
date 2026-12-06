@@ -65,3 +65,11 @@
 - **修复后**：明细截断到 1000 条时 `sum(by_kind)==total` 仍成立；越界子树路径在扫描启动前被拒。
 - **未完成的评审项**：CR-13（提交失败后 best-effort `record_attempt`）与 CR-16（跨视图 bundle 一致性读）尚未实现。两者都需要改查询/视图契约，本批没有用"视图层近似处理"冒充完成；继续保留在技术债务清单中，待单独批次处理。
 - **门禁**：`cargo fmt --all --check` 退出 0；`cargo clippy --workspace --all-targets -- -D warnings` 退出 0；`cargo test --workspace` 为 5 + 26 + 198 + 20 + 40 + 1 doctest = 290 passed、0 failed；`node scripts/check-docs.mjs` → `文档校验通过（66 个文档，188 个已定义的编号）`。
+
+### P7 CLI 契约统一（CR-09、CR-10、CR-24）
+
+- **变更**：按 ADR-0027 实现 `ok` 跟随退出码——新增 `partial_failure` 信封，`add`/`scan` 在非 0 退出时输出 `ok:false` 且保留 `data` 明细；`run` 集中 `emit_failure` 覆盖路径解析与 `open_service` 失败；长命令返回后增加 SIGINT 安全点；日志轮转加跨进程锁，仅在新 active 打开成功时提交，失败回滚旧文件名。
+- **失败测试先行**：`partial_add_json_reports_failure_with_details` 在旧实现下 `ok` 为 `true`；`startup_failure_json_has_failure_envelope` 在旧实现下标准输出无 JSON、解析失败。两处修复后通过。
+- **修复前**：退出码 2/3 与 `ok:true` 矛盾；启动失败无信封；无进度回调的长命令缺少安全点；多进程日志轮转可用 rename 后失效的 fd。
+- **修复后**：部分失败信封含 `error.exit_code` 与完整明细；启动失败输出合法信封；长命令返回后检查中断；日志轮转跨进程串行且失败时不写已改名 fd。
+- **门禁**：`cargo fmt --all --check` 退出 0；`cargo clippy --workspace --all-targets -- -D warnings` 退出 0（按提示为锁文件设置 `truncate(false)`）；`cargo test --workspace` 为 5 + 28 + 198 + 20 + 40 + 1 doctest = 292 passed、0 failed；`node scripts/check-docs.mjs` → `文档校验通过（66 个文档，188 个已定义的编号）`。

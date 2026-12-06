@@ -44,6 +44,29 @@ pub fn success<T: Serialize>(command: &str, data: T, warnings: Vec<String>) -> E
     }
 }
 
+/// Constructs a failure envelope that still carries partial results.
+pub fn partial_failure<T: Serialize>(
+    command: &str,
+    code: &str,
+    message: String,
+    exit_code: i32,
+    data: T,
+    warnings: Vec<String>,
+) -> Envelope<T> {
+    Envelope {
+        schema_version: 1,
+        command: command.to_owned(),
+        ok: false,
+        data: Some(data),
+        error: Some(ErrorBody {
+            code: code.to_owned(),
+            message,
+            exit_code,
+        }),
+        warnings,
+    }
+}
+
 /// Constructs a failure envelope.
 pub fn failure<T: Serialize>(
     command: &str,

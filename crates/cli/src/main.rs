@@ -181,6 +181,21 @@ fn command_label(command: Option<&Command>) -> &'static str {
     }
 }
 
+/// Emit one failure envelope for startup and dispatch errors, then return its exit code.
+fn emit_failure(command: Option<&Command>, code: i32, message: &str, json: bool) -> i32 {
+    eprintln!("{message}");
+    if json {
+        output::json::print(&output::json::failure::<()>(
+            command_label(command),
+            "startup_failed",
+            message.to_owned(),
+            code,
+            Vec::new(),
+        ));
+    }
+    code
+}
+
 fn run(cli: Cli) -> i32 {
     signal::exit_if_interrupted(command_label(cli.command.as_ref()), cli.json);
     let overrides = dirscope_core::service::RunOverrides {
@@ -191,8 +206,12 @@ fn run(cli: Cli) -> i32 {
     let paths = match dirscope_core::service::AppPaths::resolve(&overrides) {
         Ok(paths) => paths,
         Err(message) => {
-            eprintln!("{message}");
-            return exit::USAGE;
+            return emit_failure(
+                cli.command.as_ref(),
+                exit::USAGE,
+                &message.to_string(),
+                cli.json,
+            );
         }
     };
     logging::init(&paths.data_dir, cli.verbose);
@@ -209,8 +228,12 @@ fn run(cli: Cli) -> i32 {
         match open_service(&paths, &overrides, cli.recover_cache, deferred_check) {
             Ok(result) => result,
             Err(failure) => {
-                eprintln!("{}", failure.message);
-                return failure.code;
+                return emit_failure(
+                    cli.command.as_ref(),
+                    failure.code,
+                    &failure.message,
+                    cli.json,
+                );
             }
         };
     if !cli.quiet {
@@ -224,7 +247,10 @@ fn run(cli: Cli) -> i32 {
         json: cli.json,
         quiet: cli.quiet,
     };
-    commands::dispatch(command, &ctx)
+    let code = commands::dispatch(command, &ctx);
+    // Safe point after long commands (check/report/list) that have no progress callback.
+    signal::exit_if_interrupted(command_label(Some(command)), cli.json);
+    code
 }
 
 impl Cli {

@@ -78,8 +78,26 @@ fn add(paths: &[PathBuf], ctx: &Context) -> i32 {
             }
         }
     }
+    let code = if data.added.is_empty() && !data.failed.is_empty() {
+        exit::USAGE
+    } else if partial {
+        exit::PARTIAL
+    } else {
+        exit::OK
+    };
     if ctx.json {
-        output::json::print(&output::json::success("add", &data, Vec::new()));
+        if code == exit::OK {
+            output::json::print(&output::json::success("add", &data, Vec::new()));
+        } else {
+            output::json::print(&output::json::partial_failure(
+                "add",
+                "partial_failure",
+                format!("{} of {} paths failed", data.failed.len(), paths.len()),
+                code,
+                &data,
+                Vec::new(),
+            ));
+        }
     } else {
         for item in &data.added {
             safe_println!("{}", output::messages::added(&item.id, &item.path));
@@ -88,13 +106,7 @@ fn add(paths: &[PathBuf], ctx: &Context) -> i32 {
             eprintln!("{}", output::messages::failed(&item.path, &item.reason));
         }
     }
-    if data.added.is_empty() && !data.failed.is_empty() {
-        exit::USAGE
-    } else if partial {
-        exit::PARTIAL
-    } else {
-        exit::OK
-    }
+    code
 }
 
 #[derive(Serialize)]
@@ -478,8 +490,24 @@ fn scan(paths: &[PathBuf], all: bool, ctx: &Context) -> i32 {
         incomplete,
         failed,
     };
+    let code = if incomplete > 0 || failed > 0 {
+        exit::PARTIAL
+    } else {
+        exit::OK
+    };
     if ctx.json {
-        output::json::print(&output::json::success("scan", &data, Vec::new()));
+        if code == exit::OK {
+            output::json::print(&output::json::success("scan", &data, Vec::new()));
+        } else {
+            output::json::print(&output::json::partial_failure(
+                "scan",
+                "partial_failure",
+                format!("{incomplete} incomplete, {failed} failed"),
+                code,
+                &data,
+                Vec::new(),
+            ));
+        }
     } else {
         for result in &data.results {
             let reason = result
@@ -499,11 +527,7 @@ fn scan(paths: &[PathBuf], all: bool, ctx: &Context) -> i32 {
             );
         }
     }
-    if incomplete > 0 || failed > 0 {
-        exit::PARTIAL
-    } else {
-        exit::OK
-    }
+    code
 }
 
 #[derive(Serialize)]

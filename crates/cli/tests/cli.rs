@@ -111,6 +111,45 @@ fn duplicate_add_exits_partial() {
 }
 
 #[test]
+fn partial_add_json_reports_failure_with_details() {
+    let (_dir, config, data) = setup();
+    let target = tempfile::tempdir().expect("target dir");
+    let path = target.path().to_string_lossy();
+    run(&["add", &path], &config, &data);
+
+    let output = run(&["add", &path, "--json"], &config, &data);
+    assert_eq!(output.status.code(), Some(2));
+    let json: serde_json::Value = serde_json::from_str(&stdout(&output)).expect("json");
+    assert_eq!(json["ok"], false, "ok must follow the exit code");
+    assert_eq!(json["error"]["exit_code"], 2);
+    assert_eq!(
+        json["data"]["failed"].as_array().map(|a| a.len()),
+        Some(1),
+        "partial results must still be available"
+    );
+}
+
+#[test]
+fn startup_failure_json_has_failure_envelope() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let invalid_config = dir.path().join("invalid.toml");
+    std::fs::write(&invalid_config, "this is not valid toml =").expect("write config");
+    let data = dir.path().join("data");
+    let output = Command::new(bin())
+        .args(["list", "--json", "--config"])
+        .arg(&invalid_config)
+        .arg("--data-dir")
+        .arg(&data)
+        .output()
+        .expect("run binary");
+    assert_eq!(output.status.code(), Some(2));
+    let json: serde_json::Value = serde_json::from_str(&stdout(&output)).expect("json");
+    assert_eq!(json["ok"], false);
+    assert_eq!(json["command"], "list");
+    assert_eq!(json["error"]["exit_code"], 2);
+}
+
+#[test]
 fn remove_keep_data_and_report() {
     let (_dir, config, data) = setup();
     let target = tempfile::tempdir().expect("target dir");

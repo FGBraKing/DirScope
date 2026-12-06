@@ -61,17 +61,34 @@ impl RotatingFile {
         })
     }
 
-    /// Rotation is best effort: if it fails, keep writing to the existing file rather than losing records.
+    /// Rotation is best effort: if it fails, keep writing to the existing file rather than losing
+    /// records. A lock file serializes rotation across processes sharing the data directory.
     fn rotate(&self, file: &mut File) {
+        let lock_path = self.path.with_extension("log.lock");
+        let Ok(lock) = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&lock_path)
+        else {
+            return;
+        };
+        if lock.try_lock().is_err() {
+            return;
+        }
         if std::fs::rename(&self.path, &self.backup).is_err() {
             return;
         }
-        if let Ok(reopened) = OpenOptions::new()
+        match OpenOptions::new()
             .create(true)
             .append(true)
             .open(&self.path)
         {
-            *file = reopened;
+            Ok(reopened) => *file = reopened,
+            Err(_) => {
+                // Restore the old active file: never keep writing to a renamed descriptor.
+                let _ = std::fs::rename(&self.backup, &self.path);
+            }
         }
     }
 }
