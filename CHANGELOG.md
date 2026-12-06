@@ -4,8 +4,22 @@
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-06
+
+### Performance
+
+- 扫描期节点数组直接构造为 `DirRecord`，遍历字段外置到 `ScanScratch` 旁表，消除转换期两份数组并存；统计计数收窄为 `u32`（ADR-0025）。
+- Top-N 候选按配置容量预分配并在访问结束收缩，默认 `top_files=10` 的带文件形态从约 1925 降到 1563 字节/目录；NFR-M-02 改为按目录数计量的存活堆口径，阈值 A=450、B=1750 字节/目录（ADR-0025）。
+- 在真实 home 目录（214,160 个目录、1,584,979 个文件）交叉核对，`top_files=10` 串行扫描 maxrss 约 1.75 KiB/目录，与 MemFs 存活堆模型同量级；结果记入 ADR-0025。
+
+### Added
+
+- `[top_files] count` 允许 `0..=100`：0 关闭 Top-N 并保留目录级聚合，默认仍为 10（ADR-0020）。
+
 ### Changed
 
+- `top_files.count` 上限仍为 100，约 11 KB/目录（百万目录约 11 GB）的代价写入 ADR-0020/0025 与配置文档，本批不压低上限。
+- SQLite 读回超大计数值改为饱和转换，历史库超过 `u32::MAX` 时不再读取失败。
 - CI 自动化门禁收敛为仅 Ubuntu（`ubuntu-latest`）；macOS 不再作为 CI 平台要求。
 
 ## [0.2.1] - 2026-12-06
@@ -49,6 +63,7 @@
 
 - 扫描时延迟生成相对路径、默认不跟随符号链接时共享空祖先栈，降低次要分配。
 
-[Unreleased]: https://github.com/FGBraKing/DirScope/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/FGBraKing/DirScope/compare/v0.2.2...HEAD
+[0.2.2]: https://github.com/FGBraKing/DirScope/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/FGBraKing/DirScope/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/FGBraKing/DirScope/releases/tag/v0.2.0
