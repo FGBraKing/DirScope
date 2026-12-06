@@ -20,6 +20,9 @@ use crate::widgets::text_input::TextInput;
 /// The input thread sends one tick per second; relative time refresh every 30 seconds (ADR-0017).
 pub const RELATIVE_TIME_REFRESH_TICKS: u32 = 30;
 
+/// How long a transient notice stays on the status line, in seconds.
+const NOTICE_TTL_SECS: i128 = 8;
+
 /// Current screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Screen {
@@ -100,6 +103,38 @@ impl SortMenuState {
     }
 }
 
+/// How a status-line notice should be treated.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoticeKind {
+    /// Transient informational feedback, e.g. a cancel request.
+    Info,
+    /// A user action succeeded.
+    Success,
+    /// A non-fatal problem worth showing, e.g. a failed scan.
+    Warning,
+    /// A problem the user must act on; it stays until the condition clears.
+    Error,
+}
+
+/// A status-line message with an optional expiry. `expires_at: None` makes it sticky.
+#[derive(Clone, Debug)]
+pub struct Notice {
+    /// Category of the message.
+    pub kind: NoticeKind,
+    /// Text shown on the status line.
+    pub text: String,
+    /// Timestamp after which a transient notice is cleared; `None` keeps it until replaced.
+    pub expires_at: Option<Timestamp>,
+}
+
+impl std::ops::Deref for Notice {
+    type Target = str;
+
+    fn deref(&self) -> &Self::Target {
+        &self.text
+    }
+}
+
 /// Overlay.
 #[derive(Clone, Debug)]
 pub enum Overlay {
@@ -157,8 +192,8 @@ pub struct App {
     pub quit: bool,
     /// Terminal size.
     pub size: (u16, u16),
-    /// Latest message.
-    pub notice: Option<String>,
+    /// Latest message; transient notices expire on a tick.
+    pub notice: Option<Notice>,
     /// Currently active display preferences.
     pub preferences: DisplayPreferences,
     /// Theme used for rendering.
@@ -215,6 +250,46 @@ impl App {
         paths
     }
 
+    /// Set a transient notice that expires on a later tick.
+    pub fn set_notice(&mut self, text: String, kind: NoticeKind) {
+        let expires_at = Timestamp::from_nanoseconds(
+            self.service
+                .now_for_ui()
+                .as_nanoseconds()
+                .saturating_add(NOTICE_TTL_SECS * 1_000_000_000),
+        )
+        .ok();
+        self.notice = Some(Notice {
+            kind,
+            text,
+            expires_at,
+        });
+        self.dirty = true;
+    }
+
+    /// Set a sticky notice that stays until replaced or cleared.
+    pub fn set_sticky_notice(&mut self, text: String, kind: NoticeKind) {
+        self.notice = Some(Notice {
+            kind,
+            text,
+            expires_at: None,
+        });
+        self.dirty = true;
+    }
+
+    /// Clear expired transient notices, marking the UI dirty when one disappears.
+    fn expire_notice(&mut self) {
+        let expired = self
+            .notice
+            .as_ref()
+            .and_then(|n| n.expires_at)
+            .is_some_and(|at| self.service.now_for_ui().as_nanoseconds() >= at.as_nanoseconds());
+        if expired {
+            self.notice = None;
+            self.dirty = true;
+        }
+    }
+
     /// Whether the terminal is too small.
     pub fn too_small(&self) -> bool {
         self.size.0 < 40 || self.size.1 < 10
@@ -265,6 +340,7 @@ impl App {
             }
             UiEvent::Tick => {
                 self.tick_count = self.tick_count.wrapping_add(1);
+                self.expire_notice();
                 if self.tick_count.is_multiple_of(RELATIVE_TIME_REFRESH_TICKS) {
                     self.now = self.service.now_for_ui();
                     self.dirty = true;
@@ -272,21 +348,33 @@ impl App {
             }
             UiEvent::Integrity(Ok(())) => {}
             UiEvent::Integrity(Err(reason)) => {
-                self.notice = Some(format!(
-                    "{}: {} ({})",
-                    strings::INTEGRITY_FAILED,
-                    reason,
-                    strings::RECOVER_HINT
-                ));
-                self.dirty = true;
+                self.set_sticky_notice(
+                    format!(
+                        "{}: {} ({})",
+                        strings::INTEGRITY_FAILED,
+                        reason,
+                        strings::RECOVER_HINT
+                    ),
+                    NoticeKind::Error,
+                );
             }
             UiEvent::InputFailed(reason) => {
-                self.notice = Some(format!("{}: {}", strings::INPUT_FAILED, reason));
+                self.set_sticky_notice(
+                    format!("{}: {}", strings::INPUT_FAILED, reason),
+                    NoticeKind::Error,
+                );
                 self.quit = true;
-                self.dirty = true;
             }
             UiEvent::Scan(ScanEvent::Progress { watch_id, progress }) => {
                 self.scan_progress.insert(watch_id, progress);
+                // Progress is the live state; a stale transient notice must not keep covering it.
+                if self
+                    .notice
+                    .as_ref()
+                    .is_some_and(|n| n.kind != NoticeKind::Error)
+                {
+                    self.notice = None;
+                }
                 self.refresh_overview();
             }
             UiEvent::Scan(ScanEvent::Finished { watch_id, result }) => {
@@ -297,7 +385,7 @@ impl App {
                         text.push_str(" — ");
                         text.push_str(strings::PRIVACY_HINT);
                     }
-                    self.notice = Some(text);
+                    self.set_notice(text, NoticeKind::Warning);
                 }
                 self.explorer_cache.clear();
                 self.refresh_overview();
@@ -365,10 +453,14 @@ impl App {
                 self.overview_sort,
             )));
         } else if key.code == crossterm::event::KeyCode::Char('i') {
-            if let Some(watch) = self.selected_watch_id()
-                && let Ok(details) = self.service.watch_details(&watch, "")
-            {
-                self.overlay = Some(Overlay::Details(Box::new(details)));
+            if let Some(watch) = self.selected_watch_id() {
+                match self.service.watch_details(&watch, "") {
+                    Ok(details) => self.overlay = Some(Overlay::Details(Box::new(details))),
+                    Err(error) => self.set_notice(
+                        format!("{}: {}", strings::DETAILS_UNAVAILABLE, error),
+                        NoticeKind::Warning,
+                    ),
+                }
             }
         } else if key.code == crossterm::event::KeyCode::Char('e') {
             self.overlay = Some(Overlay::ErrorList(self.error_list_state()));
@@ -377,10 +469,15 @@ impl App {
                 self.cancel_scan(&watch);
             }
         } else if key.code == crossterm::event::KeyCode::Char('r') {
-            if let Some(watch) = self.selected_watch_id() {
-                let _ = self
+            if let Some(watch) = self.selected_watch_id()
+                && let Err(error) = self
                     .service
-                    .enqueue_scan(&watch, dirscope_core::domain::ScanScope::Full);
+                    .enqueue_scan(&watch, dirscope_core::domain::ScanScope::Full)
+            {
+                self.set_notice(
+                    format!("{}: {}", strings::SCAN_REQUEST_FAILED, error),
+                    NoticeKind::Error,
+                );
             }
         } else if key.code == crossterm::event::KeyCode::Char('R') {
             self.service.enqueue_all();
@@ -427,10 +524,14 @@ impl App {
                 self.explorer_sort,
             )));
         } else if key.code == crossterm::event::KeyCode::Char('i') {
-            if let Some((watch, path)) = &self.explorer
-                && let Ok(details) = self.service.watch_details(watch, path)
-            {
-                self.overlay = Some(Overlay::Details(Box::new(details)));
+            if let Some((watch, path)) = self.explorer.clone() {
+                match self.service.watch_details(&watch, &path) {
+                    Ok(details) => self.overlay = Some(Overlay::Details(Box::new(details))),
+                    Err(error) => self.set_notice(
+                        format!("{}: {}", strings::DETAILS_UNAVAILABLE, error),
+                        NoticeKind::Warning,
+                    ),
+                }
             }
         } else if key.code == crossterm::event::KeyCode::Char('e') {
             self.overlay = Some(Overlay::ErrorList(self.error_list_state()));
@@ -441,10 +542,15 @@ impl App {
         } else if key.code == crossterm::event::KeyCode::Char('r') {
             self.refresh_subtree();
         } else if key.code == crossterm::event::KeyCode::Char('R') {
-            if let Some((watch, _)) = &self.explorer {
-                let _ = self
+            if let Some((watch, _)) = &self.explorer
+                && let Err(error) = self
                     .service
-                    .enqueue_scan(watch, dirscope_core::domain::ScanScope::Full);
+                    .enqueue_scan(watch, dirscope_core::domain::ScanScope::Full)
+            {
+                self.set_notice(
+                    format!("{}: {}", strings::SCAN_REQUEST_FAILED, error),
+                    NoticeKind::Error,
+                );
             }
         } else if key.code == crossterm::event::KeyCode::Esc || keys::is_quit(key) {
             self.screen = Screen::Overview;
@@ -521,7 +627,7 @@ impl App {
             Overlay::ConfirmRemove(watch) => {
                 if key.code == crossterm::event::KeyCode::Char('y') {
                     if let Err(error) = self.service.remove_watch(&watch, false) {
-                        self.notice = Some(error.to_string());
+                        self.set_notice(error.to_string(), NoticeKind::Error);
                     }
                     self.explorer_cache.clear();
                     self.refresh_overview();
@@ -624,12 +730,14 @@ impl App {
 
     fn cancel_scan(&mut self, watch_id: &WatchId) {
         let cancelled = self.service.cancel(watch_id);
-        self.notice = Some(if cancelled {
-            strings::SCAN_CANCEL_REQUESTED.to_owned()
-        } else {
-            strings::NO_ACTIVE_SCAN.to_owned()
-        });
-        self.dirty = true;
+        self.set_notice(
+            if cancelled {
+                strings::SCAN_CANCEL_REQUESTED.to_owned()
+            } else {
+                strings::NO_ACTIVE_SCAN.to_owned()
+            },
+            NoticeKind::Info,
+        );
     }
 
     fn error_list_state(&self) -> ErrorListState {
@@ -741,9 +849,15 @@ impl App {
         let Some((watch, path)) = self.explorer.clone() else {
             return;
         };
-        let _ = self
+        if let Err(error) = self
             .service
-            .enqueue_scan(&watch, Self::refresh_scope(&path));
+            .enqueue_scan(&watch, Self::refresh_scope(&path))
+        {
+            self.set_notice(
+                format!("{}: {}", strings::SCAN_REQUEST_FAILED, error),
+                NoticeKind::Error,
+            );
+        }
     }
 
     /// In the browser, `r` refreshes the current path; the root path keeps a full scan.
@@ -766,7 +880,10 @@ impl App {
                 self.explorer_cache.insert(path, view);
             }
             Err(_) => {
-                self.notice = Some(strings::PATH_NOT_IN_SNAPSHOT.to_owned());
+                self.set_notice(
+                    strings::PATH_NOT_IN_SNAPSHOT.to_owned(),
+                    NoticeKind::Warning,
+                );
                 self.screen = Screen::Overview;
                 self.explorer = None;
                 self.breadcrumb = None;
@@ -799,11 +916,11 @@ use crossterm::event::KeyCode;
 mod tests {
     #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-    use super::{App, RELATIVE_TIME_REFRESH_TICKS, Screen, SortMenuState, sort_keys};
+    use super::{App, NoticeKind, RELATIVE_TIME_REFRESH_TICKS, Screen, SortMenuState, sort_keys};
     use crate::event::UiEvent;
     use crossterm::event::KeyCode;
-    use dirscope_core::domain::ScanScope;
-    use dirscope_core::service::{AppPaths, AppService, RunOverrides, SortKey};
+    use dirscope_core::domain::{ProgressSnapshot, ScanScope, Timestamp};
+    use dirscope_core::service::{AppPaths, AppService, RunOverrides, ScanEvent, SortKey};
 
     #[test]
     fn explorer_refresh_uses_subtree_except_at_root() {
@@ -822,6 +939,83 @@ mod tests {
         assert_eq!(
             App::explorer_ancestor_paths("a/b"),
             vec![String::new(), "a".to_owned(), "a/b".to_owned()]
+        );
+    }
+
+    fn app_fixture() -> App {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let paths = AppPaths::new(
+            temp.path().join("config.toml"),
+            temp.path().join("watchlist.toml"),
+            temp.path().to_path_buf(),
+        );
+        let (service, _) = AppService::open(paths, &RunOverrides::default()).expect("service");
+        let preferences = service.display_preferences();
+        let mut app = App::new(
+            service,
+            (100, 24),
+            preferences,
+            crate::theme::Theme::plain(),
+        );
+        app.notice = None;
+        app
+    }
+
+    #[test]
+    fn transient_notice_expires_on_a_tick() {
+        let mut app = app_fixture();
+        app.set_notice("temporary".to_owned(), NoticeKind::Info);
+        // Force the expiry point into the past so the injected clock comparison is deterministic.
+        if let Some(notice) = &mut app.notice {
+            notice.expires_at = Some(Timestamp::UNIX_EPOCH);
+        }
+        app.dirty = false;
+        app.handle(UiEvent::Tick);
+        assert!(app.notice.is_none(), "expired notice must be cleared");
+        assert!(app.dirty, "clearing a notice must repaint");
+    }
+
+    #[test]
+    fn sticky_notice_survives_ticks() {
+        let mut app = app_fixture();
+        app.set_sticky_notice("cache check failed".to_owned(), NoticeKind::Error);
+        app.handle(UiEvent::Tick);
+        assert!(
+            app.notice.is_some(),
+            "sticky notices must not expire on a tick"
+        );
+    }
+
+    #[test]
+    fn progress_clears_transient_notice_but_keeps_sticky_error() {
+        let mut app = app_fixture();
+        app.set_notice("cancel requested".to_owned(), NoticeKind::Info);
+        let watch = dirscope_core::domain::WatchId::new();
+        let progress = ProgressSnapshot {
+            entries: 1,
+            bytes: 1,
+            errors: 0,
+            started_at: Timestamp::UNIX_EPOCH,
+            current_path: std::path::PathBuf::new(),
+            estimate: None,
+        };
+        app.handle(UiEvent::Scan(ScanEvent::Progress {
+            watch_id: watch.clone(),
+            progress: progress.clone(),
+        }));
+        assert!(
+            app.notice.is_none(),
+            "live progress must not be covered by a stale transient notice"
+        );
+
+        app.set_sticky_notice("cache check failed".to_owned(), NoticeKind::Error);
+        app.handle(UiEvent::Scan(ScanEvent::Progress {
+            watch_id: watch,
+            progress,
+        }));
+        assert!(
+            app.notice.is_some(),
+            "sticky errors must survive progress updates"
         );
     }
 

@@ -422,7 +422,7 @@ fn progress_summary(app: &App, id: &dirscope_core::domain::WatchId) -> String {
 
 fn status_line(app: &App, fallback: &str) -> String {
     match &app.notice {
-        Some(notice) => notice.clone(),
+        Some(notice) => notice.text.clone(),
         None => fallback.to_owned(),
     }
 }

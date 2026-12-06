@@ -76,6 +76,10 @@ pub const INTEGRITY_FAILED: &str = "cache check failed";
 pub const RECOVER_HINT: &str = "restart with --recover-cache";
 /// Prefix for a terminal input failure that forces the UI to exit.
 pub const INPUT_FAILED: &str = "input failed";
+/// Prefix for a failed request to start a scan.
+pub const SCAN_REQUEST_FAILED: &str = "cannot start scan";
+/// Notice when the details view cannot be loaded.
+pub const DETAILS_UNAVAILABLE: &str = "details unavailable";
 /// Scan-cancellation message.
 pub const SCAN_CANCEL_REQUESTED: &str = "cancel requested";
 /// Message when there is no scan to cancel.
