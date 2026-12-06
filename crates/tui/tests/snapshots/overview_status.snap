@@ -1,6 +1,6 @@
 DirScope  watches: 2  total: 0 B≈  files: 0  dirs: 2  errors: 0  overlaps: 1
-w                                  0 B  complete  files: 0  err: 0
-inner                              0 B≈  completeoverlap  files: 0  err: 0
+/w                 0 B  complete  files: 0  err: 0
+/w/inner           0 B≈  completeoverlap  files: 0  err: 0
 
 
 

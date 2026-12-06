@@ -122,18 +122,11 @@ fn render_overview(frame: &mut Frame<'_>, area: Rect, app: &App, prefs: DisplayP
         let (start, end) = app
             .overview_list
             .visible_range(app.overview.watches.len(), height);
-        let name_width = (area.width / 3).clamp(8, 24) as usize;
         let size_width = (area.width / 6).clamp(6, 12) as usize;
-        let items: Vec<ListItem> = app.overview.watches[start..end]
+        let rows: Vec<(String, String)> = app.overview.watches[start..end]
             .iter()
-            .enumerate()
-            .map(|(row, view)| {
-                let name = view
-                    .watch
-                    .path
-                    .file_name()
-                    .map(|name| name.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| view.watch.path.display().to_string());
+            .map(|view| {
+                let path = view.watch.path.display().to_string();
                 let size = view
                     .totals
                     .map(|t| format_size(t.allocated_size, prefs))
@@ -159,22 +152,39 @@ fn render_overview(frame: &mut Frame<'_>, area: Rect, app: &App, prefs: DisplayP
                 } else {
                     ""
                 };
+                let suffix = format!(
+                    "{:>size_width$}{}{}  {}{}{}  {} {}  {} {}{}",
+                    size,
+                    estimate,
+                    historical,
+                    status_label(view.status.display),
+                    warning,
+                    overlap,
+                    strings::LABEL_FILES,
+                    view.totals.map(|t| t.total_files).unwrap_or(0),
+                    strings::LABEL_ERRORS_SHORT,
+                    view.errors_total,
+                    progress_summary(app, &view.watch.id),
+                );
+                (path, suffix)
+            })
+            .collect();
+        // One shared path width keeps the size/status columns aligned across rows.
+        let widest_path = rows.iter().map(|(path, _)| path.width()).max().unwrap_or(0);
+        let widest_suffix = rows
+            .iter()
+            .map(|(_, suffix)| suffix.width())
+            .max()
+            .unwrap_or(0);
+        let path_width = widest_path
+            .min((area.width as usize).saturating_sub(widest_suffix + 2))
+            .max(8);
+        let items: Vec<ListItem> = rows
+            .into_iter()
+            .enumerate()
+            .map(|(row, (path, suffix))| {
                 let line = fit(
-                    &format!(
-                        "{:<name_width$}  {:>size_width$}{}{}  {}{}{}  {} {}  {} {}{}",
-                        fit(&name, name_width),
-                        size,
-                        estimate,
-                        historical,
-                        status_label(view.status.display),
-                        warning,
-                        overlap,
-                        strings::LABEL_FILES,
-                        view.totals.map(|t| t.total_files).unwrap_or(0),
-                        strings::LABEL_ERRORS_SHORT,
-                        view.errors_total,
-                        progress_summary(app, &view.watch.id),
-                    ),
+                    &format!("{:<path_width$}  {}", fit(&path, path_width), suffix),
                     area.width as usize,
                 );
                 ListItem::new(line).style(row_style(app, start + row))

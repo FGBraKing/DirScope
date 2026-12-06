@@ -177,12 +177,12 @@ CLI 与 TUI 必须经过同一个应用服务层，不允许各自实现业务�
  DirScope - 4 directories - total ~1154.2 GiB - 2.11M files - 132.5k dirs
  ! overlap: /Users/me/Projects contains /Users/me/Projects/Project-A (counted once)
 
- NAME         PATH                     USAGE             CHANGE   FILES     DIRS  STATUS
- Datasets     /Users/me/datasets       ########## 640.3G +12.4G   812,004   9,412 2h ago
- Projects     /Users/me/Projects       ##### 312.4G      -1.2G    1.2M      120k  2h ago
-   Project-A  .../Project-A           (180.2G, subset)  +4.1G    640,110    61k   subset
- Models       ~/.cache/huggingface     ### 201.5G        new      95,204    3,102 ! 12 denied
- VMs          /Users/me/VMs            -                 -        -         -     missing
+ PATH                          USAGE             CHANGE   FILES     DIRS  STATUS
+ /Users/me/datasets            ########## 640.3G +12.4G   812,004   9,412 2h ago
+ /Users/me/Projects            ##### 312.4G      -1.2G    1.2M      120k  2h ago
+ /Users/me/Projects/Project-A  (180.2G, subset)  +4.1G    640,110    61k   subset
+ /Users/me/.cache/huggingface  ### 201.5G        new      95,204    3,102 ! 12 denied
+ /Users/me/VMs                 -                 -        -         -     missing
 
  Scanning Datasets... 412,318 entries   186 MiB/s   00:12   raw/shard_07/
  a add  d remove  r refresh  R refresh all  s sort  i info  ? help  q quit
@@ -240,8 +240,8 @@ CLI 与 TUI 必须经过同一个应用服务层，不允许各自实现业务�
 | 尺寸 | 行为 |
 |---|---|
 | ≥ 80 列 × 24 行 | 完整布局 |
-| 60–79 列 | 隐藏路径列，名称超长截断 |
-| 40–59 列 | 紧凑布局，只留名称、占用、百分比 |
+| 60–79 列 | 完整路径优先，统计列压缩；路径超长时截断 |
+| 40–59 列 | 紧凑布局，只留完整路径、占用、百分比 |
 | < 40 列或 < 10 行 | 只显示一行"终端过小"，不崩溃、不丢失状态 |
 
 **空状态**：没有监控目录时显示"按 `a` 添加第一个目录"；没有扫描数据时显示"按 `r` 开始扫描"。
