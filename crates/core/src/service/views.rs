@@ -25,6 +25,20 @@ pub enum SortKey {
     FilesAsc,
 }
 
+impl SortKey {
+    /// Human-readable label for menus and help, instead of the `Debug` variant name.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::SizeDesc => "size ↓",
+            Self::SizeAsc => "size ↑",
+            Self::NameAsc => "name ↑",
+            Self::NameDesc => "name ↓",
+            Self::FilesDesc => "files ↓",
+            Self::FilesAsc => "files ↑",
+        }
+    }
+}
+
 /// A row in the overview.
 #[derive(Clone, Debug)]
 pub struct WatchView {

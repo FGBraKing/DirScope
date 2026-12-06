@@ -123,7 +123,7 @@ fn render_overview(frame: &mut Frame<'_>, area: Rect, app: &App, prefs: DisplayP
             .overview_list
             .visible_range(app.overview.watches.len(), height);
         let size_width = (area.width / 6).clamp(6, 12) as usize;
-        let rows: Vec<(String, String)> = app.overview.watches[start..end]
+        let rows: Vec<(String, String, Role)> = app.overview.watches[start..end]
             .iter()
             .map(|view| {
                 let path = view.watch.path.display().to_string();
@@ -166,14 +166,25 @@ fn render_overview(frame: &mut Frame<'_>, area: Rect, app: &App, prefs: DisplayP
                     view.errors_total,
                     progress_summary(app, &view.watch.id),
                 );
-                (path, suffix)
+                let role = if view.estimated.estimated {
+                    Role::Estimated
+                } else if is_warning(view.status.display) {
+                    Role::Warning
+                } else {
+                    Role::Normal
+                };
+                (path, suffix, role)
             })
             .collect();
         // One shared path width keeps the size/status columns aligned across rows.
-        let widest_path = rows.iter().map(|(path, _)| path.width()).max().unwrap_or(0);
+        let widest_path = rows
+            .iter()
+            .map(|(path, _, _)| path.width())
+            .max()
+            .unwrap_or(0);
         let widest_suffix = rows
             .iter()
-            .map(|(_, suffix)| suffix.width())
+            .map(|(_, suffix, _)| suffix.width())
             .max()
             .unwrap_or(0);
         let path_width = widest_path
@@ -182,12 +193,12 @@ fn render_overview(frame: &mut Frame<'_>, area: Rect, app: &App, prefs: DisplayP
         let items: Vec<ListItem> = rows
             .into_iter()
             .enumerate()
-            .map(|(row, (path, suffix))| {
+            .map(|(row, (path, suffix, role))| {
                 let line = fit(
                     &format!("{:<path_width$}  {}", fit(&path, path_width), suffix),
                     area.width as usize,
                 );
-                ListItem::new(line).style(row_style(app, start + row))
+                ListItem::new(line).style(row_style_for(app, start + row, role))
             })
             .collect();
         let widget = List::new(items)
@@ -386,7 +397,14 @@ fn render_explorer(frame: &mut Frame<'_>, area: Rect, app: &App, prefs: DisplayP
                     ),
                     area.width as usize,
                 );
-                ListItem::new(line).style(row_style(app, start + row))
+                let role = if child.estimated {
+                    Role::Estimated
+                } else if inaccessible || child.record.totals.subtree_errors > 0 {
+                    Role::Warning
+                } else {
+                    Role::Normal
+                };
+                ListItem::new(line).style(row_style_for(app, start + row, role))
             })
             .collect();
         let widget = List::new(items).highlight_style(app.theme.style(Role::Selected));
@@ -401,7 +419,7 @@ fn render_explorer(frame: &mut Frame<'_>, area: Rect, app: &App, prefs: DisplayP
     frame.render_widget(Paragraph::new(strings::EXPLORER_HELP_HINT), help);
 }
 
-fn row_style(app: &App, index: usize) -> ratatui::style::Style {
+fn row_style_for(app: &App, index: usize, role: Role) -> ratatui::style::Style {
     let selected = match app.screen {
         Screen::Overview => app.overview_list.cursor() == index,
         Screen::Explorer => app.explorer_list.cursor() == index,
@@ -409,7 +427,7 @@ fn row_style(app: &App, index: usize) -> ratatui::style::Style {
     if selected {
         app.theme.style(Role::Selected)
     } else {
-        app.theme.style(Role::Normal)
+        app.theme.style(role)
     }
 }
 
@@ -480,7 +498,7 @@ fn render_overlay(frame: &mut Frame<'_>, area: Rect, app: &App, overlay: &Overla
                 } else {
                     String::new()
                 };
-                lines.push(format!("{pointer} {key:?}{current}"));
+                lines.push(format!("{pointer} {}{current}", key.label()));
             }
             lines.push(strings::SORT_HINT.to_owned());
             (strings::SORT_TITLE, lines.join("\n"))
@@ -541,6 +559,27 @@ fn render_overlay(frame: &mut Frame<'_>, area: Rect, app: &App, overlay: &Overla
                     status_label(details.status.display)
                 ),
             ];
+            // Wider overlays reveal more of the stored metadata; narrow ones keep the core facts.
+            let detailed = inner.width >= 58;
+            let full = inner.width >= 70;
+            if detailed {
+                lines.push(format!(
+                    "{} {}",
+                    strings::LABEL_CANONICAL,
+                    details.watch.canonical_path.display()
+                ));
+                if full && !details.watch.overrides.is_default() {
+                    let o = &details.watch.overrides;
+                    lines.push(format!(
+                        "{} exclude={} same_fs={} hidden={} dedupe={}",
+                        strings::LABEL_OVERRIDES,
+                        o.exclude.join(","),
+                        opt_bool_text(o.same_filesystem),
+                        opt_bool_text(o.include_hidden),
+                        opt_bool_text(o.dedupe_hardlinks),
+                    ));
+                }
+            }
             if let Some(attempt) = &details.status.last_attempt {
                 lines.push(format!(
                     "{} {:?} {}",
@@ -553,6 +592,9 @@ fn render_overlay(frame: &mut Frame<'_>, area: Rect, app: &App, overlay: &Overla
                 ));
             }
             append_snapshot_lines(&mut lines, strings::LABEL_CURRENT, details.current.as_ref());
+            if detailed {
+                append_snapshot_timing(&mut lines, details.current.as_ref());
+            }
             append_snapshot_lines(
                 &mut lines,
                 strings::LABEL_PREVIOUS,
@@ -597,15 +639,29 @@ fn render_overlay(frame: &mut Frame<'_>, area: Rect, app: &App, overlay: &Overla
         Paragraph::new(title).style(app.theme.style(Role::Title)),
         Rect::new(inner.x, inner.y, inner.width, 1),
     );
-    frame.render_widget(
-        Paragraph::new(body),
-        Rect::new(
-            inner.x,
-            inner.y + 1,
-            inner.width,
-            inner.height.saturating_sub(1),
-        ),
+    let body_rect = Rect::new(
+        inner.x,
+        inner.y + 1,
+        inner.width,
+        inner.height.saturating_sub(1),
     );
+    if let Overlay::SortMenu(state) = overlay {
+        // Highlight the focused row and the `(current)` marker with distinct theme roles.
+        let mut styled = Vec::new();
+        for (index, line) in body.lines().enumerate() {
+            let style = if index == state.selected {
+                app.theme.style(Role::Selected)
+            } else if line.contains(strings::CURRENT_MARK) {
+                app.theme.style(Role::Estimated)
+            } else {
+                app.theme.style(Role::Normal)
+            };
+            styled.push(ratatui::text::Line::from(line.to_owned()).style(style));
+        }
+        frame.render_widget(Paragraph::new(styled), body_rect);
+    } else {
+        frame.render_widget(Paragraph::new(body), body_rect);
+    }
     if let Overlay::AddPath(form) = overlay {
         // The input line is "> {value}"; place the terminal caret at the Unicode scalar cursor.
         let prefix_width = form.input.value[..form.input.cursor_byte()].width();
@@ -617,6 +673,44 @@ fn render_overlay(frame: &mut Frame<'_>, area: Rect, app: &App, overlay: &Overla
             .min(inner.x.saturating_add(inner.width).saturating_sub(1));
         frame.set_cursor_position((x, inner.y + 1));
     }
+}
+
+fn opt_bool_text(value: Option<bool>) -> &'static str {
+    match value {
+        Some(true) => "on",
+        Some(false) => "off",
+        None => strings::DELTA_UNAVAILABLE,
+    }
+}
+
+/// Append scan timing and configuration details for a snapshot when present.
+fn append_snapshot_timing(
+    lines: &mut Vec<String>,
+    snapshot: Option<&dirscope_core::domain::SnapshotMeta>,
+) {
+    let Some(snapshot) = snapshot else {
+        return;
+    };
+    let elapsed = snapshot
+        .finished_at
+        .as_nanoseconds()
+        .saturating_sub(snapshot.started_at.as_nanoseconds());
+    let duration = if elapsed >= 1_000_000_000 {
+        format!("{}s", elapsed / 1_000_000_000)
+    } else if elapsed >= 1_000_000 {
+        format!("{}ms", elapsed / 1_000_000)
+    } else {
+        format!("{elapsed}ns")
+    };
+    lines.push(format!(
+        "{} {}  {} {}  {} {}",
+        strings::LABEL_STARTED,
+        snapshot.started_at,
+        strings::LABEL_DURATION,
+        duration,
+        strings::LABEL_CONFIG,
+        snapshot.config_digest
+    ));
 }
 
 fn append_snapshot_lines(

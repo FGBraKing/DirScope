@@ -231,18 +231,37 @@ fn sort_menu_overlay_snapshot() {
     let mut term = terminal(100, 24);
     let text = render_text(&mut term, &app);
     assert!(text.contains("Sort by"), "{text}");
-    for label in [
-        "SizeDesc",
-        "SizeAsc",
-        "NameAsc",
-        "NameDesc",
-        "FilesDesc",
-        "FilesAsc",
-    ] {
+    for label in ["size ↓", "size ↑", "name ↑", "name ↓", "files ↓", "files ↑"] {
         assert!(text.contains(label), "missing {label} in {text}");
     }
     assert!(text.contains(strings::CURRENT_MARK), "{text}");
     snapshot_support::assert_snapshot("sort_menu_overlay", &term);
+}
+
+#[test]
+fn sort_menu_applies_warning_and_selected_styles() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let mut app = app(service(dir.path()), (100, 24));
+    app.theme = Theme::from_settings(ColorMode::Always, true, false);
+    app.handle(key(KeyCode::Char('s')));
+    app.handle(key(KeyCode::Down)); // select size ↑; size ↓ remains current
+    let mut term = terminal(100, 24);
+    term.draw(|frame| dirscope_tui::render_for_test(frame, &app))
+        .expect("draw");
+    let buffer = term.backend().buffer();
+    // Overlay body starts at (inner.x=11, inner.y+1=4) with clamp(80, 20).
+    let current_row_fg = buffer[(12, 4)].fg;
+    let selected_row_bg = buffer[(12, 5)].bg;
+    assert_eq!(
+        current_row_fg,
+        Color::Magenta,
+        "the (current) row must use the Estimated role"
+    );
+    assert_eq!(
+        selected_row_bg,
+        Color::DarkGray,
+        "the focused row must use the Selected role"
+    );
 }
 
 #[test]
@@ -446,6 +465,28 @@ fn confirm_quit_overlay_snapshot() {
     let text = render_text(&mut term, &app);
     assert!(text.contains("Quit DirScope"), "{text}");
     snapshot_support::assert_snapshot("confirm_quit_overlay", &term);
+}
+
+#[test]
+fn details_overlay_reveals_metadata_on_wider_terminals() {
+    let details = details_with_history(&[(1024, 2048, "abc123")]);
+    let dir = tempfile::tempdir().expect("temp dir");
+    let mut narrow = app(service(dir.path()), (50, 24));
+    narrow.overlay = Some(UiOverlay::Details(Box::new(details.clone())));
+    let mut narrow_term = terminal(50, 24);
+    let narrow_text = render_text(&mut narrow_term, &narrow);
+    assert!(narrow_text.contains("path:"), "{narrow_text}");
+    assert!(!narrow_text.contains("canonical:"), "{narrow_text}");
+    assert!(!narrow_text.contains("started:"), "{narrow_text}");
+
+    let dir2 = tempfile::tempdir().expect("temp dir");
+    let mut wide = app(service(dir2.path()), (100, 24));
+    wide.overlay = Some(UiOverlay::Details(Box::new(details)));
+    let mut wide_term = terminal(100, 24);
+    let wide_text = render_text(&mut wide_term, &wide);
+    assert!(wide_text.contains("canonical:"), "{wide_text}");
+    assert!(wide_text.contains("started:"), "{wide_text}");
+    assert!(wide_text.contains("config: abc123"), "{wide_text}");
 }
 
 #[test]
@@ -957,6 +998,33 @@ fn add_overlay_keeps_service_error_visible() {
 }
 
 #[test]
+fn warning_rows_use_the_warning_role() {
+    let config = tempfile::tempdir().expect("config dir");
+    let fs = MemFs::builder().dir("/w").dir("/w/inner").build();
+    let svc = service_with_fs(config.path(), fs, "");
+    let outer = svc.add_watch("/w").expect("outer");
+    let inner = svc.add_watch("/w/inner").expect("inner");
+    for id in [outer.id, inner.id] {
+        svc.scan_blocking(&id, ScanScope::Full, &mut |_| {})
+            .expect("scan");
+    }
+    let mut app = app(svc, (100, 24));
+    app.theme = Theme::from_settings(ColorMode::Always, true, false);
+    // Keep the cursor on the first row and mark the second stale so it is not selected.
+    app.overview.watches[1].status.display = DisplayStatus::Stale;
+    app.overview.watches[1].estimated.estimated = false;
+    let mut term = terminal(100, 24);
+    term.draw(|frame| dirscope_tui::render_for_test(frame, &app))
+        .expect("draw");
+    let buffer = term.backend().buffer();
+    assert_eq!(
+        buffer[(2, 2)].fg,
+        Color::Yellow,
+        "a stale row must use the Warning role"
+    );
+}
+
+#[test]
 fn sort_menu_lists_six_keys_and_enter_applies_selection() {
     let dir = tempfile::tempdir().expect("temp dir");
     let mut app = app(service(dir.path()), (100, 24));
@@ -969,7 +1037,7 @@ fn sort_menu_lists_six_keys_and_enter_applies_selection() {
     app.handle(key(KeyCode::Char('s')));
     let mut term = terminal(100, 24);
     let text = render_text(&mut term, &app);
-    assert!(text.contains("> NameAsc"), "{text}");
+    assert!(text.contains("> name ↑"), "{text}");
     assert!(text.contains(strings::CURRENT_MARK), "{text}");
     snapshot_support::assert_snapshot("sort_menu_applied", &term);
 }

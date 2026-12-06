@@ -129,7 +129,7 @@ pub const ERRORS_HINT: &str = "PgUp/PgDn pages  Esc close";
 /// Overlay-close hint.
 pub const CLOSE_HINT: &str = "Esc close";
 /// Help body text.
-pub const HELP_BODY: &str = "? help  q quit  c cancel scan  b crumb  a add  d remove  s sort  i details  e errors  r refresh subtree  R refresh all  Home/End first/last";
+pub const HELP_BODY: &str = "? help  q quit  c cancel scan  b crumb  a add  d remove  s sort  i details  e errors  r refresh subtree  R refresh all  Home/End first/last  PgUp/PgDn pages";
 /// Removal-confirmation body text.
 pub const REMOVE_BODY: &str = "Remove this watch and its scan data? [y/N]";
 /// Quit-confirmation body text.
@@ -189,6 +189,18 @@ pub const LABEL_CURRENT: &str = "current";
 pub const LABEL_PREVIOUS: &str = "previous";
 /// Label: scan finish time.
 pub const LABEL_FINISHED: &str = "finished:";
+/// Label: canonical path of a watched directory.
+pub const LABEL_CANONICAL: &str = "canonical:";
+/// Label: scan start time.
+pub const LABEL_STARTED: &str = "started:";
+/// Label: scan duration.
+pub const LABEL_DURATION: &str = "duration:";
+/// Label: configuration digest of a snapshot.
+pub const LABEL_CONFIG: &str = "config:";
+/// Label: per-watch scan overrides.
+pub const LABEL_OVERRIDES: &str = "overrides:";
+/// Text when a watch has no overrides.
+pub const OVERRIDES_DEFAULT: &str = "default";
 /// Label: retained-snapshot trend in the details view.
 pub const LABEL_TREND: &str = "trend:";
 /// Label: size change from the oldest to the newest retained snapshot.

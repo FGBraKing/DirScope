@@ -2,12 +2,12 @@ DirScope  watches: 0  total: never scanned  files: 0  dirs: 0  errors: 0  overla
 No watched directories. Press 'a' to add one.
           ┌──────────────────────────────────────────────────────────────────────────────┐
           │Sort by                                                                       │
-          │> SizeDesc  (current)                                                         │
-          │  SizeAsc                                                                     │
-          │  NameAsc                                                                     │
-          │  NameDesc                                                                    │
-          │  FilesDesc                                                                   │
-          │  FilesAsc                                                                    │
+          │> size ↓  (current)                                                           │
+          │  size ↑                                                                      │
+          │  name ↑                                                                      │
+          │  name ↓                                                                      │
+          │  files ↓                                                                     │
+          │  files ↑                                                                     │
           │↑↓ select  Enter confirm  Esc cancel                                          │
           │                                                                              │
           │                                                                              │
