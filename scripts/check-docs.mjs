@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// 文档校验：表格列数、编号引用、章节引用、相对链接。
+// 文档校验：表格列数、编号引用、章节引用、相对链接、正式文档不得引用计划。
 // 用法：node scripts/check-docs.mjs [docs 目录]
 import fs from 'node:fs';
 import path from 'node:path';
@@ -24,14 +24,17 @@ const errors = [];
 const fail = (file, line, msg) => errors.push(`${file}:${line}: ${msg}`);
 
 // 去掉代码围栏里的内容之后的行，保留行号。
-function proseLines(file) {
+function linesOf(content) {
   const out = [];
   let fence = false;
-  text.get(file).split('\n').forEach((line, i) => {
+  content.split('\n').forEach((line, i) => {
     if (line.startsWith('```')) { fence = !fence; return; }
     if (!fence) out.push([i + 1, line]);
   });
   return out;
+}
+function proseLines(file) {
+  return linesOf(text.get(file));
 }
 
 const ID_RE = /\b(?:FR-[A-Z]|NFR-[A-Z]|AR|OQ|G|A|D|T|V|R)-\d\d\b/g;
@@ -94,6 +97,35 @@ for (const file of text.keys()) {
       const target = path.normalize(path.join(path.dirname(path.join(docsDir, file)), m[1].split('#')[0]));
       if (!fs.existsSync(target)) fail(file, n, `链接目标不存在：${m[1]}`);
     }
+  }
+}
+
+// 5) 正式文档不得链接到 plans/ 内的文件
+const isPlan = (file) => file === 'plans' || file.startsWith('plans/');
+for (const file of text.keys()) {
+  if (isPlan(file)) continue;
+  for (const [n, line] of proseLines(file)) {
+    for (const m of line.matchAll(/\]\((\.{1,2}\/[^)\s]*)\)/g)) {
+      const target = path.normalize(path.join(path.dirname(path.join(docsDir, file)), m[1].split('#')[0]));
+      const relTarget = path.relative(docsDir, target).split(path.sep).join('/');
+      if (relTarget === 'plans' || relTarget.startsWith('plans/'))
+        fail(file, n, `正式文档不得链接到计划文件：${m[1]}`);
+    }
+  }
+}
+
+// 6) 正式文档与仓库根 README.md 不得出现 docs/plans 字样。
+// docs/README.md 里描述 plans/ 目录约定的文字不带路径前缀，不受此限制。
+for (const file of text.keys()) {
+  if (isPlan(file)) continue;
+  for (const [n, line] of proseLines(file)) {
+    if (line.includes('docs/plans')) fail(file, n, '正式文档不得出现 docs/plans 字样');
+  }
+}
+const rootReadmePath = path.join(root, 'README.md');
+if (fs.existsSync(rootReadmePath)) {
+  for (const [n, line] of linesOf(fs.readFileSync(rootReadmePath, 'utf8'))) {
+    if (line.includes('docs/plans')) fail('README.md', n, '正式文档不得出现 docs/plans 字样');
   }
 }
 
