@@ -572,6 +572,8 @@ impl ScanEngine {
             }
         };
 
+        // Start at exactly Top-N capacity; geometric Vec growth would otherwise over-reserve the side table.
+        visit.top_files = Vec::with_capacity(self.policy.top_files);
         let mut processed = 0_u64;
         for entry in entries {
             processed += 1;
@@ -613,6 +615,7 @@ impl ScanEngine {
                 }
             }
         }
+        visit.top_files.shrink_to_fit();
         Ok(visit)
     }
 
