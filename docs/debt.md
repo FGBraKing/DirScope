@@ -29,7 +29,6 @@
 | ID | 债务 | 状态 | 证据与去处 |
 |---|---|---|---|
 | TD-02 | NFR-M-02 的 30% 常驻分配下降未达成；两处单点优化只触及次要分配，DirNode 结构重构未做 | 待排期 | [基准报告](./reviews/2026-12-05-benchmark.md) §16；重构或修订 300 MB 目标时新增 ADR 并同步 NFR-M-02 |
-| TD-03 | CI workflow 已改为仅手动触发但未推送，Linux 上的门禁结果未验证 | 待决策 | 配置见 `.github/workflows/ci.yml`；推送后手动 dispatch 并把结果回填[验收记录](./reviews/2026-12-05-acceptance.md) §12.1 |
 | TD-04 | 手测未覆盖的契约：退出码（H-1、H-2）、TCC 未授权（H-5）、实体外置盘断开（H-6） | 待验证 | [验收记录](./reviews/2026-12-05-acceptance.md) §12.3；自动化覆盖部分逻辑，但不声称覆盖真实场景 |
 | TD-05 | 真实使用尚未进行，下一阶段目标由使用反馈决定 | 待验证 | 业主日常使用 1 至 2 周；期满后形成新计划或明确不加功能 |
 
@@ -49,9 +48,9 @@
 
 两处低风险优化已提交（`80e2d57`）：普通文件不生成相对路径，默认不跟随符号链接时共享空祖先栈。全量门禁通过，`tree1m` 吞吐 5.09 s 至 5.14 s，不回退；但 30% 常驻分配下降未验证也未达成。本机磁盘仅约 8 GiB，生成 2 万目录树需 4.5 分钟，无法在 dirs200k 与 deep1m 上完成扫描期堆剖析。最大活分配是 `DirNode` 向量，仍需结构重构（例如路径与统计分列）。业主已决定待后续排期再处理。
 
-### TD-03 CI 未推送
+### TD-03 CI 推送与跨平台门禁
 
-`.github/workflows/ci.yml` 覆盖 macOS 与 Ubuntu 的 fmt、clippy、test、check-docs，YAML 与本地复跑已校验。触发方式已改为仅 `workflow_dispatch`：普通 push 与 PR 不再消耗 CI 额度，只在业主手动 dispatch 时运行。业主决定暂缓推送，因此 workflow 未生效，Linux 上首次运行 7-1 至 7-6 之后测试的结果仍为待验证。推送后手动 dispatch 并回填验收记录 §12.1；若暴露回归，只修到门禁通过，不扩大范围。
+`.github/workflows/ci.yml` 覆盖 macOS 与 Ubuntu 的 fmt、clippy、test、check-docs，触发方式仅为 `workflow_dispatch`，普通 push 与 PR 不消耗 CI 额度。workflow 已随 v0.2.1 推送到远端。首轮手动 dispatch（run `47618677537`）在 Ubuntu 的硬链接用例上暴露 4 KiB 差额：测试把监控根目录自身的 `st_blocks` 算进 `du`，而 DirScope 按 ADR-0013 把它计入未扫描的父目录；修正测试比较口径（commit `fe76435`）后，第二轮手动 dispatch（run `47619352045`）在两个平台上四项门禁全部通过。验收记录见[验收记录](./reviews/2026-12-05-acceptance.md) §12.1。Linux 手工验收仍按业主决定取消；这里验证的是远端自动化门禁。该债务已关闭并从第 1 章清单移除。
 
 ### TD-04 未验证的手测契约
 

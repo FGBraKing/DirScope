@@ -153,13 +153,13 @@
 
 ### 12.1 CI 配置与本地复核
 
-`.github/workflows/ci.yml` 已加入：矩阵 `macos-latest` 与 `ubuntu-latest`，步骤 fmt、clippy、test、check-docs，触发 `main` 与 `dev` 的 push 与 pull request；不缓存、不发布产物、不交叉编译。YAML 结构与触发条件已本地解析校验，矩阵与四步均正确。
+`.github/workflows/ci.yml` 已加入：矩阵 `macos-latest` 与 `ubuntu-latest`，步骤 fmt、clippy、test、check-docs；不缓存、不发布产物、不交叉编译。YAML 结构与触发条件已本地解析校验，矩阵与四步均正确；触发方式见本节下文。
 
 本地在 macOS 上复跑同样的四项门禁全部通过：250 项测试、54 个文档、188 个编号，原始输出见 [data/2026-12-06-v020-gates.txt][v020-gates]。
 
-Linux 上首次运行 7-1 至 7-6 之后测试的结果：**待验证**。workflow 只有推送到远端后才生效，推送需业主授权；待两个平台的工作流跑完后把结果回填本节。
+Linux 上首次运行 7-1 至 7-6 之后测试的结果：**已验证**。workflow 已随 v0.2.1 推送到远端。首轮手动 dispatch（run `47618677537`）在 Ubuntu 的 `cargo test` 上暴露硬链接用例的 4 KiB 差额：测试把监控根目录自身的 `st_blocks` 算进了 `du`，而 DirScope 按 ADR-0013 把它计入未扫描的父目录。修正测试比较口径（commit `fe76435`）后，第二轮手动 dispatch（run `47619352045`）在 `macos-latest` 与 `ubuntu-latest` 上四项门禁全部通过。
 
-2026-12-06 后续调整：触发方式改为仅 `workflow_dispatch`，不再随 push 或 PR 自动运行，避免占用 CI 额度；action 与 Node 版本以 `.github/workflows/ci.yml` 为准。矩阵和四项门禁不变，workflow 仍未推送，上面关于 Linux 待验证的结论不变。
+触发方式保持仅 `workflow_dispatch`，普通 push 与 PR 不消耗 CI 额度；action 与 Node 版本以 `.github/workflows/ci.yml` 为准，矩阵和四项门禁不变。Linux 的手工验收仍按业主决定取消；这里验证的是远端自动化门禁，不等于人工手测。
 
 ### 12.2 自动化补缺（2026-12-06）
 
