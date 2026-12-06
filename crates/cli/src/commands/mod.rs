@@ -235,8 +235,8 @@ fn list(command: &str, sort: Option<&str>, ascending: bool, ctx: &Context) -> i3
                     prefs.units,
                     prefs.precision,
                 ),
-                total_files: totals.total_files,
-                total_dirs: totals.total_dirs,
+                total_files: u64::from(totals.total_files),
+                total_dirs: u64::from(totals.total_dirs),
                 scanned_at: view.scanned_at.map(|t| t.to_string()),
                 delta: match view.delta {
                     Ok(delta) => DeltaJson {
@@ -267,8 +267,8 @@ fn list(command: &str, sort: Option<&str>, ascending: bool, ctx: &Context) -> i3
     let aggregate = model.aggregate.totals.map(|totals| AggregateJson {
         allocated_size: totals.allocated_size,
         logical_size: totals.logical_size,
-        total_files: totals.total_files,
-        total_dirs: totals.total_dirs,
+        total_files: u64::from(totals.total_files),
+        total_dirs: u64::from(totals.total_dirs),
         estimated: model.aggregate.estimated.estimated,
     });
     if ctx.json {

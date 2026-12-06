@@ -130,7 +130,7 @@ impl Inner {
         let estimate_base = self
             .store
             .snapshots(watch_id)?
-            .and_then(|(current, _)| current.totals.total_files.into());
+            .and_then(|(current, _)| u64::from(current.totals.total_files).into());
         let jobs = policy.jobs;
         let mut engine =
             ScanEngine::with_clock(Arc::clone(&self.fs), policy, Arc::clone(&self.clock));

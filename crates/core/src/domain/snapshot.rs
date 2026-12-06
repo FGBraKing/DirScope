@@ -9,16 +9,16 @@ pub struct DirOwn {
     pub logical_size: u64,
     /// Sum of allocated sizes of direct entries.
     pub allocated_size: u64,
-    /// Number of direct files.
-    pub direct_files: u64,
+    /// Number of direct files. A single directory cannot hold 2^32 entries in practice.
+    pub direct_files: u32,
     /// Number of direct subdirectories.
-    pub direct_dirs: u64,
+    pub direct_dirs: u32,
     /// Number of direct symbolic links.
-    pub symlinks: u64,
+    pub symlinks: u32,
     /// Number of direct entries of other types.
-    pub others: u64,
+    pub others: u32,
     /// Number of entries skipped by exclusion rules.
-    pub excluded: u64,
+    pub excluded: u32,
     /// Number of inaccessible entries at this level.
     pub errors_here: u32,
 }
@@ -30,10 +30,10 @@ pub struct DirTotals {
     pub logical_size: u64,
     /// Allocated size total.
     pub allocated_size: u64,
-    /// Total number of files.
-    pub total_files: u64,
+    /// Total number of files in the subtree.
+    pub total_files: u32,
     /// Total number of directories, including itself.
-    pub total_dirs: u64,
+    pub total_dirs: u32,
     /// Total number of inaccessible entries in the subtree.
     pub subtree_errors: u32,
 }

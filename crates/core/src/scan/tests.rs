@@ -341,7 +341,7 @@ fn scan_exclude_matches_nested_entries() {
         "nested node_modules must be pruned"
     );
     assert_eq!(outcome.dirs[0].own.direct_files, 1, "keep.txt only");
-    let excluded: u64 = outcome.dirs.iter().map(|d| d.own.excluded).sum();
+    let excluded: u32 = outcome.dirs.iter().map(|d| d.own.excluded).sum();
     assert_eq!(excluded, 2);
 }
 
@@ -931,19 +931,20 @@ fn probe_phase_timing() {
             .expect("scan should finish");
         let total = started.elapsed();
 
-        let mut replay: Vec<super::node::DirNode> = outcome
+        let mut replay: Vec<crate::domain::DirRecord> = outcome
             .dirs
             .iter()
-            .map(|record| super::node::DirNode {
-                parent: record.parent_id.map(|parent| parent as u32),
+            .map(|record| crate::domain::DirRecord {
+                dir_id: record.dir_id,
+                parent_id: record.parent_id,
                 name: record.name.clone(),
-                path: record.path.clone(),
                 depth: record.depth,
+                path: record.path.clone(),
                 own: record.own,
                 totals: crate::domain::DirTotals::from_own(record.own),
                 flags: record.flags,
+                scanned_at: Timestamp::UNIX_EPOCH,
                 top_files: Vec::new(),
-                ..super::node::DirNode::default()
             })
             .collect();
         let aggregate_started = Instant::now();
@@ -951,24 +952,8 @@ fn probe_phase_timing() {
         let aggregate = aggregate_started.elapsed();
 
         let build_started = Instant::now();
-        let rebuilt: Vec<crate::domain::DirRecord> = replay
-            .into_iter()
-            .enumerate()
-            .map(|(index, node)| crate::domain::DirRecord {
-                dir_id: index as u64,
-                parent_id: node.parent.map(|parent| parent as u64),
-                name: node.name,
-                depth: node.depth,
-                path: node.path,
-                own: node.own,
-                totals: node.totals,
-                flags: node.flags,
-                scanned_at: Timestamp::UNIX_EPOCH,
-                top_files: Vec::new(),
-            })
-            .collect();
+        std::hint::black_box(&replay);
         let build = build_started.elapsed();
-        std::hint::black_box(&rebuilt);
 
         // Memory composition (RV-39): resident memory of the process immediately after traversal, compared with the space used by records and strings in the result.
         let record_bytes =

@@ -1,10 +1,9 @@
-//! Bottom-up aggregation: add each directory's totals to its parent node.
+//! Bottom-up aggregation: add each directory's totals to its parent record.
 
-use crate::domain::DirTotals;
-use crate::scan::node::DirNode;
+use crate::domain::{DirRecord, DirTotals};
 
-/// Fill each node's totals in place. The node array is in creation order, with parents always before their children.
-pub fn aggregate(nodes: &mut [DirNode]) {
+/// Fill each record's totals in place. The array is in creation order, with parents always before their children.
+pub fn aggregate(nodes: &mut [DirRecord]) {
     for node in nodes.iter_mut() {
         let mut totals = DirTotals::from_own(node.own);
         // Each node also counts as a directory itself.
@@ -12,7 +11,7 @@ pub fn aggregate(nodes: &mut [DirNode]) {
         node.totals = totals;
     }
     for index in (0..nodes.len()).rev() {
-        let Some(parent) = nodes[index].parent else {
+        let Some(parent) = nodes[index].parent_id else {
             continue;
         };
         let parent = parent as usize;

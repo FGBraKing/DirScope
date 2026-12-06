@@ -31,7 +31,7 @@ use crate::fs::{DeviceId, EntryError, EntryStat, FsBackend, InodeKey};
 
 use self::error_class::exhausted;
 use self::exclude::{is_excluded, join_path};
-use self::node::DirNode;
+use self::node::{ScanScratch, child_record, seal_records};
 use self::policy::ScanPolicy;
 use self::progress::ProgressCounter;
 use self::queue::DirQueue;
@@ -121,15 +121,11 @@ impl ScanEngine {
         } else {
             Arc::new(Vec::new())
         };
-        let root_node = DirNode {
-            parent: None,
-            name: root_name,
-            path: subtree_prefix.clone(),
-            actual_path: root_actual_path,
-            ancestors: root_ancestors.clone(),
-            depth: root_depth,
-            ..DirNode::default()
-        };
+        let root_node = child_record(None, root_depth, root_name, subtree_prefix, false);
+        let mut scratch = ScanScratch::default();
+        scratch.actual_paths.push(root_actual_path);
+        scratch.ancestors.push(Arc::clone(&root_ancestors));
+        scratch.top_candidates.push(Vec::new());
 
         let jobs = self.worker_count();
         let walk_context = WalkContext {
@@ -141,7 +137,8 @@ impl ScanEngine {
             hardlinks: HardLinkSet::new(),
             top_file_inodes: Mutex::new(HashSet::new()),
         };
-        let (mut nodes, state) = self.walk(&walk_context, jobs, root_node, progress)?;
+        let (mut nodes, mut scratch, state) =
+            self.walk(&walk_context, jobs, root_node, scratch, progress)?;
         if cancel.is_set() {
             return Err(ScanFatalError::Cancelled);
         }
@@ -154,12 +151,15 @@ impl ScanEngine {
             allocated_is_estimate,
         } = state;
 
-        finalize_top_files(&mut nodes, &walk_context);
+        // Resolve Top-N in deterministic path order, then free the traversal scratch before sealing records.
+        finalize_top_files(&mut nodes, &mut scratch, &walk_context);
 
         // Aggregate bottom-up: each node's totals equal its direct values plus the totals of its direct child directories.
         crate::accounting::aggregate::aggregate(&mut nodes);
+        drop(scratch);
 
         let finished_at = self.clock.now();
+        seal_records(&mut nodes, finished_at);
         let status = if errors.total() == 0 {
             ScanState::Complete
         } else {
@@ -171,26 +171,7 @@ impl ScanEngine {
             status,
             started_at,
             finished_at,
-            dirs: nodes
-                .into_iter()
-                .enumerate()
-                .map(|(index, node)| DirRecord {
-                    dir_id: index as u64,
-                    parent_id: node.parent.map(|parent| parent as u64),
-                    name: node.name,
-                    depth: node.depth,
-                    path: node.path,
-                    own: node.own,
-                    totals: node.totals,
-                    flags: node.flags,
-                    scanned_at: finished_at,
-                    top_files: node
-                        .top_files
-                        .into_iter()
-                        .map(|candidate| candidate.file)
-                        .collect(),
-                })
-                .collect(),
+            dirs: nodes,
             errors: errors.into_list(),
             vanished,
             hardlink_skipped,
@@ -249,22 +230,24 @@ impl ScanEngine {
         &self,
         ctx: &WalkContext<'_>,
         jobs: usize,
-        root_node: DirNode,
+        root_node: DirRecord,
+        scratch: ScanScratch,
         progress: &dyn Fn(ProgressSnapshot),
-    ) -> Result<(Vec<DirNode>, WalkState), ScanFatalError> {
+    ) -> Result<(Vec<DirRecord>, ScanScratch, WalkState), ScanFatalError> {
         if jobs <= 1 {
-            return self.walk_serial(ctx, root_node, progress);
+            return self.walk_serial(ctx, root_node, scratch, progress);
         }
-        self.walk_parallel(ctx, jobs, root_node, progress)
+        self.walk_parallel(ctx, jobs, root_node, scratch, progress)
     }
 
     /// Serial traversal: the calling thread exclusively owns the node array and directory stack.
     fn walk_serial(
         &self,
         ctx: &WalkContext<'_>,
-        root_node: DirNode,
+        root_node: DirRecord,
+        mut scratch: ScanScratch,
         progress: &dyn Fn(ProgressSnapshot),
-    ) -> Result<(Vec<DirNode>, WalkState), ScanFatalError> {
+    ) -> Result<(Vec<DirRecord>, ScanScratch, WalkState), ScanFatalError> {
         let mut nodes = vec![root_node];
         let mut queue = DirQueue::new();
         queue.push(0);
@@ -275,11 +258,11 @@ impl ScanEngine {
                 return Err(ScanFatalError::Cancelled);
             }
             let relative = nodes[index as usize].path.clone();
-            let current_path = nodes[index as usize].actual_path.clone();
+            let current_path = scratch.actual_paths[index as usize].clone();
             let ancestors = if index == 0 {
                 Arc::clone(&ctx.root_ancestors)
             } else {
-                Arc::clone(&nodes[index as usize].ancestors)
+                Arc::clone(&scratch.ancestors[index as usize])
             };
             let visit = self.visit_dir(
                 ctx,
@@ -294,10 +277,19 @@ impl ScanEngine {
             let node = &mut nodes[index as usize];
             node.own = visit.own;
             node.flags |= visit.flags;
-            node.top_files = visit.top_files;
+            scratch.top_candidates[index as usize] = visit.top_files;
             for child in visit.children {
                 let child_index = nodes.len() as u32;
-                nodes.push(child.into_node(Some(index), parent_depth + 1));
+                nodes.push(child_record(
+                    Some(index),
+                    parent_depth + 1,
+                    child.name,
+                    child.relative,
+                    child.mount_skipped,
+                ));
+                scratch.actual_paths.push(child.actual_path);
+                scratch.ancestors.push(child.ancestors);
+                scratch.top_candidates.push(Vec::new());
                 queue.push(child_index);
             }
             if ctx.counter.due() {
@@ -305,7 +297,7 @@ impl ScanEngine {
             }
         }
 
-        Ok((nodes, state))
+        Ok((nodes, scratch, state))
     }
 
     /// Parallel traversal (experimental, 5-1): `jobs` threads share one directory stack.
@@ -318,12 +310,14 @@ impl ScanEngine {
         &self,
         ctx: &WalkContext<'_>,
         jobs: usize,
-        root_node: DirNode,
+        root_node: DirRecord,
+        scratch: ScanScratch,
         progress: &dyn Fn(ProgressSnapshot),
-    ) -> Result<(Vec<DirNode>, WalkState), ScanFatalError> {
+    ) -> Result<(Vec<DirRecord>, ScanScratch, WalkState), ScanFatalError> {
         let shared = SharedWalk {
             queue: Mutex::new(vec![0]),
             nodes: Mutex::new(vec![root_node]),
+            scratch: Mutex::new(scratch),
             abort: Mutex::new(None),
             active: AtomicUsize::new(0),
         };
@@ -397,7 +391,11 @@ impl ScanEngine {
             merged.merge(state);
         }
         let nodes = shared.nodes.into_inner().unwrap_or_else(|e| e.into_inner());
-        Ok((nodes, merged))
+        let scratch = shared
+            .scratch
+            .into_inner()
+            .unwrap_or_else(|e| e.into_inner());
+        Ok((nodes, scratch, merged))
     }
 
     /// One worker thread in a parallel traversal: repeatedly take directories from the shared stack until it is empty, cancellation occurs, or an error occurs.
@@ -440,16 +438,17 @@ impl ScanEngine {
             };
             let (relative, parent_depth, current_path, ancestors) = {
                 let nodes = shared.nodes.lock().unwrap_or_else(|e| e.into_inner());
+                let scratch = shared.scratch.lock().unwrap_or_else(|e| e.into_inner());
                 let node = &nodes[index as usize];
                 let ancestors = if index == 0 {
                     Arc::clone(&ctx.root_ancestors)
                 } else {
-                    Arc::clone(&node.ancestors)
+                    Arc::clone(&scratch.ancestors[index as usize])
                 };
                 (
                     node.path.clone(),
                     node.depth,
-                    node.actual_path.clone(),
+                    scratch.actual_paths[index as usize].clone(),
                     ancestors,
                 )
             };
@@ -472,16 +471,26 @@ impl ScanEngine {
 
             {
                 let mut nodes = shared.nodes.lock().unwrap_or_else(|e| e.into_inner());
+                let mut scratch = shared.scratch.lock().unwrap_or_else(|e| e.into_inner());
                 let node = &mut nodes[index as usize];
                 node.own = visit.own;
                 node.flags |= visit.flags;
-                node.top_files = visit.top_files;
+                scratch.top_candidates[index as usize] = visit.top_files;
                 if !visit.children.is_empty() {
                     let mut queue = shared.queue.lock().unwrap_or_else(|e| e.into_inner());
                     for child in visit.children {
                         let child_index = nodes.len() as u32;
                         let push = !child.mount_skipped;
-                        nodes.push(child.into_node(Some(index), parent_depth + 1));
+                        nodes.push(child_record(
+                            Some(index),
+                            parent_depth + 1,
+                            child.name,
+                            child.relative,
+                            child.mount_skipped,
+                        ));
+                        scratch.actual_paths.push(child.actual_path);
+                        scratch.ancestors.push(child.ancestors);
+                        scratch.top_candidates.push(Vec::new());
                         if push {
                             queue.push(child_index);
                         }
@@ -823,7 +832,7 @@ fn retain_top_file(
 ///
 /// Traversal can visit directories in different orders in serial and parallel scans. Applying the single-scan inode set only after traversal,
 /// over paths in lexicographic order, makes the stored Top-N identical while keeping memory bounded to `count` files per directory.
-fn finalize_top_files(nodes: &mut [DirNode], ctx: &WalkContext<'_>) {
+fn finalize_top_files(nodes: &mut [DirRecord], scratch: &mut ScanScratch, ctx: &WalkContext<'_>) {
     let mut order: Vec<usize> = (0..nodes.len()).collect();
     order.sort_by(|&left, &right| nodes[left].path.cmp(&nodes[right].path));
     let mut seen = ctx
@@ -831,10 +840,11 @@ fn finalize_top_files(nodes: &mut [DirNode], ctx: &WalkContext<'_>) {
         .lock()
         .unwrap_or_else(|error| error.into_inner());
     for index in order {
-        let candidates = std::mem::take(&mut nodes[index].top_files);
+        let candidates = std::mem::take(&mut scratch.top_candidates[index]);
         let retained = candidates
             .into_iter()
             .filter(|candidate| candidate.inode.is_none_or(|inode| seen.insert(inode)))
+            .map(|candidate| candidate.file)
             .collect();
         nodes[index].top_files = retained;
     }
@@ -903,32 +913,14 @@ struct Child {
     mount_skipped: bool,
 }
 
-impl Child {
-    /// Convert into an entry in the node array.
-    fn into_node(self, parent: Option<u32>, depth: u32) -> DirNode {
-        DirNode {
-            parent,
-            name: self.name,
-            path: self.relative,
-            actual_path: self.actual_path,
-            ancestors: self.ancestors,
-            depth,
-            flags: if self.mount_skipped {
-                dir_flags::MOUNT_SKIPPED
-            } else {
-                0
-            },
-            ..DirNode::default()
-        }
-    }
-}
-
 /// Mutable state shared between threads during parallel traversal.
 struct SharedWalk {
     /// Stack of directories awaiting processing, last in first out.
     queue: Mutex<Vec<u32>>,
     /// Node array, appended in creation order so a parent always precedes its children.
-    nodes: Mutex<Vec<DirNode>>,
+    nodes: Mutex<Vec<DirRecord>>,
+    /// Traversal-only state indexed in lockstep with `nodes`.
+    scratch: Mutex<ScanScratch>,
     /// First fatal error; once present, all threads exit as soon as possible.
     abort: Mutex<Option<ScanFatalError>>,
     /// Number of threads currently processing directories, used to determine whether traversal has truly finished.

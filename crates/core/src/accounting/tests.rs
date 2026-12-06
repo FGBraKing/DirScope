@@ -7,7 +7,6 @@ use std::path::PathBuf;
 use crate::domain::{
     DirOwn, DirRecord, DirTotals, SnapshotMeta, Timestamp, Watch, WatchId, WatchOverrides,
 };
-use crate::scan::node::DirNode;
 
 use super::aggregate::aggregate;
 use super::estimate::{Estimate, EstimateReason};
@@ -15,11 +14,18 @@ use super::overview::{
     DeltaUnavailable, SizeBasis, WatchSummary, aggregate_overview, delta, own_bytes,
 };
 
-fn node(parent: Option<u32>, own: DirOwn) -> DirNode {
-    DirNode {
-        parent,
+fn node(parent: Option<u32>, own: DirOwn) -> DirRecord {
+    DirRecord {
+        dir_id: 0,
+        parent_id: parent.map(|parent| parent as u64),
+        name: String::new(),
+        depth: 0,
+        path: String::new(),
         own,
-        ..DirNode::default()
+        totals: DirTotals::default(),
+        flags: 0,
+        scanned_at: Timestamp::UNIX_EPOCH,
+        top_files: Vec::new(),
     }
 }
 
@@ -101,7 +107,7 @@ fn aggregate_identity_on_hand_built_tree() {
         expected.total_dirs = expected.total_dirs.saturating_add(1);
         for child in nodes
             .iter()
-            .filter(|candidate| candidate.parent == Some(index as u32))
+            .filter(|candidate| candidate.parent_id == Some(index as u64))
         {
             expected += child.totals;
         }
@@ -126,7 +132,7 @@ impl Rand {
     }
 }
 
-fn build_random_tree(seed: u64) -> Vec<DirNode> {
+fn build_random_tree(seed: u64) -> Vec<DirRecord> {
     let mut rand = Rand(seed);
     let mut nodes = vec![node(None, DirOwn::default())];
     let target_dirs = 2 + rand.below(20);
@@ -135,11 +141,11 @@ fn build_random_tree(seed: u64) -> Vec<DirNode> {
         let own = DirOwn {
             logical_size: rand.below(1000),
             allocated_size: rand.below(2000),
-            direct_files: rand.below(10),
+            direct_files: rand.below(10) as u32,
             direct_dirs: 0,
-            symlinks: rand.below(3),
-            others: rand.below(2),
-            excluded: rand.below(2),
+            symlinks: rand.below(3) as u32,
+            others: rand.below(2) as u32,
+            excluded: rand.below(2) as u32,
             errors_here: rand.below(2) as u32,
         };
         // direct_dirs is corrected later based on the actual number of child nodes.
@@ -153,7 +159,7 @@ fn build_random_tree(seed: u64) -> Vec<DirNode> {
 }
 
 /// Naive recursive reference implementation: accumulate level by level through child nodes.
-fn naive_totals(nodes: &[DirNode]) -> Vec<DirTotals> {
+fn naive_totals(nodes: &[DirRecord]) -> Vec<DirTotals> {
     let mut result = vec![DirTotals::default(); nodes.len()];
     for index in (0..nodes.len()).rev() {
         let mut totals = DirTotals::from_own(nodes[index].own);
@@ -161,7 +167,7 @@ fn naive_totals(nodes: &[DirNode]) -> Vec<DirTotals> {
         let children: Vec<DirTotals> = nodes
             .iter()
             .enumerate()
-            .filter(|(_, node)| node.parent == Some(index as u32))
+            .filter(|(_, node)| node.parent_id == Some(index as u64))
             .map(|(child_index, _)| result[child_index])
             .collect();
         for child in children {

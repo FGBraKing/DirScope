@@ -18,9 +18,9 @@ pub use crate::service::FixedClock;
 /// Fixed clock instant used by presentation-layer tests (around 2027-01-15).
 pub const TEST_NOW_NANOS: i128 = 1_800_000_000_000_000_000;
 
-/// Size of one in-scan directory node, exposed so the heap benchmark can normalize its readings.
+/// Size of one in-scan directory record, exposed so the heap benchmark can normalize its readings.
 pub fn dir_node_size() -> usize {
-    std::mem::size_of::<crate::scan::node::DirNode>()
+    std::mem::size_of::<crate::domain::DirRecord>()
 }
 
 /// Runs one scan entirely in memory: no database, no service layer, no progress side effects.

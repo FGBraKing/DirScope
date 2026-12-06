@@ -832,7 +832,7 @@ fn assert_snapshot_invariants(rows: &[crate::domain::DirRecord]) {
             None => assert_eq!(row.dir_id, 0, "only the root may be parentless"),
         }
 
-        let children: u64 = rows
+        let children: u32 = rows
             .iter()
             .filter(|candidate| candidate.parent_id == Some(row.dir_id))
             .map(|candidate| candidate.totals.total_dirs)

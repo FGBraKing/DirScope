@@ -329,8 +329,8 @@ impl CancelToken { pub fn cancel(&self); pub fn is_set(&self) -> bool; }
 - 堆剖析（基准报告第 15 章，`dirs200k` 扫描中取样）：进程物理占用约 31 MiB、存活分配约 27 MiB，其中 `DirNode` 数组 21.0 MiB（最大单项），每目录路径字符串 3.8 MiB，`read_dir` 的每条目分配只有 1.9 MiB。上表 105 MiB 以上的 `maxrss` 主要是干净映射页与分配器预留，不是处理条目时的临时分配；旧版"其余约 85 MiB 是临时分配"的归因已被堆剖析推翻，不再成立。
 - 设计估算是每目录约 280 字节；实测 430 至 480 与 525 至 740 是不同口径（扣基线推算 vs 整进程 `maxrss`），差额来源已查明，见 OQ-22。
 - 给节点数组预留容量没有收益，峰值反而升高。
-- `DirNode` 向量与聚合后生成的 `DirRecord` 向量在扫描末段并存：`crates/core/src/scan/mod.rs` 中 `nodes.into_iter().map(...).collect()` 逐项消费旧数组的同时构建新数组，两者都带 `name`、`path` 与 `top_files`，叠加峰值高于任一数组单独的大小。此处尚未做扫描期堆剖析（本机磁盘限制），是需要补测的点。
-- 百万目录的树保留为已知限制（roadmap.md 的 AR-01）。要降低真实存活堆，优化对象是 `DirNode` 数组与路径格式化，不是条目处理路径上的临时分配；验收口径见 [ADR-0025](../decision/0025-scan-memory-budget.md)。
+- 2026-12-06 起节点数组直接构造为 `Vec<DirRecord>`，遍历专用字段（`actual_path`、祖先栈、Top-N 候选）放在 `ScanScratch` 旁表并在 `walk` 返回后丢弃，不再有旧版 `DirNode→DirRecord` 转换期的两份数组并存。`DirRecord` 192 字节，统计计数用 `u32`，字节大小保持 `u64`。
+- 百万目录的树保留为已知限制（roadmap.md 的 AR-01），但重构后实测峰值 403 字节/目录、约 422 MB，低于 NFR-M-02 的 600 字节/目录阈值。验收口径与实测见 [ADR-0025](../decision/0025-scan-memory-budget.md)；`maxrss` 读数仍会高于存活堆，二者不是同一把尺。
 
 ## 12. 线程数
 

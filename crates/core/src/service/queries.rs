@@ -259,7 +259,7 @@ impl WatchView {
     }
 
     fn file_count(&self) -> u64 {
-        self.totals.map(|t| t.total_files).unwrap_or(0)
+        u64::from(self.totals.map(|t| t.total_files).unwrap_or(0))
     }
 }
 
