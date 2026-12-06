@@ -5,12 +5,12 @@ DirScope 是一个离线运行的目录存储占用查看器：监控若干目�
 
 ## 从源码安装
 
-运行要求：Rust 1.100.1（见 `rust-toolchain.toml`）、C 编译器（macOS 上是 Xcode 命令行工具的 Apple clang，Linux 上是 GCC）、至少 80×24 的终端。程序离线运行，不需要账户或网络。macOS 与 Linux 都能构建；Linux 目前只做过自动化验证，没有性能基准与真实终端手测。
+运行要求：Rust 1.100.1（见 `rust-toolchain.toml`）、C 编译器（macOS 上是 Xcode 命令行工具的 Apple clang，Linux 上是 GCC）、至少 80×24 的终端。程序离线运行，不需要账户或网络。macOS 与 Linux 都能构建。Linux 是"能构建、自动化测试通过"的支持级别（验证机是单核）：没有做过性能基准，也没有在真实终端里手测；格式检查、lint、全部测试于 2026-12-05 通过。
 
 ```bash
 git clone https://github.com/FGBraKing/DirScope.git
 cd DirScope
-git checkout v0.1.0
+git checkout v0.2.0
 cargo build --release
 ./target/release/dirscope --help
 ```
@@ -46,10 +46,10 @@ dirscope
 |---|---|
 | `dirscope add <path>...` | 添加一个或多个监控目录 |
 | `dirscope remove <path> [--keep-data]` | 移除监控目录；默认同时删除其扫描缓存 |
-| `dirscope list [--json]` | 列出监控目录与占用 |
-| `dirscope scan <path>... \| --all` | 扫描指定目录或全部；路径与 `--all` 必须二选一 |
+| `dirscope list [--json] [--sort <field>] [--ascending]` | 列出监控目录与占用；可按字段排序 |
+| `dirscope scan <path>... \| --all [--jobs N]` | 扫描指定目录或全部；路径与 `--all` 必须二选一 |
 | `dirscope status` | 显示状态（与 `list` 相同） |
-| `dirscope report [<path>] [--depth N]` | 生成按深度截断的目录报告 |
+| `dirscope report [<path>] [--depth N] [--top N]` | 生成按深度截断的目录报告；`--top N` 附每目录 Top-N 大文件 |
 
 全局选项：`--config`、`--data-dir`、`--json`、`--no-color`、`--quiet`、`--verbose`、`--recover-cache`。
 
@@ -66,6 +66,7 @@ JSON 输出使用统一信封：`schema_version`、`command`、`ok`、`data` 或
 |---|---|---|
 | `↑`/`↓`、`k`/`j` | 移动选择 | 移动选择 |
 | `Enter`、`→`、`l` | 进入监控目录 | 进入子目录 |
+| `b` | 无操作 | 进入/退出面包屑选择；选择时 `h`/`←` 向根、`l`/`→` 向当前目录、`Enter` 跳转、`Esc` 取消 |
 | `←`、`h`、`Backspace` | 无操作 | 返回父目录；在根目录时返回总览 |
 | `Esc` | 关闭弹层 | 关闭弹层；没有弹层时返回总览 |
 | `r` | 全量刷新选中目录 | 刷新当前子树 |
@@ -92,6 +93,16 @@ include_hidden = true
 follow_symlinks = false        # 设为 true 时跟随符号链接并检测路径环
 same_filesystem = true
 
+[refresh]
+schedule = "5m"             # never 关闭定时刷新
+
+[history]
+enabled = true
+retain = 5                  # 当前快照加四份历史；允许 2..=20
+
+[top_files]
+count = 10                  # 每目录保留的 Top-N 数；允许 1..=100
+
 [display]
 size_basis = "allocated"    # 或 logical
 units = "binary"            # 或 decimal
@@ -101,7 +112,8 @@ color = "auto"              # auto / always / never
 ```
 
 未知键只告警，不阻止启动。`scan.follow_symlinks` 接受 `true` 与 `false`，默认 `false`；
-`refresh.schedule` 接受 `never` 或正时间段；`history.enabled` 只接受 `true`，`retain` 允许 `2..=20`。
+`refresh.schedule` 接受 `never` 或正时间段，默认 `5m`；`history.enabled` 只接受 `true`，`retain` 允许 `2..=20`；
+`top_files.count` 允许 `1..=100`。
 
 ## 计量说明
 
@@ -122,12 +134,9 @@ color = "auto"              # auto / always / never
 - macOS 隐私保护（TCC）会让受保护目录返回权限错误；对 `~/Desktop`、`~/Documents`、`~/Downloads`、`~/Library/Mail` 等已知路径，DirScope 会提示去系统设置授权。
 - macOS 上 `st_dev` 分不清系统卷与数据卷，不建议监控 `/` 与 `/System`。
 - 病态挂载（NFS 硬挂载、失联网络盘）上的取消可能不生效；界面仍可操作，等待上限 2 秒。
-- Linux 是"能构建、自动化测试通过"的支持级别：没有做过性能基准，也没有在真实终端里手测（验证机是单核）。
 - 目录数上百万的树，扫描时进程峰值内存可能到几百 MiB；该读数含干净映射页，不是纯堆占用，见[基准报告](docs/reviews/2026-12-05-benchmark.md)第 15 章。
-- Linux 的验证记录：格式检查、lint、全部测试通过（2026-12-05）。
-- 浏览器中按 `r` 刷新当前目录的子树；按 `R` 刷新全部。
 - 子树刷新后受影响的合计是估算值，直到下一次全量扫描。
-- 默认不跟随符号链接（根目录本身除外）；开启跟随会改变体积口径，前后快照不显示增减量。定时刷新已实现；完整历史仍不保存。
+- 默认不跟随符号链接（根目录本身除外）；开启跟随会改变体积口径，前后快照不显示增减量。定时刷新已实现；历史按 `history.retain` 有界保留（默认 5、最多 20），不做任意时间回看。
 
 ## 测试
 
