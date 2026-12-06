@@ -4,7 +4,7 @@
 //
 // 用法: node scripts/bench/gen.mjs <输出目录> [树名...]
 // 不给树名时生成报告第 3 章的四棵：wide100k tree1m dirs200k hl50k。
-// 另有两棵按需生成：mix100k（5-1 并发实验用）、deep262k（deep1m 的四分之一，5-1 的深树档）。
+// 另有四棵按需生成：wide200k 与 wide500k（OQ-07 极端宽目录）、mix100k（5-1 并发实验用）、deep262k（deep1m 的四分之一，5-1 的深树档）。
 // 性能树的文件全部是空文件：遍历成本只取决于条目数。
 
 import fs from "node:fs";
@@ -25,6 +25,16 @@ const trees = {
   wide100k(root) {
     mkdir(root);
     for (let i = 0; i < 100000; i++) touch(path.join(root, `f${pad(i, 6)}.txt`));
+  },
+  // 单层 20 万条目：OQ-07 极端宽目录的中档。
+  wide200k(root) {
+    mkdir(root);
+    for (let i = 0; i < 200000; i++) touch(path.join(root, `f${pad(i, 6)}.txt`));
+  },
+  // 单层 50 万条目：OQ-07 极端宽目录的上限。
+  wide500k(root) {
+    mkdir(root);
+    for (let i = 0; i < 500000; i++) touch(path.join(root, `f${pad(i, 6)}.txt`));
   },
   // 10 × 10 × 10 的三层树，每个叶目录 1000 个文件：100 万文件。
   tree1m(root) {
