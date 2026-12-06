@@ -31,3 +31,19 @@ pub struct DirNode {
     /// Bounded Top-N candidates for this directory.
     pub top_files: Vec<TopFileCandidate>,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::DirNode;
+
+    /// ADR-0025: cap the node so a field added without a memory-budget decision fails the build.
+    /// The current 64-bit layout is 224 bytes; the ceiling leaves room for ABI padding.
+    #[test]
+    fn dir_node_stays_within_budget() {
+        let size = std::mem::size_of::<DirNode>();
+        assert!(
+            size <= 240,
+            "DirNode grew to {size} bytes; update ADR-0025 first"
+        );
+    }
+}

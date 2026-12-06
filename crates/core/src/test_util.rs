@@ -5,7 +5,9 @@ use std::path::Path;
 use std::sync::Arc;
 
 use crate::config::app_config::load_config;
-use crate::domain::{Clock, Timestamp};
+use crate::domain::{Clock, ScanScope, Timestamp};
+use crate::scan::ScanEngine;
+use crate::scan::policy::ScanPolicy;
 use crate::service::{AppPaths, AppService};
 use crate::storage::Store;
 use crate::storage::sqlite::SqliteStore;
@@ -15,6 +17,37 @@ pub use crate::service::FixedClock;
 
 /// Fixed clock instant used by presentation-layer tests (around 2027-01-15).
 pub const TEST_NOW_NANOS: i128 = 1_800_000_000_000_000_000;
+
+/// Size of one in-scan directory node, exposed so the heap benchmark can normalize its readings.
+pub fn dir_node_size() -> usize {
+    std::mem::size_of::<crate::scan::node::DirNode>()
+}
+
+/// Runs one scan entirely in memory: no database, no service layer, no progress side effects.
+///
+/// Used by the heap benchmark to isolate scan-phase allocations. The returned outcome owns the
+/// `DirRecord` array, so callers should drop it before sampling the post-scan live heap.
+pub fn scan_in_memory(fs: MemFs, top_files: usize) -> usize {
+    let engine = ScanEngine::with_clock(
+        std::sync::Arc::new(fs),
+        ScanPolicy {
+            top_files,
+            ..ScanPolicy::default()
+        },
+        std::sync::Arc::new(FixedClock::new(Timestamp::UNIX_EPOCH)),
+    );
+    let outcome = engine
+        .run(
+            std::path::Path::new("/w"),
+            ScanScope::Full,
+            &crate::domain::CancelToken::new(),
+            Timestamp::UNIX_EPOCH,
+            None,
+            &|_| {},
+        )
+        .expect("in-memory scan must succeed");
+    outcome.dirs.len()
+}
 
 /// Build a service with an in-memory filesystem and a fixed clock; the database still lives in a real temporary directory.
 ///
