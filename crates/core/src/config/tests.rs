@@ -107,6 +107,42 @@ fn watchlist_atomic_write_survives_roundtrip() {
 }
 
 #[test]
+fn concurrent_watchlist_writes_leave_no_temporary_files() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let path = dir.path().join("watchlist.toml");
+    let watches: Vec<_> = (0..20)
+        .map(|index| watch(WatchId::new(), &format!("/w{index:02}")))
+        .collect();
+
+    let threads: Vec<_> = (0..8)
+        .map(|_| {
+            let path = path.clone();
+            let watches = watches.clone();
+            std::thread::spawn(move || write_watchlist(&path, &watches).expect("write"))
+        })
+        .collect();
+    for thread in threads {
+        thread.join().expect("writer thread");
+    }
+    let final_watches = load_watchlist(&path).expect("final load");
+    assert_eq!(final_watches.len(), watches.len());
+    let leftovers: Vec<_> = std::fs::read_dir(dir.path())
+        .expect("read dir")
+        .filter_map(|entry| entry.ok())
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .contains("watchlist.tmp-")
+        })
+        .collect();
+    assert!(
+        leftovers.is_empty(),
+        "concurrent writers must not collide on temporary files"
+    );
+}
+
+#[test]
 fn normalize_expands_dot_and_parent() {
     let result = normalize("/w/a/./b/../c");
     assert_eq!(result, PathBuf::from("/w/a/c"));

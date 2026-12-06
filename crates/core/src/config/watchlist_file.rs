@@ -111,17 +111,32 @@ pub fn load_watchlist(path: &Path) -> Result<Vec<Watch>, ConfigError> {
     }
 }
 
-/// Write the watchlist atomically: create a temporary file in the same directory, flush it, then rename over the target. Delete the temporary file on failure.
+/// Serializes writes to the watchlist file inside one process. Different processes still use
+/// distinct temporary files, so their renames are last-writer-wins without clobbering a temp path.
+static WRITE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+static WRITE_SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Write the watchlist atomically: create a unique temporary file in the same directory, flush
+/// it and its parent directory, then rename over the target. Delete the temporary file on failure.
 pub fn write_watchlist(path: &Path, watches: &[Watch]) -> Result<(), ConfigError> {
     let content = serialize_watchlist(watches)?;
+    let _guard = WRITE_LOCK.lock().unwrap_or_else(|error| error.into_inner());
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
-    let temp = parent.join(format!("watchlist.tmp-{}", std::process::id()));
+    let unique = format!(
+        "{}-{}",
+        std::process::id(),
+        WRITE_SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+    );
+    let temp = parent.join(format!("watchlist.tmp-{unique}"));
 
     let result = (|| -> Result<(), ConfigError> {
         let mut file = File::create(&temp)?;
         file.write_all(content.as_bytes())?;
         file.sync_all()?;
         std::fs::rename(&temp, path)?;
+        if let Ok(directory) = File::open(parent) {
+            let _ = directory.sync_all();
+        }
         Ok(())
     })();
 

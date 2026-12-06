@@ -49,3 +49,11 @@
 - **修复前**：shutdown 与 enqueue 可交错留下永不完成的 Queued；late-cancel 同时返回 `cancel()==true` 与成功；reset 后旧扫描仍可提交；shutdown 总耗时可接近 2 倍 timeout；锁文件 I/O 错误被误报为已在扫描。
 - **修复后**：竞态 enqueue 被拒；late-cancel 记为失败；reset 后旧扫描按 Cancelled 处理并拒绝提交；shutdown 总耗时不超过一个 timeout；锁 I/O 错误保留底层原因。
 - **门禁**：`cargo fmt --all --check` 退出 0；`cargo clippy --workspace --all-targets -- -D warnings` 退出 0（按提示删除无用 helper、为测试门闩加类型别名）；`cargo test --workspace` 为 5 + 26 + 193 + 20 + 40 + 1 doctest = 285 passed、0 failed；`node scripts/check-docs.mjs` → `文档校验通过（66 个文档，188 个已定义的编号）`。
+
+### P5 落盘原子性与错误分类（CR-07、CR-17、CR-18）
+
+- **变更**：`add_watch`/`remove_watch` 在写锁内完成校验、变更与落盘；`write_watchlist` 加进程内写锁、唯一临时文件并 fsync 父目录；损坏恢复先移 sidecar、最后移主库，任一步失败回滚已完成的重命名；schema 探针把 Busy/Locked/CannotOpen 与真正的损坏分开。
+- **失败测试先行**：`concurrent_watchlist_writes_leave_no_temporary_files` 在去掉写锁与唯一临时名后多线程写入 panic；`storage_recover_corrupt_database_rolls_back_wal_rename_failure` 在去掉回滚循环后断言 `main database must remain in place on failure` 失败；`storage_schema_probe_does_not_misclassify_busy_as_corrupt` 直接驱动分类函数。恢复修复后全部通过。
+- **修复前**：watchlist 落盘失败时内存已变、文件未变，同进程并发共享临时路径；WAL 重命名失败留下半恢复状态；BUSY/CANTOPEN 被误判为损坏。
+- **修复后**：落盘失败不泄露到内存；并发写不碰撞临时文件；恢复失败保持原文件原位；只有真正的格式错误进入 `Corrupt`。
+- **门禁**：`cargo fmt --all --check` 退出 0；`cargo clippy --workspace --all-targets -- -D warnings` 退出 0（按提示暴露可注入恢复函数、移除无用方法）；`cargo test --workspace` 为 5 + 26 + 196 + 20 + 40 + 1 doctest = 288 passed、0 failed；`node scripts/check-docs.mjs` → `文档校验通过（66 个文档，188 个已定义的编号）`。

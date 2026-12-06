@@ -33,9 +33,12 @@ pub(super) struct Inner {
 
 impl Inner {
     /// Persist the current watchlist to a file.
-    pub(super) fn persist_watchlist(&self) -> Result<(), ServiceError> {
-        let watches = self.watchlist.read().unwrap_or_else(|e| e.into_inner());
-        write_watchlist(&self.paths.watchlist_file, &watches).map_err(ServiceError::from)
+    /// Persist an already locked watchlist slice, keeping mutation and disk write atomic.
+    pub(super) fn persist_watches(
+        &self,
+        watches: &[crate::domain::Watch],
+    ) -> Result<(), ServiceError> {
+        write_watchlist(&self.paths.watchlist_file, watches).map_err(ServiceError::from)
     }
 
     /// Build the scan policy for a watched directory.

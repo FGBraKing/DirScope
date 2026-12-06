@@ -663,6 +663,52 @@ fn storage_recover_corrupt_database_renames_wal_and_shm() {
 }
 
 #[test]
+fn storage_schema_probe_does_not_misclassify_busy_as_corrupt() {
+    let busy = rusqlite::Error::SqliteFailure(
+        rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
+        Some("database is locked".to_owned()),
+    );
+    assert!(matches!(
+        super::sqlite::classify_schema_error(busy),
+        StorageError::Sqlite(_)
+    ));
+    let not_database = rusqlite::Error::SqliteFailure(
+        rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_NOTADB),
+        Some("file is not a database".to_owned()),
+    );
+    assert!(matches!(
+        super::sqlite::classify_schema_error(not_database),
+        StorageError::Corrupt(_)
+    ));
+}
+
+#[test]
+fn storage_recover_corrupt_database_rolls_back_wal_rename_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("dirscope.db");
+    std::fs::write(&path, b"garbage").unwrap();
+    std::fs::write(dir.path().join("dirscope.db-wal"), b"wal").unwrap();
+    std::fs::write(dir.path().join("dirscope.db-shm"), b"shm").unwrap();
+
+    let result =
+        super::sqlite::recover_corrupt_database_with(dir.path(), &SystemClock, |from, to| {
+            if to.to_string_lossy().ends_with("-shm") {
+                return Err(std::io::Error::other("injected SHM rename failure"));
+            }
+            std::fs::rename(from, to)
+        });
+    assert!(result.is_err(), "WAL rename failure must be reported");
+    assert!(
+        path.exists(),
+        "main database must remain in place on failure"
+    );
+    assert!(
+        dir.path().join("dirscope.db-wal").exists(),
+        "original WAL must remain in place on failure"
+    );
+}
+
+#[test]
 fn storage_atomicity_on_failed_batch() {
     let dir = tempfile::tempdir().unwrap();
     let id = WatchId::new();

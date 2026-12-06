@@ -178,8 +178,10 @@ impl AppService {
                 .write()
                 .unwrap_or_else(|e| e.into_inner());
             watches.push(watch.clone());
+            // Keep validation, mutation, and persistence in one critical section: a failed write
+            // must not leave the in-memory watchlist ahead of the file.
+            self.inner.persist_watches(&watches)?;
         }
-        self.inner.persist_watchlist()?;
         Ok(watch)
     }
 
@@ -196,8 +198,8 @@ impl AppService {
                 .position(|w| &w.id == id)
                 .ok_or_else(|| WatchlistError::NotFoundWatch(id.to_string()))?;
             watches.remove(index);
+            self.inner.persist_watches(&watches)?;
         }
-        self.inner.persist_watchlist()?;
         if !keep_data {
             self.inner.store.delete_watch_data(id)?;
         }

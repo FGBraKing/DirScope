@@ -51,7 +51,7 @@ impl SqliteStore {
         // Force reading the schema: a non-database file will report "file is not a database" at this step.
         let _: i64 = read
             .query_row("SELECT count(*) FROM sqlite_master", [], |row| row.get(0))
-            .map_err(|error| StorageError::Corrupt(error.to_string()))?;
+            .map_err(classify_schema_error)?;
         migrate::migrate(&mut read)?;
         if check {
             queries::quick_check(&read)?;
@@ -63,6 +63,24 @@ impl SqliteStore {
             read: Mutex::new(read),
             write: Mutex::new(write),
         })
+    }
+}
+
+/// Only "the file is not a database" means corruption. Busy, locked, and cannot-open errors
+/// must stay in their own categories so `--recover-cache` cannot rename a healthy database.
+pub(crate) fn classify_schema_error(error: rusqlite::Error) -> StorageError {
+    match error {
+        rusqlite::Error::SqliteFailure(ref failure, _)
+            if matches!(
+                failure.code,
+                rusqlite::ErrorCode::DatabaseBusy
+                    | rusqlite::ErrorCode::DatabaseLocked
+                    | rusqlite::ErrorCode::CannotOpen
+            ) =>
+        {
+            StorageError::Sqlite(error)
+        }
+        other => StorageError::Corrupt(other.to_string()),
     }
 }
 
@@ -81,20 +99,49 @@ pub fn recover_corrupt_database(
     data_dir: &Path,
     clock: &dyn Clock,
 ) -> Result<std::path::PathBuf, StorageError> {
+    recover_corrupt_database_with(data_dir, clock, |from, to| {
+        std::fs::rename(from, to)?;
+        Ok(())
+    })
+}
+
+/// Recover with an injectable rename operation, so failure rollbacks can be tested deterministically.
+pub(crate) fn recover_corrupt_database_with<F>(
+    data_dir: &Path,
+    clock: &dyn Clock,
+    rename: F,
+) -> Result<std::path::PathBuf, StorageError>
+where
+    F: Fn(&Path, &Path) -> Result<(), std::io::Error>,
+{
     let original = data_dir.join("dirscope.db");
     let stamp = clock.now().as_nanoseconds();
     let renamed = data_dir.join(format!("dirscope.db.corrupt-{stamp}"));
-    std::fs::rename(&original, &renamed)?;
-    // WAL and SHM files belong to the same database; leaving them behind would cause the rebuilt database to read stale content.
-    for suffix in ["-wal", "-shm"] {
-        let mut from = original.file_name().unwrap_or_default().to_os_string();
-        from.push(suffix);
-        let source = original.with_file_name(from);
-        if source.exists() {
-            let mut to = renamed.file_name().unwrap_or_default().to_os_string();
-            to.push(suffix);
-            std::fs::rename(source, renamed.with_file_name(to))?;
+    let mut moved: Vec<(std::path::PathBuf, std::path::PathBuf)> = Vec::new();
+    let result = (|| -> Result<(), StorageError> {
+        // Move sidecars first and the main database last: if any step fails, the main database is
+        // still at its original path and every successful rename can be undone.
+        for suffix in ["-wal", "-shm"] {
+            let mut from = original.file_name().unwrap_or_default().to_os_string();
+            from.push(suffix);
+            let source = original.with_file_name(from);
+            if source.exists() {
+                let mut to = renamed.file_name().unwrap_or_default().to_os_string();
+                to.push(suffix);
+                let target = renamed.with_file_name(to);
+                rename(&source, &target)?;
+                moved.push((source, target));
+            }
         }
+        rename(&original, &renamed)?;
+        moved.push((original.clone(), renamed.clone()));
+        Ok(())
+    })();
+    if let Err(error) = result {
+        for (source, target) in moved.into_iter().rev() {
+            let _ = std::fs::rename(&target, &source);
+        }
+        return Err(error);
     }
     Ok(renamed)
 }
