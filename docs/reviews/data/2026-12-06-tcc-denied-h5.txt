@@ -1,0 +1,52 @@
+# H-5 真实 TCC 未授权验证（2026-12-06）
+
+手工运行。二进制为仓库 `target/release/dirscope`（v0.2.3，工作树 commit `dd6d736`）。
+隔离数据目录 `/tmp/dirscope-h5-verify`，未触碰 `~/.dirscope`。
+
+## 触发条件：本机当前进程确实被 TCC 拒绝
+
+```
+$ ls -la ~/Downloads
+ls: ~/Downloads: Operation not permitted
+
+$ ls -la ~/Library/Mail
+ls: ~/Library/Mail: Operation not permitted
+
+$ find ~/Library/Mail -maxdepth 2
+~/Library/Mail
+find: ~/Library/Mail: Operation not permitted
+```
+
+两者都在 ADR-0019 的已知清单内，无需改系统授权；`~/Desktop` 与 `~/Documents` 当前可访问。
+
+## CLI
+
+```
+$ dirscope --data-dir /tmp/dirscope-h5-verify add ~/Downloads ~/Library/Mail
+added  562cf68c777e4f20ad56780a6a1b657d  ~/Downloads
+added  fa4a530741924ef5aa03404193f9fba3  ~/Library/Mail
+
+$ dirscope --data-dir /tmp/dirscope-h5-verify scan --all
+~/Downloads  failed  0  errors: 0  reason: root directory is not accessible: Operation not permitted (os error 1); grant access in System Settings > Privacy & Security
+~/Library/Mail  failed  0  errors: 0  reason: root directory is not accessible: Operation not permitted (os error 1); grant access in System Settings > Privacy & Security
+exit code 3
+
+$ dirscope --data-dir /tmp/dirscope-h5-verify scan --all --json
+  ok=false, error.code=partial_failure, error.exit_code=3, failed=2
+  results[].reason = 同上（含完整授权提示文案）
+
+$ dirscope --data-dir /tmp/dirscope-h5-verify list --json
+  state=never, scanned_at=null, aggregate=null
+```
+
+## TUI（PTY，TERM=xterm-256color，100×30）
+
+启动后按 `r` 刷新选中项，notice 行显示：
+
+```
+scan failed: root directory is not accessible: Operation not permitted (os error 1) — grant access…
+```
+
+100 列下 notice 被截断为 `grant access…`；ADR-0019 的完整提示文案由 TestBackend 用例
+`protected_root_failure_notice_shows_hint` 断言。按 `e` 打开错误列表显示
+`No scan errors recorded.`：根目录失败不产生条目错误（ADR-0019 §2 第 5 条），提示走 notice 而非列表。

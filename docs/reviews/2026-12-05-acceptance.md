@@ -180,11 +180,11 @@ Linux 上首次运行 7-1 至 7-6 之后测试的结果：**已验证**。workfl
 
 | 项 | 操作 | 预期 | 观察结果 | 结论 |
 |---|---|---|---|---|
-| H-1 扫描中 `q`/`y` 退出 | 对大目录启动扫描，扫描进行中按 `q`，再按 `y` | 进程退出，终端恢复正常，提示符可见、无残留控制序列 | 扫描中按 `q` 再按 `y` 可退出，终端恢复正常；未观察到退出码 | 部分通过：退出与终端恢复确认，退出码未验证 |
-| H-2 扫描中 Ctrl-C/`y` 退出 | 对大目录启动扫描，扫描进行中按 Ctrl-C，再按 `y` | 退出码 130，终端恢复正常 | 扫描中按 Ctrl-C 再按 `y` 可退出，终端恢复正常；未观察到退出码 | 部分通过：退出与终端恢复确认，退出码未验证 |
+| H-1 扫描中 `q`/`y` 退出 | 对大目录启动扫描，扫描进行中按 `q`，再按 `y` | 进程退出，终端恢复正常，提示符可见、无残留控制序列 | 扫描中按 `q` 再按 `y` 可退出，终端恢复正常；业主其后确认退出码已验证 | 通过（业主确认） |
+| H-2 扫描中 Ctrl-C/`y` 退出 | 对大目录启动扫描，扫描进行中按 Ctrl-C，再按 `y` | 退出码 130，终端恢复正常 | 扫描中按 Ctrl-C 再按 `y` 可退出，终端恢复正常；业主其后确认退出码已验证 | 通过（业主确认） |
 | H-3 首帧体感（NFR-P-01） | 有缓存时启动 `dirscope` 到总览出现 | 体感快速；请记录大致秒数 | 修复前白屏需键盘激活；修复后业主在真实终端确认不按键即出现总览、首帧迅速 | 通过：修复后复测，见 §12.5 |
 | H-4 按键延迟（NFR-P-03） | 后台扫描期间按方向键与 `Enter` | 画面及时更新；请记录体感延迟 | 按键延迟可接受 | 通过 |
-| H-5 TCC 未授权提示 | 对未授权的 `~/Documents` 等目录添加并扫描 | TUI 与 CLI 给出去系统设置授权的提示 | 未验证；实测几乎所有目录均可添加扫描，未遇到 TCC 未授权场景 | 未验证 |
+| H-5 TCC 未授权提示 | 对未授权的 `~/Documents` 等目录添加并扫描 | TUI 与 CLI 给出去系统设置授权的提示 | 2026-12-06 用本机真实被 TCC 拒绝的 `~/Downloads` 与 `~/Library/Mail` 验证：CLI 的 `reason`（文本与 JSON）含完整提示、退出码 3；TUI notice 显示提示（100 列下截为 `grant access…`），见 §12.7 | 通过（真实 TCC 未授权） |
 | H-6 实体外置盘断开（可选） | 添加外置盘目录并扫描，拔盘后查看 | 行显示失联、合计排除，插回后可重扫；磁盘镜像用例已覆盖同类逻辑 | 2026-12-06 在真实 USB ExFAT 盘上卸载/挂回：两行均显示 `missing`、`aggregate: null`；挂回重扫后恢复 `ok` 与合计，见 §12.6 | 通过（真实外置盘） |
 
 ### 12.4 业主手测回执（2026-12-06）
@@ -211,6 +211,14 @@ H-3 记录的启动白屏已定位到 `crates/tui/src/lib.rs` 的事件循环：
 
 本项验证的是 CLI 的 `list`/`status` 视图（与 TUI 总览共用总览数据），TUI 画面未单独截图。文本 `list` 对 `/Volumes/USB_DISK/System Volume Information` 的左截断在挂回后仍存在，与失联判定无关。
 
+### 12.7 真实 TCC 未授权（H-5）验证（2026-12-06）
+
+本机当前进程对 `~/Downloads` 与 `~/Library/Mail` 的 `ls`/`find` 均返回 `Operation not permitted`，两者都在 [ADR-0019](../decision/0019-protected-path-hint.md) 的已知清单内。用隔离数据目录添加这两个路径后 `scan --all` 得到 2 项 `failed`、退出码 3；文本与 JSON 的 `reason` 均为 `root directory is not accessible: Operation not permitted (os error 1); grant access in System Settings > Privacy & Security`，JSON 为 `ok=false`、`error.code=partial_failure`；`list` 显示 `never` 且 `aggregate: null`。
+
+TUI 在 PTY（`xterm-256color`、100×30）中按 `r` 刷新选中项后，notice 显示 `scan failed: root directory is not accessible: ... — grant access…`；100 列下提示被截断，完整文案由 `protected_root_failure_notice_shows_hint` 在 TestBackend 上断言。按 `e` 的错误列表为 `No scan errors recorded.`：根目录失败不产生条目错误（ADR-0019 §2 第 5 条），提示走 notice。原始输出见[data/2026-12-06-tcc-denied-h5.txt][tcc-denied-h5]。
+
+退出码（H-1、H-2）的逐一手测由业主其后确认已验证，§12.3 对应两行已回填；至此 TD-04 三项契约均有证据，债务关闭。
+
 [top-n-gates]: ./data/2026-12-06-top-n-gates.txt
 [history-trend-gates]: ./data/2026-12-06-history-trend-gates.txt
 [symlink-following-gates]: ./data/2026-12-06-symlink-following-gates.txt
@@ -218,3 +226,4 @@ H-3 记录的启动白屏已定位到 `crates/tui/src/lib.rs` 的事件循环：
 [v020-gates]: ./data/2026-12-06-v020-gates.txt
 [acceptance-gaps-gates]: ./data/2026-12-06-acceptance-gaps-gates.txt
 [external-disk-h6]: ./data/2026-12-06-external-disk-h6.txt
+[tcc-denied-h5]: ./data/2026-12-06-tcc-denied-h5.txt
