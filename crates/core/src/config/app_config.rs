@@ -119,7 +119,7 @@ pub struct StorageConfig {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(default)]
 pub struct TopFilesConfig {
-    /// Number of largest direct files retained per directory.
+    /// Number of largest direct files retained per directory; 0 disables Top-N.
     pub count: usize,
 }
 
@@ -253,11 +253,11 @@ pub fn validate(config: &AppConfig) -> Result<Vec<ConfigWarning>, ConfigError> {
             ),
         });
     }
-    if config.top_files.count == 0 || config.top_files.count > crate::scan::policy::MAX_TOP_FILES {
+    if config.top_files.count > crate::scan::policy::MAX_TOP_FILES {
         return Err(ConfigError::InvalidValue {
             key: "top_files.count".to_owned(),
             message: format!(
-                "must be between 1 and {}",
+                "must be between 0 and {} (0 disables Top-N)",
                 crate::scan::policy::MAX_TOP_FILES
             ),
         });

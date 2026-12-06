@@ -346,14 +346,24 @@ fn app_config_accepts_refresh_duration_and_rejects_invalid() {
 }
 
 #[test]
-fn app_config_rejects_invalid_top_files_count() {
-    for text in ["[top_files]\ncount = 0\n", "[top_files]\ncount = 101\n"] {
-        let err = load_config(text, std::path::Path::new("config.toml")).expect_err("invalid");
-        assert!(
-            matches!(err, ConfigError::InvalidValue { ref key, .. } if key == "top_files.count"),
-            "{text}: {err}"
-        );
-    }
+fn app_config_accepts_zero_top_files_count() {
+    let (config, warnings) = load_config(
+        "[top_files]\ncount = 0\n",
+        std::path::Path::new("config.toml"),
+    )
+    .expect("valid");
+    assert_eq!(config.top_files.count, 0);
+    assert!(warnings.is_empty());
+}
+
+#[test]
+fn app_config_rejects_top_files_count_above_max() {
+    let text = "[top_files]\ncount = 101\n";
+    let err = load_config(text, std::path::Path::new("config.toml")).expect_err("invalid");
+    assert!(
+        matches!(err, ConfigError::InvalidValue { ref key, .. } if key == "top_files.count"),
+        "{text}: {err}"
+    );
 }
 
 #[test]

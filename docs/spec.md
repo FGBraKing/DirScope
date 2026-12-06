@@ -276,7 +276,7 @@ enabled = true              # 只接受 true，其余值告警并忽略（ADR-00
 retain = 5                  # 当前快照加四份历史；允许 2 到 20（ADR-0021）
 
 [top_files]
-count = 10                  # 每目录保留的 Top-N 数，允许 1 到 100
+count = 10                  # 每目录保留的 Top-N 数，允许 0 到 100；0 关闭
 
 [display]
 size_basis = "allocated"    # allocated 或 logical
@@ -302,7 +302,7 @@ data_dir = "/path/to/data"  # 省略时用平台默认位置
 | `refresh.schedule` | `"5m"` | 运行期定时扫描间隔；`never` 关闭（ADR-0017） |
 | `history.enabled` | `true` | 只接受 `true`；其他值告警并忽略，历史始终生效（ADR-0021） |
 | `history.retain` | `5` | 每个目录保留的快照数（当前 + 4 份历史），允许 `2..=20`；越界报错；不进入 config digest（ADR-0021） |
-| `top_files.count` | `10` | 每目录保留的 Top-N 数，允许 `1..=100`；不进入 config digest（ADR-0020） |
+| `top_files.count` | `10` | 每目录保留的 Top-N 数，允许 `0..=100`（0 关闭；100 条约 11 KB/目录、百万目录约 11 GB）；不进入 config digest（ADR-0020） |
 | `display.size_basis` | `"allocated"` | 显示口径 |
 | `display.units` | `"binary"` | 单位制 |
 | `display.precision` | `1` | 小数位数 |

@@ -61,7 +61,7 @@
 | FR-E-09 | 展示权限错误与不完整信息 | P0 | 头部显示无法访问的条目数；可展开错误列表；macOS 已知受保护路径追加授权提示（ADR-0019） |
 | FR-E-10 | 导航只用已扫描数据 | P0 | 进入目录不触发扫描 |
 | FR-E-11 | 面包屑路径导航 | P1 | 浏览器顶部按 `b` 显示从监控根到当前目录的可选择路径；可跳到任意一级且不触发扫描（ADR-0018） |
-| FR-E-12 | Top-N 大文件列表 | P1 | 已实现：扫描期每目录只保留有界 Top-N（默认 10，`[top_files] count`，允许 `1..=100`）；按 allocated size 降序、同大小按 name 升序，并记录 logical size；目录与符号链接不进入列表；TUI 详情与 CLI `report --top N` 可查看（ADR-0020） |
+| FR-E-12 | Top-N 大文件列表 | P1 | 已实现：扫描期每目录只保留有界 Top-N（默认 10，`[top_files] count`，允许 `0..=100`，0 关闭）；按 allocated size 降序、同大小按 name 升序，并记录 logical size；目录与符号链接不进入列表；TUI 详情与 CLI `report --top N` 可查看（ADR-0020） |
 
 ### 1.4 扫描引擎（S）
 

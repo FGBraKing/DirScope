@@ -134,7 +134,7 @@ impl ScanEngine {
 }
 ```
 
-`DEFAULT_TOP_FILES = 10`，`MAX_TOP_FILES = 100`；`ScanEngine` 使用合成后的 `ScanPolicy.top_files`，不直接读取配置文件（ADR-0020）。
+`DEFAULT_TOP_FILES = 10`，`MAX_TOP_FILES = 100`；`count = 0` 允许关闭 Top-N。`ScanEngine` 使用合成后的 `ScanPolicy.top_files`，不直接读取配置文件（ADR-0020）。
 
 **配置的合成**（`policy.rs`）：全局配置与监控目录的覆盖配置合并成 `ScanPolicy`。覆盖项为 `None` 时取全局值；`exclude` 是全局规则之后追加监控目录的规则。`jobs` 的取值优先级是命令行 `--jobs`、配置文件的 `scan.jobs`、内置默认值 `DEFAULT_JOBS`；配置里的 `0` 表示使用内置默认值。`top_files` 来自全局 `[top_files] count`，不参与 per-watch 覆盖。同一个函数还产出 `config_digest`（design/config.md）。
 

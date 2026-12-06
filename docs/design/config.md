@@ -65,7 +65,7 @@ pub struct ExcludeConfig { pub patterns: Vec<String> }
 pub struct RefreshConfig { pub on_startup: bool, pub schedule: String }
 /// enabled 只接受 true；retain 默认 5、允许 2..=20（ADR-0021）。
 pub struct HistoryConfig { pub enabled: bool, pub retain: u32 }
-/// 每目录保留的 Top-N 数，默认 10，允许 1 到 100。
+/// 每目录保留的 Top-N 数，默认 10，允许 0 到 100；0 关闭。
 pub struct TopFilesConfig { pub count: usize }
 pub struct DisplayConfig {
     pub size_basis: String,
@@ -89,7 +89,7 @@ pub struct StorageConfig { pub data_dir: Option<PathBuf> }
 | `scan.same_filesystem`、`scan.include_hidden`、`scan.dedupe_hardlinks` | 布尔 | 错误 |
 | `exclude.patterns` | 每一项是合法的 glob | 错误，报出是哪一项 |
 | `refresh.schedule` | `never` 或正时间段（`s`/`m`/`h`/`d`，见 ADR-0017） | 错误：非法或零值 |
-| `top_files.count` | `1..=100` 的整数（ADR-0020） | 错误，指出完整键路径 |
+| `top_files.count` | `0..=100` 的整数，0 关闭（ADR-0020） | 错误，指出完整键路径 |
 | `history.enabled` | 只接受 `true`（ADR-0021） | 警告：`false` 等其他值被忽略，历史始终生效 |
 | `history.retain` | `2..=20` 的整数，默认 `5`（ADR-0021） | 错误，指出 `history.retain`；生效于全量提交的保留清理 |
 | `display.size_basis` | `allocated` 或 `logical` | 错误 |
@@ -99,6 +99,8 @@ pub struct StorageConfig { pub data_dir: Option<PathBuf> }
 | `display.color` | `auto`、`always`、`never` | 错误 |
 | `storage.data_dir` | 存在时是路径字符串 | 错误 |
 | 未知键 | 不在已知的键路径表里 | 警告，指出完整的键路径 |
+
+`top_files.count = 0` 关闭 Top-N 并保留目录级聚合；上限 100 时每目录约 11 KB、百万目录约 11 GB，属于用户自选代价（ADR-0020）。
 
 ## 4. watchlist.toml 的结构（watchlist_file.rs）
 

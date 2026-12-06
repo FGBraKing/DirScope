@@ -194,7 +194,7 @@ enabled = true
 retain = 5                  # 当前快照 + 4 份历史；允许 2..=20
 
 [top_files]
-count = 10                  # 每目录保留的 Top-N；允许 1..=100
+count = 10                  # 每目录保留的 Top-N；0..=100，0 关闭；100 条约 11 KB/目录
 
 [display]
 size_basis = "allocated"    # 或 logical
@@ -208,7 +208,7 @@ color = "auto"              # auto / always / never
 data_dir = "/path/to/data"  # 省略时用平台默认位置
 ```
 
-`scan.jobs` 大于 64 会报错。`history.enabled` 只接受 `true`，其他值告警并忽略（历史始终生效）。
+`scan.jobs` 大于 64 会报错。`history.enabled` 只接受 `true`，其他值告警并忽略（历史始终生效）。`top_files.count = 0` 关闭 Top-N，仍保留目录级聚合；上限 100 时每目录约 11 KB、百万目录约 11 GB，需按内存预算自行取舍（ADR-0020）。
 `refresh.schedule` 接受 `never` 或正时间段。改变扫描口径的配置（隐藏条目、跟随符号链接、排除规则、
 同文件系统）会使前后快照失去可比性，此时增减量显示 `-`；`jobs`、`top_files.count`、
 `history.retain` 不影响可比性。配置在启动时读取，改动后重启 TUI 或重新执行命令。

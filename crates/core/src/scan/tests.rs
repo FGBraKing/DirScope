@@ -467,6 +467,22 @@ fn scan_top_files_are_bounded_sorted_and_per_directory() {
 }
 
 #[test]
+fn scan_top_files_zero_disables_candidates() {
+    let fs = MemFs::builder()
+        .dir("/w")
+        .sparse("/w/a", 40, 512)
+        .sparse("/w/b", 100, 1024)
+        .build();
+    let policy = ScanPolicy {
+        top_files: 0,
+        ..ScanPolicy::default()
+    };
+    let outcome = run(fs, "/w", ScanScope::Full, policy);
+    assert_eq!(outcome.dirs[0].own.direct_files, 2);
+    assert!(outcome.dirs[0].top_files.is_empty());
+}
+
+#[test]
 fn scan_top_files_dedupe_hardlinks_independently() {
     let fs = MemFs::builder()
         .dir("/w")

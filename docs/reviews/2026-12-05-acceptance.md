@@ -93,7 +93,7 @@
 
 ## 8. 7-4 Top-N 大文件的自动化验收（2026-12-06）
 
-决策见 [ADR-0020](../decision/0020-top-n-files.md)：每目录只保留有界 Top-N，默认 10，`[top_files] count` 允许 `1..=100`；按 allocated size 降序、同大小按 name 升序，并记录 logical size；Top-N 去重独立于计量合计，按目录 path 字典序执行以保证并行与串行结果相同。Schema 升到 v2 并新增 `top_files` 表；`top_files.count` 不进入 config digest。原始门禁输出：[data/2026-12-06-top-n-gates.txt][top-n-gates]。
+决策见 [ADR-0020](../decision/0020-top-n-files.md)：每目录只保留有界 Top-N，默认 10，`[top_files] count` 允许 `0..=100`（0 关闭）；按 allocated size 降序、同大小按 name 升序，并记录 logical size；Top-N 去重独立于计量合计，按目录 path 字典序执行以保证并行与串行结果相同。Schema 升到 v2 并新增 `top_files` 表；`top_files.count` 不进入 config digest。原始门禁输出：[data/2026-12-06-top-n-gates.txt][top-n-gates]。
 
 | 项 | 自动化结果 | 证据 |
 |---|---|---|
