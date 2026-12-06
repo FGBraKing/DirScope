@@ -35,12 +35,11 @@ dirscope scan --all
 dirscope
 ```
 
-首次运行会在平台默认目录创建配置与数据：
-
-- macOS：`~/Library/Application Support/dirscope/`
-- Linux：`$XDG_CONFIG_HOME/dirscope` 或 `~/.config/dirscope`；数据在 `$XDG_DATA_HOME/dirscope`
+首次运行会在 `~/.dirscope/` 创建配置与数据（macOS 与 Linux 相同，ADR-0026）：`config.toml`、`watchlist.toml`、`dirscope.db` 以及 `locks/`、`logs/` 都在这个目录。
 
 可以用 `--config <file>` 与 `--data-dir <dir>` 覆盖。只传 `--data-dir <dir>` 时，清单与配置也放在该目录下（`watchlist.toml`、可选的 `config.toml`），适合把一次运行完全隔离出来，例如做基准或试用。
+
+旧默认目录里的数据不会自动迁移；如需沿用，请手工复制到 `~/.dirscope/`，或用上面的选项指向原位置。
 
 ## CLI 用法
 

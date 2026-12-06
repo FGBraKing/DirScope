@@ -15,7 +15,7 @@
 | [ADR-0007](./0007-persistence-engine.md) | 持久化引擎 | 已确认（2026-12-05） | SQLite 单文件库 |
 | [ADR-0008](./0008-scan-engine-structure.md) | 扫描引擎结构 | 已确认（2026-12-05） | 目录队列、两阶段聚合、单事务提交 |
 | [ADR-0009](./0009-filesystem-abstraction.md) | 文件系统抽象层 | 已确认（2026-12-05） | `FsBackend` trait，真实与内存两种实现 |
-| [ADR-0010](./0010-config-layout.md) | 配置文件形态 | 已确认（2026-12-05） | 两个 TOML 文件 |
+| [ADR-0010](./0010-config-layout.md) | 配置文件形态 | 被 ADR-0026 取代（2026-12-06） | 两个 TOML 文件 |
 | [ADR-0011](./0011-subtree-refresh-storage.md) | 子树刷新的存储语义 | 已确认（2026-12-05） | 原地替换，祖先重算 |
 | [ADR-0012](./0012-exclude-pattern-semantics.md) | 排除规则的匹配语义 | 已确认（2026-12-05） | 任意层级同名条目，`*` 跨分隔符 |
 | [ADR-0013](./0013-directory-inode-overhead.md) | 目录自身 inode 占用 | 已确认（2026-12-05） | D-08 计入；Linux 生效，APFS 等效为 0 |
@@ -31,6 +31,7 @@
 | [ADR-0023](./0023-deferred-integrity-check.md) | TUI 延后执行整库完整性检查 | 被 ADR-0024 取代（2026-12-06） | CLI 同步检查的条款已取代；TUI 先出首帧、后台检查仍有效 |
 | [ADR-0024](./0024-cli-deferred-check.md) | CLI 延后检查与显式 check 命令 | 已确认（2026-12-06） | 普通 CLI 子命令跳过整库检查；`dirscope check` 显式同步检查 |
 | [ADR-0025](./0025-scan-memory-budget.md) | 扫描内存预算改为按目录数计量的存活堆口径 | 已确认（2026-12-06） | 以每目录存活堆字节取代 30% 相对下降目标；TD-02 以"目标被取代"关闭 |
+| [ADR-0026](./0026-unified-default-directory.md) | 统一默认配置与数据目录为 `~/.dirscope` | 已确认（2026-12-06） | 全平台统一到 `$HOME/.dirscope`，不再使用平台惯例位置 |
 
 ## 状态流转
 

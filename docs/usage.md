@@ -44,12 +44,15 @@ dirscope
 程序不扫描用户没添加的目录。`add` 逐个校验路径，成功与失败分别报告；重复添加同一路径会报错。
 扫描只是把结果缓存下来，之后 `list`、`status`、`report` 与 TUI 都读取缓存，不会重新扫描，除非主动刷新。
 
-首次运行会创建配置与数据。默认位置：
+首次运行会创建配置与数据。默认位置（macOS 与 Linux 相同，ADR-0026）：
 
 | 平台 | 配置与数据 |
 |---|---|
-| macOS | `~/Library/Application Support/dirscope/` |
-| Linux | 配置在 `$XDG_CONFIG_HOME/dirscope` 或 `~/.config/dirscope`，数据在 `$XDG_DATA_HOME/dirscope` |
+| macOS 与 Linux | `~/.dirscope/` |
+
+其中保存 `config.toml`、`watchlist.toml`、`dirscope.db` 以及 `locks/`、`logs/`；不再读取 XDG 环境变量。
+
+旧默认目录里的数据不会自动迁移；如需沿用，请手工复制到 `~/.dirscope/`，或用下面的选项指向原位置。
 
 可用全局选项 `--config <file>` 覆盖配置文件、`--data-dir <dir>` 覆盖数据目录。只传
 `--data-dir <dir>` 时，清单与配置（`watchlist.toml`、可选的 `config.toml`）也放在该目录下，
@@ -205,7 +208,7 @@ stale_after = "24h"
 color = "auto"              # auto / always / never
 
 [storage]
-data_dir = "/path/to/data"  # 省略时用平台默认位置
+data_dir = "/path/to/data"  # 省略时为 ~/.dirscope
 ```
 
 `scan.jobs` 大于 64 会报错。`history.enabled` 只接受 `true`，其他值告警并忽略（历史始终生效）。`top_files.count = 0` 关闭 Top-N，仍保留目录级聚合；上限 100 时每目录约 11 KB、百万目录约 11 GB，需按内存预算自行取舍（ADR-0020）。

@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- 默认配置与数据目录统一为 `~/.dirscope`（macOS 与 Linux 相同），不再使用 macOS Application Support 与 Linux XDG 位置；旧目录数据不自动迁移（ADR-0026）。
+
 ## [0.2.2] - 2026-12-06
 
 ### Performance

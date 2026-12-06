@@ -66,6 +66,8 @@ task.md 没有说清、但实现前必须定下来的事项，分三类：需求
 | D-09 | 持久化引擎 | SQLite | 有默认值，Phase 3 定稿 |
 | D-10 | 移除监控目录时是否删除扫描数据 | 默认删除，CLI 可用 `--keep-data` 保留 | 有默认值 |
 
+D-07 的目录位置后续由 [ADR-0026](./0026-unified-default-directory.md) 调整为全平台 `~/.dirscope`；上表保留当时的裁决原文。
+
 ## 后果
 
 - requirement.md 与 spec.md 的正文按这些裁决书写；需求里出现的 G-xx、A-xx、D-xx 都指向本记录。

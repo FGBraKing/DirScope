@@ -301,7 +301,7 @@ CLI 没有前三种线程，扫描在调用线程上同步执行。
 | 元数据字段 | `MetadataExt` 提供 `blocks`、`nlink`、`ino`、`dev` | 同 | core::fs，两个平台共用 |
 | 文件系统特有行为 | APFS 的克隆、压缩、本地快照；目录恒为 0 块；系统卷与数据卷的设备号相同（均已实测） | ext4、xfs、btrfs 的目录块与 reflink（待实测） | 写进已知限制与 spec.md 第 2 章 |
 | 隐私保护 | TCC 对受保护目录返回 EPERM | 无 | 归入权限错误；已知受保护路径的授权提示在展示层派生（ADR-0019） |
-| 配置与数据目录 | `~/Library/Application Support/dirscope/` | 遵循 XDG | core::config |
+| 配置与数据目录 | `~/.dirscope/`（ADR-0026） | 同左 | core::config |
 | 路径大小写 | 默认不敏感 | 默认敏感 | OQ-03 |
 | 文件锁 | `File::try_lock`（RV-11 已实测：第二个进程取锁失败并报"已在扫描中"） | 同 | core::service |
 

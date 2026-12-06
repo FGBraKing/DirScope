@@ -428,7 +428,7 @@ fn data_dir_alone_keeps_watchlist_out_of_default_config_dir() {
             .args(args)
             .arg("--data-dir")
             .arg(&data)
-            // Point all platform-default locations into the temporary HOME so the assertion is meaningful.
+            // Keep XDG variables pointing elsewhere to prove they are ignored (ADR-0026).
             .env("HOME", home.path())
             .env("XDG_CONFIG_HOME", home.path().join("xdg-config"))
             .env("XDG_DATA_HOME", home.path().join("xdg-data"))
@@ -448,6 +448,7 @@ fn data_dir_alone_keeps_watchlist_out_of_default_config_dir() {
         .expect("watchlist lives in the data dir");
     assert!(watchlist.contains("watch"), "{watchlist}");
     for default_location in [
+        home.path().join(".dirscope"),
         home.path().join("Library/Application Support/dirscope"),
         home.path().join(".config/dirscope"),
         home.path().join("xdg-config/dirscope"),
@@ -464,6 +465,34 @@ fn data_dir_alone_keeps_watchlist_out_of_default_config_dir() {
     assert_eq!(listed.status.code(), Some(0));
     let output = stdout(&listed);
     assert!(output.contains("/watch"), "{output}");
+}
+
+/// Without any path override, every platform puts configuration and data in `$HOME/.dirscope` (ADR-0026).
+#[test]
+fn default_paths_live_in_home_dirscope() {
+    let home = tempfile::tempdir().expect("fake home");
+    let watch = tempfile::tempdir().expect("watch dir");
+    let output = Command::new(bin())
+        .args(["add", watch.path().to_str().expect("utf-8 path")])
+        .env("HOME", home.path())
+        .env("XDG_CONFIG_HOME", home.path().join("xdg-config"))
+        .env("XDG_DATA_HOME", home.path().join("xdg-data"))
+        .output()
+        .expect("run binary");
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let default_dir = home.path().join(".dirscope");
+    assert!(default_dir.join("watchlist.toml").exists());
+    assert!(default_dir.join("dirscope.db").exists());
+    assert!(default_dir.join("locks").is_dir());
+    assert!(default_dir.join("logs").is_dir());
+    assert!(!home.path().join("xdg-config/dirscope").exists());
+    assert!(!home.path().join("xdg-data/dirscope").exists());
 }
 
 #[test]

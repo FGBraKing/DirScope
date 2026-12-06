@@ -23,19 +23,19 @@
 
 | 平台 | 配置目录 | 默认数据目录 |
 |---|---|---|
-| macOS | `~/Library/Application Support/dirscope/` | 与配置目录相同 |
-| Linux | `$XDG_CONFIG_HOME/dirscope`，未设置时为 `~/.config/dirscope` | `$XDG_DATA_HOME/dirscope`，未设置时为 `~/.local/share/dirscope` |
+| macOS 与 Linux | `~/.dirscope/` | 与配置目录相同（ADR-0026） |
 
 优先级与规则：
 
 - 配置文件的位置：命令行 `--config <file>` 优先，它所在的目录同时作为配置目录（清单文件也在这里）。
-- 只给出 `--data-dir` 而没有 `--config` 时，配置目录取数据目录：`config.toml`（不存在则用默认值）与 `watchlist.toml` 都在这里。这样 `--data-dir` 单独就能把一次运行完全隔离，不读写平台默认的配置目录（NFR-D-02）。
-- 数据目录：命令行 `--data-dir`，其次是配置里的 `storage.data_dir`，最后是平台默认值。
+- 只给出 `--data-dir` 而没有 `--config` 时，配置目录取数据目录：`config.toml`（不存在则用默认值）与 `watchlist.toml` 都在这里。这样 `--data-dir` 单独就能把一次运行完全隔离，不读写 `~/.dirscope`（NFR-D-02）。
+- 数据目录：命令行 `--data-dir`，其次是配置里的 `storage.data_dir`，最后是 `~/.dirscope`。
+- 不再读取 `XDG_CONFIG_HOME` 与 `XDG_DATA_HOME`；设置它们不改变默认位置（ADR-0026）。
 - `config.toml` 不存在时使用默认值，不自动创建。`watchlist.toml` 不存在时视同空清单。
 - 数据目录不存在时创建，连同 `locks/` 与 `logs/`。
 - 取不到用户主目录时返回 `ConfigError::HomeNotFound`。
 
-macOS 上配置与数据默认在同一个目录，备份就是复制这一个目录。
+所有平台上配置与数据默认在同一个目录，备份就是复制这一个目录。
 
 ## 3. config.toml 的结构（app_config.rs）
 

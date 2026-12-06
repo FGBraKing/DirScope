@@ -6,43 +6,15 @@ use std::path::{Path, PathBuf};
 
 use super::ConfigError;
 
-/// Platform default configuration directory.
+/// Default configuration directory: `$HOME/.dirscope` on every platform (ADR-0026).
 pub fn default_config_dir() -> Result<PathBuf, ConfigError> {
     let home = env::var_os("HOME").ok_or(ConfigError::HomeNotFound)?;
-    let home = PathBuf::from(home);
-    #[cfg(target_os = "macos")]
-    {
-        Ok(home
-            .join("Library")
-            .join("Application Support")
-            .join("dirscope"))
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        match env::var_os("XDG_CONFIG_HOME") {
-            Some(base) => Ok(PathBuf::from(base).join("dirscope")),
-            None => Ok(home.join(".config").join("dirscope")),
-        }
-    }
+    Ok(PathBuf::from(home).join(".dirscope"))
 }
 
-/// Platform default data directory. On macOS it is the same as the configuration directory.
+/// Default data directory. Configuration and data share the same directory (ADR-0026).
 pub fn default_data_dir() -> Result<PathBuf, ConfigError> {
-    #[cfg(target_os = "macos")]
-    {
-        default_config_dir()
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let home = env::var_os("HOME").ok_or(ConfigError::HomeNotFound)?;
-        match env::var_os("XDG_DATA_HOME") {
-            Some(base) => Ok(PathBuf::from(base).join("dirscope")),
-            None => Ok(PathBuf::from(home)
-                .join(".local")
-                .join("share")
-                .join("dirscope")),
-        }
-    }
+    default_config_dir()
 }
 
 /// Directory locations after resolution.

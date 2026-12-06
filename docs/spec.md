@@ -249,7 +249,7 @@ CLI 与 TUI 必须经过同一个应用服务层，不允许各自实现业务�
 
 ## 5. 配置
 
-两个 TOML 文件，都放在配置目录下：
+两个 TOML 文件，都放在配置目录下（默认 `~/.dirscope/`，macOS 与 Linux 相同，ADR-0026）：
 
 - `config.toml`：人工编辑，程序只读不回写，保留注释。
 - `watchlist.toml`：由程序维护，人类仍可读、可备份，每个监控目录的覆盖配置也在这里。
@@ -287,7 +287,7 @@ stale_after = "24h"
 color = "auto"              # auto、always、never
 
 [storage]
-data_dir = "/path/to/data"  # 省略时用平台默认位置
+data_dir = "/path/to/data"  # 省略时为 ~/.dirscope
 ```
 
 | 键 | 默认值 | 说明 |
@@ -309,7 +309,7 @@ data_dir = "/path/to/data"  # 省略时用平台默认位置
 | `display.relative_time` | `true` | 显示"2 小时前"这类相对时间 |
 | `display.stale_after` | `"24h"` | 陈旧阈值 |
 | `display.color` | `"auto"` | 颜色开关 |
-| `storage.data_dir` | 平台默认（D-07） | 数据库与清单所在目录 |
+| `storage.data_dir` | `~/.dirscope`（ADR-0026） | 数据库与清单所在目录 |
 
 `watchlist.toml` 示例：
 
