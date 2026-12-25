@@ -150,3 +150,12 @@ node scripts/check-docs.mjs
 
 界面快照可用 `UPDATE_SNAPSHOTS=1 cargo test -p dirscope-tui` 更新，更新后应逐个查看差异。
 平台不支持的用例会跳过并输出原因，不会静默通过。
+
+## 参与贡献
+
+问题报告、文档改进与代码补丁均欢迎，约定见 [CONTRIBUTING.md](./CONTRIBUTING.md)。
+开发流程、质量门禁与产品文档索引见 [docs/README.md](./docs/README.md)。
+
+## 许可证
+
+本项目采用 [Apache License 2.0](./LICENSE) 开源，归属信息见 [NOTICE](./NOTICE)。

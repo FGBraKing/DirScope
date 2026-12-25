@@ -1,0 +1,79 @@
+# H-6 实体外置盘断开验证（2026-12-06）
+
+手工运行。二进制为仓库 `target/release/dirscope`（v0.2.3，工作树 commit `dd6d736`）。
+数据目录用 `mktemp` 思路隔离在 `/tmp/dirscope-h6-verify`，未触碰 `~/.dirscope`。
+外置盘：USB ExFAT，`/dev/diskNs1`，挂载点 `/Volumes/USB_DISK`（`diskutil info` 读得）。
+以下为终端原样输出；较长的 JSON 只摘关键字段，未列的字段在三个阶段保持一致。
+
+## 基线：添加外置盘目录并扫描
+
+```
+$ target/release/dirscope --data-dir /tmp/dirscope-h6-verify add /Volumes/USB_DISK/Movies
+added  56aa696888c8438cb973c0bb4d261034  /Volumes/USB_DISK/Movies
+
+$ target/release/dirscope --data-dir /tmp/dirscope-h6-verify add "/Volumes/USB_DISK/System Volume Information"
+added  dea70a9ead554265891dab8098070ba1  /Volumes/USB_DISK/System Volume Information
+
+$ target/release/dirscope --data-dir /tmp/dirscope-h6-verify scan --all
+
+/Volumes/USB_DISK/Movies  ok  0  errors: 0
+/Volumes/USB_DISK/System Volume Information  ok  524288  errors: 0
+
+$ target/release/dirscope --data-dir /tmp/dirscope-h6-verify list --json
+  two watches: state=ok, missing=false
+  aggregate: allocated_size=524288, logical_size=88, total_files=2, total_dirs=2
+```
+
+## 卸载外置盘（模拟拔盘）
+
+```
+$ /usr/sbin/diskutil unmount /Volumes/USB_DISK
+Volume USB_DISK on diskNs1 unmounted
+
+$ ls -ld /Volumes/USB_DISK
+ls: /Volumes/USB_DISK: No such file or directory
+
+$ target/release/dirscope --data-dir /tmp/dirscope-h6-verify list
+PATH                            SIZE  STATE
+ystem Volume Information   512.0 KiB  missing
+/Volumes/USB_DISK/Movies         0 B  missing
+
+$ target/release/dirscope --data-dir /tmp/dirscope-h6-verify list --json
+  both watches: state=missing, missing=true
+  aggregate: null          <- 失联项不计入总览合计
+
+$ target/release/dirscope --data-dir /tmp/dirscope-h6-verify status
+  同上两行均为 missing
+
+$ target/release/dirscope --data-dir /tmp/dirscope-h6-verify check
+cache ok
+```
+
+## 挂回并重扫
+
+```
+$ /usr/sbin/diskutil mount diskNs1
+Volume USB_DISK on diskNs1 mounted
+
+$ ls -ld /Volumes/USB_DISK
+drwx------  1 <owner>  staff  262144  1970-01-01 08:00 /Volumes/USB_DISK
+
+$ target/release/dirscope --data-dir /tmp/dirscope-h6-verify list --json   # 重扫前
+  both watches: state=ok, missing=false     <- 路径恢复即不再判失联
+  aggregate: 仍为上次快照的 524288 / 88 / 2 / 2
+
+$ target/release/dirscope --data-dir /tmp/dirscope-h6-verify scan --all
+
+/Volumes/USB_DISK/Movies  ok  0  errors: 0
+/Volumes/USB_DISK/System Volume Information  ok  524288  errors: 0
+
+$ target/release/dirscope --data-dir /tmp/dirscope-h6-verify list --json
+  both watches: state=ok, missing=false,
+    scanned_at=2026-12-06T15:42:12Z（已更新）
+  aggregate: allocated_size=524288, logical_size=88, total_files=2, total_dirs=2
+```
+
+## 附带观察（不在本项判定内）
+
+文本 `list` 中 `/Volumes/USB_DISK/System Volume Information` 显示为
+`ystem Volume Information`；挂回后仍如此，与磁盘是否失联无关，属既有的长路径列宽截断行为。

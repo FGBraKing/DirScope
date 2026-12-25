@@ -20,5 +20,7 @@
 | 2026-12-06-history-trend-gates.txt | [验收记录](../2026-12-05-acceptance.md) 第 9 章 | 7-5 的格式、clippy、全量测试与文档校验输出 |
 | 2026-12-06-symlink-following-gates.txt | [验收记录](../2026-12-05-acceptance.md) 第 10 章 | 7-6 的格式、clippy、全量测试与文档校验输出 |
 | 2026-12-06-final-gates.txt | [验收记录](../2026-12-05-acceptance.md) 第 11 章 | 临时计划删除后的最终格式、clippy、全量测试与文档校验输出 |
+| 2026-12-06-external-disk-h6.txt | [验收记录](../2026-12-05-acceptance.md) §12.6 | 真实外置盘卸载/挂回的 H-6 验证输出（手工运行） |
+| 2026-12-06-tcc-denied-h5.txt | [验收记录](../2026-12-05-acceptance.md) §12.7 | 真实 TCC 未授权目录的 H-5 CLI/TUI 验证输出（手工运行） |
 
 文件里的 `maxrss` 是进程峰值常驻内存，`real` 是真实时间（秒）。
